@@ -1,0 +1,17 @@
+Policies:
+  read: [everyone]
+  add: [role:HR]
+
+HR:
+  read: [role:HR]
+  add: [role:HR]
+
+HR/Payslips/Rohan:
+  read: [role:HR, user:rohan]
+
+HR/Payslips/Ananya:
+  read: [role:HR, user:ananya]
+
+Finance:
+  read: [role:Finance]
+  add: [role:Finance]
