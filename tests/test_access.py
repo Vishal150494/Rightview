@@ -4,16 +4,10 @@ from pathlib import Path
 import pytest
 
 from rightview import access
+from scripts.setup_demo import USERS
 
 
 SETTINGS = Path(__file__).resolve().parents[1] / "config" / "folder_rules.yaml"
-USERS = {
-    "admin": {"roles": ["Admin"], "employee_folder": None},
-    "rohan": {"roles": ["Employee"], "employee_folder": "Rohan"},
-    "ananya": {"roles": ["Employee"], "employee_folder": "Ananya"},
-    "meera": {"roles": ["HR"], "employee_folder": None},
-    "finance_user": {"roles": ["Finance"], "employee_folder": None},
-}
 
 # Each row lists all allowed usernames. Every other demo user must be denied.
 READ = {

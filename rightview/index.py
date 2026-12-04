@@ -7,6 +7,10 @@ import pyarrow as pa
 from .store import data_dir
 
 
+class DimensionMismatch(ValueError):
+    pass
+
+
 def _integer(value):
     if type(value) is not int:
         raise TypeError("File IDs must be integers")
@@ -35,8 +39,12 @@ def _table(dimension=None, *, create=False):
         return None
     table = db.open_table("chunks")
     if dimension is not None and table.schema.field("vector").type != pa.list_(pa.float32(), dimension):
-        raise ValueError("Embedding dimension differs. The index must be rebuilt.")
+        raise DimensionMismatch("Embedding dimension differs. The index must be rebuilt.")
     return table
+
+
+def check_dimension(dimension):
+    _table(dimension)
 
 
 def add_chunks(file_id, fingerprint, chunks, vectors):
