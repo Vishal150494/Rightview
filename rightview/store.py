@@ -24,9 +24,13 @@ def _folder(folder):
     return "/".join(parts)
 
 
+def data_dir():
+    return Path(os.environ.get("RIGHTVIEW_DATA_DIR") or "./data")
+
+
 @contextmanager
 def _catalog(create=False):
-    root = Path(os.environ.get("RIGHTVIEW_DATA_DIR") or "./data")
+    root = data_dir()
     files = root / "files"
     catalog = root / "catalog.sqlite3"
     if create:
@@ -130,3 +134,41 @@ def move(username, file_id, new_folder):
         _require(access.may_move(username, row["folder"], new_folder))
         _require_available(db, new_folder, row["name"])
         db.execute("UPDATE files SET folder = ? WHERE id = ?", (new_folder, file_id))
+
+
+# Internal pipeline and search operations. Callers must enforce user access.
+def file_record(file_id):
+    with _catalog() as (db, _):
+        return _file(db, file_id)
+
+
+def read_bytes(file_id):
+    with _catalog() as (db, files):
+        return (files / _file(db, file_id)["storage_name"]).read_bytes()
+
+
+def ready_files():
+    if not (data_dir() / "catalog.sqlite3").exists():
+        return []
+    with _catalog() as (db, _):
+        return db.execute(
+            "SELECT id, folder, name, fingerprint FROM files WHERE status = 'ready'"
+        ).fetchall()
+
+
+def _finish(file_id, fingerprint, status, chunk_count, error):
+    with _catalog() as (db, _):
+        result = db.execute(
+            """UPDATE files SET status = ?, chunk_count = ?, error = ?
+               WHERE id = ? AND fingerprint = ? AND status = 'pending'""",
+            (status, chunk_count, error, file_id, fingerprint),
+        )
+        return result.rowcount == 1
+
+
+def mark_ready(file_id, fingerprint, chunk_count):
+    return _finish(file_id, fingerprint, "ready", chunk_count, None)
+
+
+def mark_unreadable(file_id, fingerprint, reason):
+    return _finish(file_id, fingerprint, "unreadable", 0, reason)

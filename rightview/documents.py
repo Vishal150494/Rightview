@@ -18,7 +18,7 @@ def extract_pages(data: bytes) -> list[tuple[int, str]]:
     pages = []
     try:
         reader = PdfReader(BytesIO(data))
-        if reader.is_encrypted:
+        if reader.is_encrypted and not reader.decrypt(""):
             raise UnreadableDocument("password-protected")
         for number, page in enumerate(reader.pages, start=1):
             text = " ".join(page.extract_text().split())

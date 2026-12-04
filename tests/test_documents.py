@@ -26,10 +26,16 @@ def text_pdf(pages, *, encrypted=False):
         stream.set_data(f"BT /F1 12 Tf 40 700 Td <{encoded}> Tj ET".encode("ascii"))
         page.replace_contents(stream)
     if encrypted:
-        writer.encrypt(token_hex(16))
+        user = "" if encrypted == "owner_only" else token_hex(16)
+        writer.encrypt(user, owner_password=token_hex(16), algorithm="RC4-128")
     output = BytesIO()
     writer.write(output)
     return output.getvalue()
+
+
+def test_owner_only_encryption_allows_extraction():
+    data = text_pdf(["readable"], encrypted="owner_only")
+    assert extract_pages(data) == [(1, "readable")]
 
 
 def test_demo_canaries():
