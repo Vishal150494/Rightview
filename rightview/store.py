@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from contextlib import closing, contextmanager
 from hashlib import sha256
@@ -6,6 +7,23 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import access
+
+
+_FILES_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        folder TEXT NOT NULL,
+        name TEXT NOT NULL,
+        storage_name TEXT UNIQUE NOT NULL,
+        fingerprint TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (
+            status IN ('pending', 'ready', 'unreadable', 'changed', 'missing')
+        ),
+        chunk_count INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        UNIQUE (folder, name)
+    )
+"""
 
 
 class StoreError(ValueError):
@@ -39,22 +57,9 @@ def _catalog(create=False):
         _require(catalog.is_file())
     with closing(sqlite3.connect(catalog)) as db, db:
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA secure_delete = ON")
         if create:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS files (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    folder TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    storage_name TEXT UNIQUE NOT NULL,
-                    fingerprint TEXT NOT NULL,
-                    status TEXT NOT NULL CHECK (
-                        status IN ('pending', 'ready', 'unreadable', 'changed', 'missing')
-                    ),
-                    chunk_count INTEGER NOT NULL DEFAULT 0,
-                    error TEXT,
-                    UNIQUE (folder, name)
-                )
-            """)
+            db.execute(_FILES_SCHEMA)
         yield db, files
 
 
@@ -172,3 +177,56 @@ def mark_ready(file_id, fingerprint, chunk_count):
 
 def mark_unreadable(file_id, fingerprint, reason):
     return _finish(file_id, fingerprint, "unreadable", 0, reason)
+
+
+def stored_names():
+    files = data_dir() / "files"
+    if not files.exists():
+        return set()
+    return {path.name for path in files.iterdir() if path.is_file()}
+
+
+def remove_stored(name):
+    (data_dir() / "files" / name).unlink()
+
+
+def all_files():
+    root = data_dir()
+    if not (root / "catalog.sqlite3").exists():
+        if stored_names() or (root / "index").exists():
+            raise StoreError("Missing Rightview catalog")
+        return []
+    with _catalog() as (db, _):
+        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise StoreError("Invalid Rightview catalog")
+        # SQLite omits IF NOT EXISTS when it records the table definition.
+        schema = db.execute(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'files'"
+        ).fetchone()
+        expected = _FILES_SCHEMA.replace("IF NOT EXISTS ", "")
+        if schema is None or schema[0].split() != expected.split():
+            raise StoreError("Invalid Rightview catalog")
+        rows = db.execute("SELECT * FROM files ORDER BY id").fetchall()
+        if any(not re.fullmatch("[0-9a-f]{32}", row["storage_name"]) for row in rows):
+            raise StoreError("Invalid Rightview catalog")
+        return rows
+
+
+def _set_status(file_id, status):
+    with _catalog() as (db, _):
+        db.execute(
+            "UPDATE files SET status = ?, chunk_count = 0, error = NULL WHERE id = ?",
+            (status, file_id),
+        )
+
+
+def mark_missing(file_id):
+    _set_status(file_id, "missing")
+
+
+def mark_changed(file_id):
+    _set_status(file_id, "changed")
+
+
+def reset_pending(file_id):
+    _set_status(file_id, "pending")

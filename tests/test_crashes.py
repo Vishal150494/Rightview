@@ -1,0 +1,168 @@
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from rightview import index, pipeline, store
+from rightview.embeddings import FakeEmbedder
+from rightview.reconcile import reconcile
+from rightview.search import search
+from test_access import USERS
+from test_documents import text_pdf
+from test_reconcile import assert_complete, assert_stable
+from test_store import root
+
+
+HR = "HR/Reviews"
+PUBLIC = "Policies"
+OLD = ["oldcanary first page", "oldcanary second page"]
+NEW = ["newcanary first page", "newcanary second page"]
+
+
+class Crash(Exception):
+    pass
+
+
+def crash(*args, **kwargs):
+    raise Crash
+
+
+def after(patch, obj, name):
+    original = getattr(obj, name)
+
+    def interrupted(*args, **kwargs):
+        original(*args, **kwargs)
+        raise Crash
+
+    patch.setattr(obj, name, interrupted)
+
+
+def inject(patch, point, embedder):
+    if point == "partial":
+        def partial(path, data):
+            path.write_bytes(data[:10])
+            raise Crash
+
+        patch.setattr(store, "_write_temp", partial)
+    elif point == "rename":
+        after(patch, store, "_store_bytes")
+    elif point in ("before_commit", "after_commit"):
+        original = store._catalog
+
+        @contextmanager
+        def interrupted(*args, **kwargs):
+            with original(*args, **kwargs) as connection:
+                yield connection
+                if point == "before_commit":
+                    raise Crash
+            raise Crash
+
+        patch.setattr(store, "_catalog", interrupted)
+    elif point == "extract":
+        after(patch, pipeline, "extract_pages")
+    elif point == "embed":
+        after(patch, embedder, "embed_documents")
+    elif point == "half":
+        original = index.add_chunks
+
+        def half(file_id, fingerprint, chunks, vectors):
+            assert len(chunks) == 2
+            original(file_id, fingerprint, chunks[:1], vectors[:1])
+            raise Crash
+
+        patch.setattr(index, "add_chunks", half)
+    elif point == "before_ready":
+        patch.setattr(store, "mark_ready", crash)
+    elif point == "ready":
+        after(patch, store, "mark_ready")
+    elif point == "before_unlink":
+        patch.setattr(Path, "unlink", crash)
+    elif point == "after_unlink":
+        after(patch, Path, "unlink")
+    elif point == "delete_chunks":
+        after(patch, index, "delete_file")
+    else:
+        raise AssertionError(point)
+
+
+def assert_audience(folder, pages):
+    for username in USERS:
+        visible = folder == PUBLIC or username == "meera"
+        expected = sorted((folder, text) for text in pages) if visible else []
+        for query in ["oldcanary", "newcanary", *OLD, *NEW]:
+            hits = search(username, query, FakeEmbedder(), limit=100)
+            assert sorted((h["folder"], h["text"]) for h in hits) == expected
+
+
+def recover(root, folder, pages):
+    reconcile(FakeEmbedder())
+    assert_complete(root)
+    assert_audience(folder, pages)
+    assert_stable(root)
+
+
+@pytest.mark.parametrize("point", [
+    "partial", "rename", "before_commit", "after_commit", "extract", "embed",
+    "half", "before_ready", "ready",
+])
+def test_add_crash(root, monkeypatch, point):
+    embedder = FakeEmbedder()
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        inject(patch, point, embedder)
+        pipeline.add("meera", HR, "a.pdf", text_pdf(NEW), embedder)
+    assert_audience(HR, NEW if point == "ready" else [])
+    recover(root, HR, [] if point in ("partial", "rename", "before_commit") else NEW)
+
+
+@pytest.mark.parametrize("point", [
+    "partial", "rename", "before_commit", "after_commit", "before_unlink",
+    "after_unlink", "extract", "delete_chunks", "embed", "half", "before_ready", "ready",
+])
+def test_replace_crash(root, monkeypatch, point):
+    embedder = FakeEmbedder()
+    file_id = pipeline.add("meera", HR, "a.pdf", text_pdf(OLD), embedder)
+    data = text_pdf(NEW)
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        inject(patch, point, embedder)
+        pipeline.replace("meera", file_id, data, embedder)
+    old_current = point in ("partial", "rename", "before_commit")
+    assert_audience(HR, OLD if old_current else NEW if point == "ready" else [])
+    recover(root, HR, OLD if old_current else NEW)
+
+
+@pytest.mark.parametrize("point", ["before_commit", "after_commit", "after_unlink", "delete_chunks"])
+def test_delete_crash(root, monkeypatch, point):
+    embedder = FakeEmbedder()
+    file_id = pipeline.add("meera", HR, "a.pdf", text_pdf(OLD), embedder)
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        inject(patch, point, embedder)
+        pipeline.delete("meera", file_id)
+    pages = OLD if point == "before_commit" else []
+    assert_audience(HR, pages)
+    recover(root, HR, pages)
+
+
+@pytest.mark.parametrize("source, destination", [(HR, PUBLIC), (PUBLIC, HR)])
+@pytest.mark.parametrize("point", ["before_commit", "after_commit"])
+def test_move_crash(root, monkeypatch, source, destination, point):
+    embedder = FakeEmbedder()
+    file_id = pipeline.add("meera", source, "a.pdf", text_pdf(OLD), embedder)
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        inject(patch, point, embedder)
+        pipeline.move("meera", file_id, destination)
+    folder = source if point == "before_commit" else destination
+    assert_audience(folder, OLD)
+    recover(root, folder, OLD)
+
+
+def test_move_after_interrupted_replace(root, monkeypatch):
+    embedder = FakeEmbedder()
+    file_id = pipeline.add("meera", HR, "a.pdf", text_pdf(OLD), embedder)
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        inject(patch, "after_commit", embedder)
+        pipeline.replace("meera", file_id, text_pdf(NEW), embedder)
+    assert index.count(file_id) == 2
+    assert_audience(HR, [])
+    pipeline.move("meera", file_id, PUBLIC)
+    assert_audience(PUBLIC, [])
+    recover(root, PUBLIC, NEW)

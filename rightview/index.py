@@ -1,3 +1,6 @@
+import warnings
+from datetime import timedelta
+
 import lancedb
 import pyarrow as pa
 
@@ -22,7 +25,10 @@ def _schema(dimension):
 
 
 def _table(dimension=None, *, create=False):
-    db = lancedb.connect(data_dir() / "index")
+    path = data_dir() / "index"
+    if not create and not path.exists():
+        return None
+    db = lancedb.connect(path)
     if "chunks" not in db.list_tables().tables:
         if create:
             return db.create_table("chunks", schema=_schema(dimension))
@@ -56,6 +62,35 @@ def count(file_id):
     condition = f"file_id = {_integer(file_id)}"
     table = _table()
     return 0 if table is None else table.count_rows(condition)
+
+
+def chunk_summary():
+    table = _table()
+    if table is None:
+        return {}
+    groups = {}
+    columns = ["file_id", "fingerprint", "page", "chunk_no"]
+    for row in table.search().select(columns).to_list():
+        total, fingerprints, positions = groups.get(row["file_id"], (0, set(), set()))
+        fingerprints.add(row["fingerprint"])
+        positions.add((row["page"], row["chunk_no"]))
+        groups[row["file_id"]] = total + 1, fingerprints, positions
+    return {key: (n, fingerprints, len(positions))
+            for key, (n, fingerprints, positions) in groups.items()}
+
+
+def compact():
+    table = _table()
+    if table is None:
+        return
+    # Start-up has exclusive access. Discard old versions and rewrite even sparse deletions.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", r"optimize\(cleanup_older_than=0\) removes every version", UserWarning)
+        table.optimize(
+            cleanup_older_than=timedelta(0),
+            delete_unverified=True,
+            compaction_options={"materialize_deletions_threshold": 0.0},
+        )
 
 
 def search(vector, allowed_ids, limit):
