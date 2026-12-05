@@ -46,11 +46,18 @@ def data_dir():
     return Path(os.environ.get("RIGHTVIEW_DATA_DIR") or "./data")
 
 
+def _catalog_path():
+    root = data_dir()
+    catalog = root / "catalog.sqlite3"
+    if not catalog.exists() and (stored_names() or (root / "index").exists()):
+        raise StoreError("Missing Rightview catalog")
+    return catalog
+
+
 @contextmanager
 def _catalog(create=False):
-    root = data_dir()
-    files = root / "files"
-    catalog = root / "catalog.sqlite3"
+    catalog = _catalog_path()
+    files = catalog.parent / "files"
     if create:
         files.mkdir(parents=True, exist_ok=True)
     else:
@@ -191,10 +198,7 @@ def remove_stored(name):
 
 
 def all_files():
-    root = data_dir()
-    if not (root / "catalog.sqlite3").exists():
-        if stored_names() or (root / "index").exists():
-            raise StoreError("Missing Rightview catalog")
+    if not _catalog_path().exists():
         return []
     with _catalog() as (db, _):
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":

@@ -66,8 +66,10 @@ def main(argv=None):
         setup(embedder)
     except index.DimensionMismatch:
         parser.error(
-            "The index uses a different embedding size. To rebuild the demo, "
-            f"delete the data folder ({store.data_dir().resolve()}) and run again."
+            "The index uses a different embedding size. For demo data only, "
+            f"delete the data folder ({store.data_dir().resolve()}) and run again. "
+            "For a real store, rebuild the index by re-indexing the documents. "
+            "Do not delete the data folder."
         )
 
 

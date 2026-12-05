@@ -51,4 +51,6 @@ def test_other_dimension_stops_before_repairs(root, monkeypatch, capsys):
     assert error.value.code != 0
     message = capsys.readouterr().err.lower()
     assert "delete" in message and "data folder" in message and "run again" in message
+    assert "demo data only" in message
+    assert "real store" in message and "re-index" in message and "do not delete" in message
     assert disk(root) == before

@@ -81,6 +81,37 @@ def test_invalid_catalog_preserves_every_byte(root, problem):
     assert disk(root) == before
 
 
+@pytest.mark.parametrize("remains", ["stored", "temp", "index"])
+def test_add_refuses_to_recreate_lost_catalog(root, remains):
+    catalog = root / "catalog.sqlite3"
+    if remains == "stored":
+        store.add("meera", "HR", "a.pdf", b"first")
+        store.add("meera", "HR", "b.pdf", b"second")
+        catalog.unlink()
+    elif remains == "temp":
+        (root / "files").mkdir(parents=True)
+        (root / "files" / "partial.tmp").write_bytes(b"partial")
+    else:
+        (root / "index").mkdir(parents=True)
+
+    before = disk(root)
+    paths = set(root.rglob("*"))
+    with pytest.raises(store.StoreError):
+        store.add("meera", "HR", "new.pdf", b"new")
+    assert not catalog.exists()
+    assert set(root.rglob("*")) == paths
+    assert disk(root) == before
+    with pytest.raises(store.StoreError):
+        reconcile(FakeEmbedder())
+    assert disk(root) == before
+
+
+def test_add_in_existing_empty_directory(root):
+    root.mkdir()
+    file_id = store.add("meera", "HR", "a.pdf", b"first")
+    assert store.read_bytes(file_id) == b"first"
+
+
 def test_invalid_storage_reference_blocks_cleanup(root):
     add()
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
