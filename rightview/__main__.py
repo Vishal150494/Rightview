@@ -5,6 +5,7 @@ from pathlib import Path
 import uvicorn
 
 from .embeddings import FakeEmbedder, OllamaEmbedder
+from .models import FakeModel, OllamaModel, quote_first
 from .server import create_app
 from .settings import load_settings, session_secret
 
@@ -21,8 +22,11 @@ def main():
     except ValueError as error:
         raise SystemExit(str(error)) from None
 
-    embedder = FakeEmbedder() if settings.embedder == "fake" else OllamaEmbedder()
-    app = create_app(embedder, Path("config/folder_rules.yaml"))
+    if settings.embedder == "fake":
+        embedder, model = FakeEmbedder(), FakeModel(quote_first, record=False)
+    else:
+        embedder, model = OllamaEmbedder(), OllamaModel()
+    app = create_app(embedder, Path("config/folder_rules.yaml"), model)
     uvicorn.run(app, host=os.environ.get("RIGHTVIEW_HOST") or "127.0.0.1", port=port, workers=1)
 
 

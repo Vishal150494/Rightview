@@ -37,6 +37,10 @@ Source of truth for scope. If a task conflicts with a line here, stop and say wh
 | D31 | Sprint 3 split | 3a covers server start-up, accounts and "my" (Prompts 9–11). 3b covers answers, the answer-time access check and ops reporting (Prompts 12–13) | Establish identity and search scope before generating answers |
 | D32 | Accounts and sessions | Keep accounts and revocable sessions in data/accounts.sqlite3, separate from the document catalog. See the rules below | A signed cookie identifies a server-side session. Logout invalidates copied cookies immediately |
 | D33 | Search route | POST /api/search accepts a question from a signed-in user with CSRF protection and returns permitted chunks and the personal flag | Sending the question in the JSON body keeps it out of URLs and uvicorn access logs. Do not log questions or results on this route |
+| D34 | Answer route | POST /api/ask returns the whole answer as JSON. Like search, require login, CSRF and only a question string of 1 to 500 characters. Take the username from the session and apply D30 | Streaming waits for the Sprint 4 chat screen |
+| D35 | Citations | Number the excerpts. The model returns a string answer and integer source numbers in JSON. Keep only sent numbers and build unique citations in excerpt order from the catalog and indexed page. Refuse if none are valid | The model cannot supply citation metadata |
+| D36 | Answer-time check (D19) | Hold the shared lock for scoped retrieval and re-checking, release it for generation, then check every sent file under the lock again. Refuse the whole answer if any file is no longer ready, has a different fingerprint or fails current read or scope rules | Even an uncited excerpt can influence the answer |
+| D37 | Floor tuning | Keep D29 at 0.50 for now. Run scripts/score_questions.py on Vishal's laptop with Ollama for all 13 questions | Use the measured scores to set the floor in the next prompt |
 
 ## Account and session rules (D32)
 

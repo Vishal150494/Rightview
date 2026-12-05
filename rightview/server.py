@@ -9,10 +9,11 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import access, accounts, index, search
+from . import access, accounts, answers, index, search
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
+from .models import MODEL_FAILURE, ModelError, OllamaModel
 from .reconcile import reconcile
 from .settings import load_settings, session_secret
 
@@ -45,6 +46,21 @@ class SearchHit:
 class SearchResults:
     personal: bool
     results: list[SearchHit]
+
+
+@dataclass
+class Source:
+    file_id: int
+    folder: str
+    name: str
+    page: int
+
+
+@dataclass
+class Answer:
+    answer: str
+    refused: bool
+    sources: list[Source]
 
 
 def current_user(request: Request) -> Identity:
@@ -99,7 +115,10 @@ def login(request: Request, response: Response, username: str = Body(), password
     return Identity(username, accounts.get_user(username)["roles"], csrf)
 
 
-def create_app(embedder, rules_path):
+def create_app(embedder, rules_path, model=None):
+    if model is None:
+        model = OllamaModel()
+
     @asynccontextmanager
     async def lifespan(app):
         with ExitStack() as lifetime:
@@ -147,6 +166,16 @@ def create_app(embedder, rules_path):
         except EmbeddingError:
             raise HTTPException(503, "Search is unavailable") from None
         return SearchResults(personal, [SearchHit(**hit) for hit in hits])
+
+    @app.post("/api/ask")
+    def ask(body: SearchQuestion, user: Identity = Depends(current_user)) -> Answer:
+        try:
+            return answers.answer(user.username, body.question, embedder, model,
+                                  search.is_personal(body.question))
+        except EmbeddingError:
+            raise HTTPException(503, "Search is unavailable") from None
+        except ModelError:
+            raise HTTPException(503, MODEL_FAILURE) from None
 
     @app.get("/api/health")
     def health():
