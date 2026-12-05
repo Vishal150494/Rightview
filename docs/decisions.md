@@ -33,14 +33,16 @@ Source of truth for scope. If a task conflicts with a line here, stop and say wh
 | D27 | Data folder setting | RIGHTVIEW_DATA_DIR from the environment, default ./data. See D28 for .env loading | Keeps the store independent of how settings are loaded |
 | D28 | Settings loading | At start-up python-dotenv reads .env without overriding environment variables. RIGHTVIEW_DATA_DIR defaults to ./data, RIGHTVIEW_EMBEDDER accepts ollama (default) or fake, and RIGHTVIEW_SESSION_SECRET is used from Prompt 10. Commit only empty settings in .env.example | Local defaults stay private and the environment takes precedence |
 | D29 | Relevance | Drop chunks scoring below 0.50. Tune the floor against the 13 questions in Sprint 3b. If the remaining chunks don't answer the question, the model must reply "I can't find that in documents you can access" | A weak match should never force an answer |
-| D30 | "My" questions | Match I, me, my, mine or myself as whole words, ignoring case. Search only the asker's own personal folder and permitted shared documents, never another employee's personal folder, even for HR | Keeps personal answers about the asker |
+| D30 | "My" questions | Match I, me, my, mine or myself as whole words, ignoring case. Such a question searches the asker's own personal folder, the personal folders of employees the question names, and shared documents. Every file still needs read access under the normal rules. No other personal folder is used, even for HR | An ordinary word such as "Will" counts as a name if it matches an employee folder. This can widen an HR search within existing read permissions |
 | D31 | Sprint 3 split | 3a covers server start-up, accounts and "my" (Prompts 9–11). 3b covers answers, the answer-time access check and ops reporting (Prompts 12–13) | Establish identity and search scope before generating answers |
 | D32 | Accounts and sessions | Keep accounts and revocable sessions in data/accounts.sqlite3, separate from the document catalog. See the rules below | A signed cookie identifies a server-side session. Logout invalidates copied cookies immediately |
+| D33 | Search route | POST /api/search accepts a question from a signed-in user with CSRF protection and returns permitted chunks and the personal flag | Sending the question in the JSON body keeps it out of URLs and uvicorn access logs. Do not log questions or results on this route |
 
 ## Account and session rules (D32)
 
 - Store the username, bcrypt password hash, roles, employee folder and creation time. Accept passwords of 8 to 72 UTF-8 bytes and reject longer inputs without truncation.
-- Unknown users and wrong passwords get the same 401 response. Check unknown users against a fixed dummy bcrypt hash. After five failures, block that username for 60 seconds. Restarting clears the in-memory counters.
+- Unknown users and wrong passwords get the same 401 response. Check unknown users against a fixed dummy bcrypt hash. After five failures, block that username for 60 seconds. Forget failures after 15 minutes without another failure or on restart.
+- Anyone can lock a username out for 60 seconds by entering five wrong passwords. This limit is acceptable on the office LAN. Document it in the README in Sprint 8.
 - Require RIGHTVIEW_SESSION_SECRET at start-up with at least 32 characters. Use itsdangerous to sign a random session ID. Store only its SHA-256 digest, username, CSRF token and expiry 12 hours after login. Delete the row on logout.
 - Set rv_session with HttpOnly, SameSite=Strict and Path=/. The office LAN demo uses plain HTTP, so Secure is off. Document this in the README in Sprint 8.
 - Login requires JSON and rejects a supplied Origin that differs from the server origin. Every other POST, PUT, PATCH or DELETE requires X-CSRF-Token matching the session token via hmac.compare_digest. Always take the authenticated username from the session. Ignore identity claims in bodies, queries and headers.
@@ -49,7 +51,7 @@ Source of truth for scope. If a task conflicts with a line here, stop and say wh
 
 - S1: a file in an unmapped folder is visible to nobody until mapped.
 - S2: an override stays with the file when it moves.
-- S4: "my" questions never use another employee's personal folder, even for HR.
+- S4: "my" questions use permitted shared documents, the asker's own personal folder and readable personal folders of employees named in the question. Even HR cannot use any other personal folder.
 - S5: the Admin role gets answers under the same rules; admin is not automatically HR.
 - S6: the audit log keeps questions and file names, not answer text.
 - S6: log entries stay until the admin clears them.

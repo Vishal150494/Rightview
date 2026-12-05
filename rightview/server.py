@@ -3,12 +3,14 @@ from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from threading import Lock
 from time import monotonic
+from typing import Annotated
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import access, accounts, index
+from . import access, accounts, index, search
+from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
 from .reconcile import reconcile
@@ -20,6 +22,29 @@ class Identity:
     username: str
     roles: list[str]
     csrf_token: str
+
+
+@dataclass
+class SearchQuestion:
+    __pydantic_config__ = {"extra": "forbid"}
+    question: Annotated[str, Body(min_length=1, max_length=500)]
+
+
+@dataclass
+class SearchHit:
+    file_id: int
+    folder: str
+    name: str
+    page: int
+    chunk_no: int
+    text: str
+    score: float
+
+
+@dataclass
+class SearchResults:
+    personal: bool
+    results: list[SearchHit]
 
 
 def current_user(request: Request) -> Identity:
@@ -48,17 +73,25 @@ def protect_changes(request: Request):
         raise HTTPException(403, "Invalid CSRF token")
 
 
+def _failure_count(failures, username, now):
+    count, last = failures.get(username, (0, 0))
+    if count >= 5 and now - last < 60:
+        raise HTTPException(429, "Try again later")
+    return count if count < 5 and now - last < 900 else 0
+
+
 def login(request: Request, response: Response, username: str = Body(), password: str = Body()) -> Identity:
     state = request.app.state
     with state.login_lock:
-        count, until = state.failures.get(username, (0, 0))
-        if until > monotonic():
-            raise HTTPException(429, "Try again later")
-        if until:
-            count = 0
-        if not accounts.check_password(username, password):
-            count += 1
-            state.failures[username] = (count, monotonic() + 60 if count >= 5 else 0)
+        now = monotonic()
+        state.failures = {name: entry for name, entry in state.failures.items() if now - entry[1] < 900}
+        _failure_count(state.failures, username, now)
+    valid = accounts.check_password(username, password)
+    with state.login_lock:
+        now = monotonic()
+        count = _failure_count(state.failures, username, now)
+        if not valid:
+            state.failures[username] = (count + 1, now)
             raise HTTPException(401, "Invalid username or password")
         state.failures.pop(username, None)
     cookie, csrf = accounts.create_session(username)
@@ -74,7 +107,10 @@ def create_app(embedder, rules_path):
                 settings = load_settings()
                 lifetime.enter_context(instance_lock(settings.data_dir))
                 session_secret()
-                access.load_rules(rules_path, accounts.all_users())
+                users = accounts.all_users()
+                if not users:
+                    raise access.SettingsError("No user accounts. For the demo, run python -m scripts.setup_demo first.")
+                access.load_rules(rules_path, users)
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
                 accounts.delete_expired_sessions()
@@ -101,6 +137,16 @@ def create_app(embedder, rules_path):
         accounts.delete_session(request.cookies["rv_session"])
         response.delete_cookie("rv_session", path="/", httponly=True, samesite="strict")
         return {"status": "ok"}
+
+    @app.post("/api/search")
+    def find(body: SearchQuestion, user: Identity = Depends(current_user)) -> SearchResults:
+        personal = search.is_personal(body.question)
+        try:
+            # Resolve names from current accounts inside the retrieval lock.
+            hits = search.search(user.username, body.question, embedder, personal=personal, named=None)
+        except EmbeddingError:
+            raise HTTPException(503, "Search is unavailable") from None
+        return SearchResults(personal, [SearchHit(**hit) for hit in hits])
 
     @app.get("/api/health")
     def health():

@@ -44,7 +44,7 @@ def test_startup_and_routes(demo, root):
         response = client.get("/api/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
-        paths = {"/api/health", "/api/login", "/api/logout", "/api/me"}
+        paths = {"/api/health", "/api/login", "/api/logout", "/api/me", "/api/search"}
         assert {route.path for route in demo.routes} == paths | {"/openapi.json"}
         assert set(client.get("/openapi.json").json()["paths"]) == paths
         for path in ("/docs", "/redoc"):

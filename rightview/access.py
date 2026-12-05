@@ -33,6 +33,13 @@ def _parts(path):
     return parts
 
 
+def personal_owner(path):
+    parts = _parts(path)
+    if len(parts) >= 4 and parts[:2] == ("HR", "Payslips"):
+        return parts[2]
+    return None
+
+
 def _members(grants, folder, users):
     allowed = set()
     for grant in grants:
@@ -93,6 +100,10 @@ def _allowed(rules, username, path, permission):
             return username in permissions[permission]
         folder = folder[:-1]
     return False
+
+
+def has_read_grant(username):
+    return any(username in rule.get("read", ()) for rule in _rules.values())
 
 
 def may_read(username, file):

@@ -3,7 +3,9 @@ import os
 import secrets
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 import pytest
@@ -136,6 +138,7 @@ def test_command_missing_secret(credentials, tmp_path, monkeypatch):
 
 
 def test_command_failed_startup_without_env_file(credentials, tmp_path, monkeypatch):
+    accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["Employee"], "Rohan")
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
     monkeypatch.setenv("RIGHTVIEW_EMBEDDER", "fake")
     result = subprocess.run([sys.executable, "-m", "rightview"], cwd=tmp_path,
@@ -143,6 +146,37 @@ def test_command_failed_startup_without_env_file(credentials, tmp_path, monkeypa
     assert result.returncode != 0
     assert "folder_rules.yaml" in result.stderr
     assert ".env" in result.stderr and "project folder" in result.stderr
+
+
+def test_empty_accounts_explain_setup(app):
+    with pytest.raises(ValueError) as error, TestClient(app):
+        pytest.fail("Server started")
+    assert str(error.value) == "No user accounts. For the demo, run python -m scripts.setup_demo first."
+
+
+def test_stale_failures_are_pruned(client, monkeypatch):
+    monkeypatch.setattr(server, "monotonic", lambda: 100)
+    for _ in range(4):
+        assert login(client, wrong=True).status_code == 401
+    monkeypatch.setattr(server, "monotonic", lambda: 1001)
+    assert login(client, "unknown", wrong=True).status_code == 401
+    assert "rohan" not in client.app.state.failures
+    assert login(client, wrong=True).status_code == 401
+    assert login(client).status_code == 200
+
+
+def test_login_checks_can_overlap(client, monkeypatch):
+    barrier = Barrier(2)
+    original = accounts.check_password
+
+    def check(username, password):
+        barrier.wait(timeout=5)
+        return original(username, password)
+
+    monkeypatch.setattr(accounts, "check_password", check)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(login, client, user, wrong=True) for user in ("rohan", "meera")]
+        assert [call.result(timeout=10).status_code for call in calls] == [401, 401]
 
 
 def test_startup_disables_auto_telemetry_and_cleans_sessions(credentials, tmp_path, monkeypatch):
