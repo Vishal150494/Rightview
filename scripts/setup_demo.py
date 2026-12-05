@@ -5,7 +5,9 @@ from pathlib import Path
 
 from rightview import access, index, pipeline, store
 from rightview.embeddings import FakeEmbedder, OllamaEmbedder
+from rightview.instance import InstanceBusy, instance_lock
 from rightview.reconcile import reconcile
+from rightview.settings import load_settings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +23,11 @@ OWNERS = {"Policies": "meera", "HR": "meera", "Finance": "finance_user"}
 
 
 def setup(embedder):
+    with instance_lock(store.data_dir()):
+        _load_demo(embedder)
+
+
+def _load_demo(embedder):
     access.load_rules(ROOT / "config" / "folder_rules.yaml", USERS)
     index.check_dimension(embedder.dimension)
     reconcile(embedder)
@@ -59,11 +66,14 @@ def setup(embedder):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Load the Rightview demo PDFs.")
-    parser.add_argument("--embedder", choices=("ollama", "fake"), default="ollama")
+    parser.add_argument("--embedder", choices=("ollama", "fake"))
     args = parser.parse_args(argv)
-    embedder = OllamaEmbedder() if args.embedder == "ollama" else FakeEmbedder()
     try:
-        setup(embedder)
+        settings = load_settings()
+        choice = args.embedder or settings.embedder
+        setup(OllamaEmbedder() if choice == "ollama" else FakeEmbedder())
+    except (InstanceBusy, access.SettingsError) as error:
+        parser.error(str(error))
     except index.DimensionMismatch:
         parser.error(
             "The index uses a different embedding size. For demo data only, "

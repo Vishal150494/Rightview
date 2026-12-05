@@ -2,10 +2,12 @@ from hashlib import sha256
 
 from . import index, pipeline, store
 from .embeddings import EmbeddingError
+from .lock import locked
 
 
+@locked
 def reconcile(embedder):
-    """Run with exclusive access before accepting searches or file changes."""
+    """Repair the store and index before accepting searches or file changes."""
     rows = store.all_files()
     summary = index.chunk_summary()
     counts = dict(removed_files=0, removed_chunks=0, marked_missing=0, marked_changed=0,

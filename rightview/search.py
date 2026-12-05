@@ -1,4 +1,5 @@
 from . import access, index, store
+from .lock import locked
 
 
 def _allowed(username):
@@ -8,6 +9,7 @@ def _allowed(username):
     }
 
 
+@locked
 def search(username, query, embedder, limit=5):
     allowed = _allowed(username)
     if not allowed:

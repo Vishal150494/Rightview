@@ -32,7 +32,7 @@ Use only these. If a task seems to need anything else, stop and ask first.
 - Environment: Python 3.13 in a virtual environment at .venv. Keep a
   requirements.txt with pinned versions. Keep .venv, .env, the SQLite file,
   the LanceDB folder and the file store out of git (.gitignore).
-- Backend: FastAPI as a JSON API, uvicorn, python-multipart (needed for
+- Backend: FastAPI as a JSON API, uvicorn, python-dotenv, python-multipart (needed for
   uploads), itsdangerous (signed session cookies). Answers stream to the UI as
   Server-Sent Events.
 - Frontend (in frontend/): React + TypeScript built with Vite, Tailwind CSS,

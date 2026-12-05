@@ -4,3 +4,7 @@ pypdf==7.2.0
 lancedb==0.42.1
 pyarrow==26.0.1
 ollama==0.6.4
+fastapi==0.165.1
+uvicorn==0.55.0
+httpx==0.29.0
+python-dotenv==1.2.4

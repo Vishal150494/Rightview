@@ -2,6 +2,8 @@ from pathlib import Path
 
 import yaml
 
+from .lock import locked
+
 
 class SettingsError(ValueError):
     pass
@@ -51,6 +53,7 @@ def _members(grants, folder, users):
     return allowed
 
 
+@locked
 def load_rules(settings, users):
     global _rules
     # Deny access until the entire replacement has passed validation.
