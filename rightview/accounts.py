@@ -1,0 +1,138 @@
+import hmac
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import closing, contextmanager
+from hashlib import sha256
+from time import time
+
+import bcrypt
+from itsdangerous import BadSignature, Signer
+
+from . import access, store
+from .settings import session_secret
+
+
+# One unreachable credential per process keeps unknown-user checks equally expensive.
+_DUMMY = bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt())
+
+
+@contextmanager
+def _database():
+    root = store.data_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(root / "accounts.sqlite3")) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS users (
+            username TEXT PRIMARY KEY, password_hash BLOB NOT NULL,
+            roles TEXT NOT NULL, employee_folder TEXT, created REAL NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS sessions (
+            id_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
+            csrf_token TEXT NOT NULL, expires REAL NOT NULL)""")
+        yield db
+
+
+def _password_bytes(password):
+    data = password.encode("utf-8")
+    if not 8 <= len(data) <= 72:
+        raise ValueError("Password must be 8 to 72 UTF-8 bytes")
+    return data
+
+
+def create_user(username, password, roles, employee_folder, *, update=False):
+    if not re.fullmatch("[a-z0-9_]+", username):
+        raise ValueError("Invalid username")
+    if not isinstance(roles, list) or not roles or not set(roles) <= access.ROLES:
+        raise ValueError("Invalid roles")
+    hashed = bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt())
+    sql = """INSERT INTO users (username, password_hash, roles, employee_folder, created)
+             VALUES (?, ?, ?, ?, ?)"""
+    if update:
+        sql += """ ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash,
+                   roles=excluded.roles, employee_folder=excluded.employee_folder"""
+    with _database() as db:
+        db.execute(sql, (username, hashed, json.dumps(roles), employee_folder, time()))
+        if update:
+            db.execute("DELETE FROM sessions WHERE username=?", (username,))
+
+
+def set_password(username, password):
+    hashed = bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt())
+    with _database() as db:
+        result = db.execute("UPDATE users SET password_hash=? WHERE username=?", (hashed, username))
+        if not result.rowcount:
+            raise ValueError("Unknown user")
+        db.execute("DELETE FROM sessions WHERE username=?", (username,))
+
+
+def get_user(username):
+    with _database() as db:
+        row = db.execute("SELECT roles, employee_folder FROM users WHERE username=?", (username,)).fetchone()
+    if row is None:
+        return None
+    return {"roles": json.loads(row[0]), "employee_folder": row[1]}
+
+
+def all_users():
+    with _database() as db:
+        return {
+            name: {"roles": json.loads(roles), "employee_folder": folder}
+            for name, roles, folder in db.execute("SELECT username, roles, employee_folder FROM users")
+        }
+
+
+def check_password(username, password):
+    try:
+        data = _password_bytes(password)
+    except ValueError:
+        bcrypt.checkpw(secrets.token_bytes(32), _DUMMY)
+        return False
+    with _database() as db:
+        row = db.execute("SELECT password_hash FROM users WHERE username=?", (username,)).fetchone()
+    return bcrypt.checkpw(data, row[0] if row else _DUMMY) and row is not None
+
+
+def create_session(username):
+    raw = secrets.token_urlsafe(32).encode("ascii")
+    cookie = Signer(session_secret()).sign(raw).decode("ascii")
+    csrf = secrets.token_urlsafe(32)
+    with _database() as db:
+        db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)",
+                   (sha256(raw).hexdigest(), username, csrf, time() + 12 * 3600))
+    return cookie, csrf
+
+
+def _session_key(cookie):
+    if not cookie or not cookie.isascii():
+        return None
+    signer = Signer(session_secret())
+    try:
+        raw = signer.unsign(cookie)
+    except BadSignature:
+        return None
+    # Reject alternate base64 spellings of the same signature.
+    if not hmac.compare_digest(signer.sign(raw), cookie.encode("ascii")):
+        return None
+    return sha256(raw).hexdigest()
+
+
+def get_session(signed_cookie):
+    key = _session_key(signed_cookie)
+    if key is None:
+        return None
+    with _database() as db:
+        row = db.execute("SELECT username, csrf_token FROM sessions WHERE id_hash=? AND expires>?",
+                         (key, time())).fetchone()
+    if row is None:
+        return None
+    return {"username": row[0], "csrf_token": row[1]}
+
+
+def delete_session(signed_cookie):
+    with _database() as db:
+        db.execute("DELETE FROM sessions WHERE id_hash=?", (_session_key(signed_cookie),))
+
+
+def delete_expired_sessions():
+    with _database() as db:
+        db.execute("DELETE FROM sessions WHERE expires<=?", (time(),))

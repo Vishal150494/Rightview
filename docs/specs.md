@@ -48,7 +48,7 @@ Done when: HR uploads a new slip into `HR/Payslips/Rohan/` and Rohan and HR can 
 Goal: every question is tied to one known person.
 
 - The admin creates each user with a username, password, one or more roles (Employee, HR, Finance, Management, Admin) and the employee name used for their personal folder.
-- Questions with "my", "me" or "I" use the asker's own personal folder plus shared documents, and never another employee's personal folder, even for HR.
+- Questions with "my", "me", "I", "mine" or "myself" use the asker's own personal folder and shared documents, plus the personal folders of employees the question names. Normal read permissions apply to every file. Even HR cannot use any other personal folder.
 - Passwords are stored hashed, never as plain text.
 
 Done when: test 10 (Rohan's own pay) and test 13 (Meera asking for "my" pay) both pass.

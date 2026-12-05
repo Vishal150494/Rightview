@@ -2,28 +2,34 @@ from hashlib import sha256
 
 from . import index, store
 from .documents import UnreadableDocument, chunk_pages, extract_pages
+from .lock import locked
 
 
+@locked
 def add(username, folder, name, data, embedder):
     file_id = store.add(username, folder, name, data)
     index_file(file_id, embedder)
     return file_id
 
 
+@locked
 def replace(username, file_id, data, embedder):
     store.replace(username, file_id, data)
     index_file(file_id, embedder)
 
 
+@locked
 def delete(username, file_id):
     store.delete(username, file_id)
     index.delete_file(file_id)
 
 
+@locked
 def move(username, file_id, new_folder):
     store.move(username, file_id, new_folder)
 
 
+@locked
 def index_file(file_id, embedder):
     row = store.file_record(file_id)
     if row["status"] != "pending":

@@ -2,6 +2,8 @@ from pathlib import Path
 
 import yaml
 
+from .lock import locked
+
 
 class SettingsError(ValueError):
     pass
@@ -20,7 +22,7 @@ class _RulesLoader(yaml.SafeLoader):
         return mapping
 
 
-_ROLES = {"Employee", "HR", "Finance", "Management", "Admin"}
+ROLES = {"Employee", "HR", "Finance", "Management", "Admin"}
 _rules = {}
 
 
@@ -31,6 +33,13 @@ def _parts(path):
     return parts
 
 
+def personal_owner(path):
+    parts = _parts(path)
+    if len(parts) >= 4 and parts[:2] == ("HR", "Payslips"):
+        return parts[2]
+    return None
+
+
 def _members(grants, folder, users):
     allowed = set()
     for grant in grants:
@@ -39,7 +48,7 @@ def _members(grants, folder, users):
         kind, _, name = grant.partition(":")
         if grant == "everyone":
             allowed.update(users)
-        elif kind == "role" and name in _ROLES:
+        elif kind == "role" and name in ROLES:
             allowed.update(user for user, info in users.items() if name in info["roles"])
         elif kind == "user" and name in users:
             if folder[:2] == ("HR", "Payslips") and len(folder) >= 3:
@@ -51,6 +60,7 @@ def _members(grants, folder, users):
     return allowed
 
 
+@locked
 def load_rules(settings, users):
     global _rules
     # Deny access until the entire replacement has passed validation.
@@ -90,6 +100,10 @@ def _allowed(rules, username, path, permission):
             return username in permissions[permission]
         folder = folder[:-1]
     return False
+
+
+def has_read_grant(username):
+    return any(username in rule.get("read", ()) for rule in _rules.values())
 
 
 def may_read(username, file):

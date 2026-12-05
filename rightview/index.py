@@ -4,6 +4,7 @@ from datetime import timedelta
 import lancedb
 import pyarrow as pa
 
+from .lock import locked
 from .store import data_dir
 
 
@@ -87,6 +88,7 @@ def chunk_summary():
             for key, (n, fingerprints, positions) in groups.items()}
 
 
+@locked
 def compact():
     table = _table()
     if table is None:
