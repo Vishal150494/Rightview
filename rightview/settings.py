@@ -19,3 +19,10 @@ def load_settings():
     if embedder not in ("ollama", "fake"):
         raise SettingsError("RIGHTVIEW_EMBEDDER must be ollama or fake")
     return Settings(store.data_dir(), embedder)
+
+
+def session_secret():
+    value = os.environ.get("RIGHTVIEW_SESSION_SECRET", "")
+    if len(value) < 32:
+        raise SettingsError("RIGHTVIEW_SESSION_SECRET must be at least 32 characters")
+    return value

@@ -1,9 +1,10 @@
 import argparse
+import os
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 
-from rightview import access, index, pipeline, store
+from rightview import access, accounts, index, pipeline, store
 from rightview.embeddings import FakeEmbedder, OllamaEmbedder
 from rightview.instance import InstanceBusy, instance_lock
 from rightview.reconcile import reconcile
@@ -12,13 +13,13 @@ from rightview.settings import load_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "demo"
-USERS = {
-    "admin": {"roles": ["Admin"], "employee_folder": None},
-    "rohan": {"roles": ["Employee"], "employee_folder": "Rohan"},
-    "ananya": {"roles": ["Employee"], "employee_folder": "Ananya"},
-    "meera": {"roles": ["HR"], "employee_folder": None},
-    "finance_user": {"roles": ["Finance"], "employee_folder": None},
-}
+DEMO_USERS = (
+    ("admin", ["Admin"], None),
+    ("rohan", ["Employee"], "Rohan"),
+    ("ananya", ["Employee"], "Ananya"),
+    ("meera", ["HR"], None),
+    ("finance_user", ["Finance"], None),
+)
 OWNERS = {"Policies": "meera", "HR": "meera", "Finance": "finance_user"}
 
 
@@ -28,8 +29,16 @@ def setup(embedder):
 
 
 def _load_demo(embedder):
-    access.load_rules(ROOT / "config" / "folder_rules.yaml", USERS)
+    password = os.environ.get("RIGHTVIEW_DEMO_PASSWORD")
+    if not password or not 8 <= len(password.encode("utf-8")) <= 72:
+        raise access.SettingsError("RIGHTVIEW_DEMO_PASSWORD must be set to 8 to 72 UTF-8 bytes")
     index.check_dimension(embedder.dimension)
+    for name, roles, folder in DEMO_USERS:
+        profile = {"roles": roles, "employee_folder": folder}
+        if accounts.get_user(name) == profile and accounts.check_password(name, password):
+            continue
+        accounts.create_user(name, password, roles, folder, update=True)
+    access.load_rules(ROOT / "config" / "folder_rules.yaml", accounts.all_users())
     reconcile(embedder)
     existing = {(row["folder"], row["name"]): row for row in store.all_files()}
     loaded = skipped = replaced = 0
@@ -59,7 +68,7 @@ def _load_demo(embedder):
     print(", ".join(f"{status} {counts[status]}" for status in statuses))
     print("Visible ready files")
     ready = store.ready_files()
-    for username in USERS:
+    for username, _, _ in DEMO_USERS:
         visible = sum(access.may_read(username, f"{r['folder']}/{r['name']}") for r in ready)
         print(username, visible)
 

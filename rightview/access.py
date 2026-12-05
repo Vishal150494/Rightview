@@ -22,7 +22,7 @@ class _RulesLoader(yaml.SafeLoader):
         return mapping
 
 
-_ROLES = {"Employee", "HR", "Finance", "Management", "Admin"}
+ROLES = {"Employee", "HR", "Finance", "Management", "Admin"}
 _rules = {}
 
 
@@ -41,7 +41,7 @@ def _members(grants, folder, users):
         kind, _, name = grant.partition(":")
         if grant == "everyone":
             allowed.update(users)
-        elif kind == "role" and name in _ROLES:
+        elif kind == "role" and name in ROLES:
             allowed.update(user for user, info in users.items() if name in info["roles"])
         elif kind == "user" and name in users:
             if folder[:2] == ("HR", "Payslips") and len(folder) >= 3:

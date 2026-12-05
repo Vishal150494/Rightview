@@ -1,4 +1,5 @@
 import shutil
+from hashlib import sha256
 from unittest.mock import Mock
 
 import pytest
@@ -7,8 +8,15 @@ from rightview import store
 from rightview.embeddings import FakeEmbedder
 from scripts import setup_demo
 from test_documents import text_pdf
-from test_reconcile import disk
 from test_store import root
+
+
+pytestmark = pytest.mark.usefixtures("credentials")
+
+
+def disk(root):
+    # Compare every file without retaining account database bytes in test locals.
+    return {p: sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
 
 
 def test_setup_and_repeat(root, capsys, monkeypatch):
@@ -23,7 +31,8 @@ def test_setup_and_repeat(root, capsys, monkeypatch):
         monkeypatch.setattr(FakeEmbedder, method, Mock(side_effect=AssertionError))
     setup_demo.main(["--embedder", "fake"])
     assert "Loaded 0, skipped 8, replaced 0" in capsys.readouterr().out
-    assert disk(root) == before
+    unchanged = disk(root) == before
+    assert unchanged, "Repeated demo setup changed stored files"
 
 
 def test_edited_demo_replaces_same_id(root, tmp_path, monkeypatch, capsys):
@@ -53,4 +62,5 @@ def test_other_dimension_stops_before_repairs(root, monkeypatch, capsys):
     assert "delete" in message and "data folder" in message and "run again" in message
     assert "demo data only" in message
     assert "real store" in message and "re-index" in message and "do not delete" in message
-    assert disk(root) == before
+    unchanged = disk(root) == before
+    assert unchanged, "Dimension mismatch changed stored files"

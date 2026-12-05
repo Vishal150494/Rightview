@@ -28,11 +28,11 @@ BUSY = "Another Rightview process is using this data folder"
 
 
 @pytest.fixture
-def demo(root, monkeypatch, tmp_path):
+def demo(root, monkeypatch, tmp_path, credentials):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RIGHTVIEW_EMBEDDER", "fake")
     setup_demo.main(["--embedder", "fake"])
-    return create_app(setup_demo.USERS, FakeEmbedder(), RULES)
+    return create_app(FakeEmbedder(), RULES)
 
 
 def test_startup_and_routes(demo, root):
@@ -44,8 +44,9 @@ def test_startup_and_routes(demo, root):
         response = client.get("/api/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
-        assert {route.path for route in demo.routes} == {"/api/health", "/openapi.json"}
-        assert set(client.get("/openapi.json").json()["paths"]) == {"/api/health"}
+        paths = {"/api/health", "/api/login", "/api/logout", "/api/me"}
+        assert {route.path for route in demo.routes} == paths | {"/openapi.json"}
+        assert set(client.get("/openapi.json").json()["paths"]) == paths
         for path in ("/docs", "/redoc"):
             assert client.get(path).status_code == 404
 
@@ -67,7 +68,7 @@ def test_bad_catalog_stops_before_serving_or_removing_files(demo, root, missing)
 
 def test_dimension_mismatch_leaves_index_untouched(demo, root):
     before = disk(root / "index")
-    app = create_app(setup_demo.USERS, SimpleNamespace(dimension=768), RULES)
+    app = create_app(SimpleNamespace(dimension=768), RULES)
     with pytest.raises(index.DimensionMismatch), TestClient(app):
         pytest.fail("Server accepted requests")
     assert disk(root / "index") == before
@@ -78,13 +79,13 @@ def test_dimension_mismatch_leaves_index_untouched(demo, root):
 def test_invalid_rules_stop_startup(demo, tmp_path):
     rules = tmp_path / "folder_rules.yaml"
     rules.write_text("Policies: [", encoding="utf-8")
-    app = create_app(setup_demo.USERS, FakeEmbedder(), rules)
+    app = create_app(FakeEmbedder(), rules)
     with pytest.raises(access.SettingsError), TestClient(app):
         pytest.fail("Server accepted requests")
 
 
 def test_exclusive_until_shutdown(demo):
-    other = create_app(setup_demo.USERS, FakeEmbedder(), RULES)
+    other = create_app(FakeEmbedder(), RULES)
     with TestClient(demo):
         with pytest.raises(InstanceBusy, match=BUSY), TestClient(other):
             pytest.fail("Second server started")

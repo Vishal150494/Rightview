@@ -30,7 +30,8 @@ from documents they may see, decided by folder.
 ## Stack
 Use only these. If a task seems to need anything else, stop and ask first.
 - Environment: Python 3.13 in a virtual environment at .venv. Keep a
-  requirements.txt with pinned versions. Keep .venv, .env, the SQLite file,
+  requirements.txt with pinned versions. Install with
+  `pip install -r requirements.txt -c constraints.txt`. Keep .venv, .env, the SQLite files,
   the LanceDB folder and the file store out of git (.gitignore).
 - Backend: FastAPI as a JSON API, uvicorn, python-dotenv, python-multipart (needed for
   uploads), itsdangerous (signed session cookies). Answers stream to the UI as

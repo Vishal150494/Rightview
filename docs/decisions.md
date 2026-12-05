@@ -35,6 +35,15 @@ Source of truth for scope. If a task conflicts with a line here, stop and say wh
 | D29 | Relevance | Drop chunks scoring below 0.50. Tune the floor against the 13 questions in Sprint 3b. If the remaining chunks don't answer the question, the model must reply "I can't find that in documents you can access" | A weak match should never force an answer |
 | D30 | "My" questions | Match I, me, my, mine or myself as whole words, ignoring case. Search only the asker's own personal folder and permitted shared documents, never another employee's personal folder, even for HR | Keeps personal answers about the asker |
 | D31 | Sprint 3 split | 3a covers server start-up, accounts and "my" (Prompts 9–11). 3b covers answers, the answer-time access check and ops reporting (Prompts 12–13) | Establish identity and search scope before generating answers |
+| D32 | Accounts and sessions | Keep accounts and revocable sessions in data/accounts.sqlite3, separate from the document catalog. See the rules below | A signed cookie identifies a server-side session. Logout invalidates copied cookies immediately |
+
+## Account and session rules (D32)
+
+- Store the username, bcrypt password hash, roles, employee folder and creation time. Accept passwords of 8 to 72 UTF-8 bytes and reject longer inputs without truncation.
+- Unknown users and wrong passwords get the same 401 response. Check unknown users against a fixed dummy bcrypt hash. After five failures, block that username for 60 seconds. Restarting clears the in-memory counters.
+- Require RIGHTVIEW_SESSION_SECRET at start-up with at least 32 characters. Use itsdangerous to sign a random session ID. Store only its SHA-256 digest, username, CSRF token and expiry 12 hours after login. Delete the row on logout.
+- Set rv_session with HttpOnly, SameSite=Strict and Path=/. The office LAN demo uses plain HTTP, so Secure is off. Document this in the README in Sprint 8.
+- Login requires JSON and rejects a supplied Origin that differs from the server origin. Every other POST, PUT, PATCH or DELETE requires X-CSRF-Token matching the session token via hmac.compare_digest. Always take the authenticated username from the session. Ignore identity claims in bodies, queries and headers.
 
 ## Confirmed rules (were defaults in the specs)
 

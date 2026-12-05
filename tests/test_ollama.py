@@ -9,7 +9,7 @@ from scripts.setup_demo import setup
 
 
 @pytest.mark.ollama
-def test_real_ollama(tmp_path, monkeypatch, capsys):
+def test_real_ollama(tmp_path, monkeypatch, capsys, credentials):
     client = ollama.Client(host="http://127.0.0.1:11434")
     try:
         models = client.list().models
