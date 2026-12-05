@@ -1,0 +1,50 @@
+from hashlib import sha256
+
+from . import index, store
+from .documents import UnreadableDocument, chunk_pages, extract_pages
+
+
+def add(username, folder, name, data, embedder):
+    file_id = store.add(username, folder, name, data)
+    index_file(file_id, embedder)
+    return file_id
+
+
+def replace(username, file_id, data, embedder):
+    store.replace(username, file_id, data)
+    index_file(file_id, embedder)
+
+
+def delete(username, file_id):
+    store.delete(username, file_id)
+    index.delete_file(file_id)
+
+
+def move(username, file_id, new_folder):
+    store.move(username, file_id, new_folder)
+
+
+def index_file(file_id, embedder):
+    row = store.file_record(file_id)
+    if row["status"] != "pending":
+        return
+    try:
+        data = store.read_bytes(file_id)
+    except FileNotFoundError:
+        return
+    fingerprint = row["fingerprint"]
+    if sha256(data).hexdigest() != fingerprint:
+        return
+    try:
+        chunks = chunk_pages(extract_pages(data))
+    except UnreadableDocument as error:
+        index.delete_file(file_id)
+        store.mark_unreadable(file_id, fingerprint, str(error))
+        return
+
+    index.delete_file(file_id)
+    vectors = embedder.embed_documents([chunk.text for chunk in chunks])
+    index.add_chunks(file_id, fingerprint, chunks, vectors)
+    if index.count(file_id) != len(chunks):
+        raise RuntimeError("Indexed chunk count differs from the document")
+    store.mark_ready(file_id, fingerprint, len(chunks))

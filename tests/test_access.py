@@ -4,16 +4,10 @@ from pathlib import Path
 import pytest
 
 from rightview import access
+from scripts.setup_demo import USERS
 
 
 SETTINGS = Path(__file__).resolve().parents[1] / "config" / "folder_rules.yaml"
-USERS = {
-    "admin": {"roles": ["Admin"], "employee_folder": None},
-    "rohan": {"roles": ["Employee"], "employee_folder": "Rohan"},
-    "ananya": {"roles": ["Employee"], "employee_folder": "Ananya"},
-    "meera": {"roles": ["HR"], "employee_folder": None},
-    "finance_user": {"roles": ["Finance"], "employee_folder": None},
-}
 
 # Each row lists all allowed usernames. Every other demo user must be denied.
 READ = {
@@ -47,24 +41,24 @@ ADD = {
 @pytest.mark.parametrize("file", READ)
 def test_read_matrix(username, file):
     access.load_rules(SETTINGS, USERS)
-    assert access.may_read(username, "demo/" + file) is (username in READ[file])
+    assert access.may_read(username, file) is (username in READ[file])
 
 
 @pytest.mark.parametrize("username", USERS)
 @pytest.mark.parametrize("folder", ADD)
 def test_add_matrix(username, folder):
     access.load_rules(SETTINGS, USERS)
-    assert access.may_add(username, "demo/" + folder) is (username in ADD[folder])
+    assert access.may_add(username, folder) is (username in ADD[folder])
 
 
 @pytest.mark.parametrize("folder", [
-    "demo/HR/../Policies/",
-    "demo/HR/../../demo/Policies/",
-    "C:/demo/Policies/",
-    "/demo/Policies/",
+    "HR/../Policies/",
+    "HR/../../Policies/",
+    "C:/Policies/",
+    "/Policies/",
     "other/Policies/",
-    "demo/policies/",
-    "demo/PoliciesX/",
+    "policies/",
+    "PoliciesX/",
 ])
 def test_denied_paths(folder):
     access.load_rules(SETTINGS, USERS)
@@ -73,15 +67,21 @@ def test_denied_paths(folder):
         assert not access.may_add(username, folder)
 
 
+def test_demo_prefix_is_not_the_store_root():
+    access.load_rules(SETTINGS, USERS)
+    assert not access.may_read("rohan", "demo/Policies/x.pdf")
+    assert not access.may_add("meera", "demo/Policies/")
+
+
 def test_backslashes():
     access.load_rules(SETTINGS, USERS)
-    assert access.may_read("rohan", r"demo\HR\Payslips\Rohan\test.pdf")
-    assert access.may_add("meera", r"demo\HR\Reviews")
+    assert access.may_read("rohan", r"HR\Payslips\Rohan\test.pdf")
+    assert access.may_add("meera", r"HR\Reviews")
 
 
 def test_different_case_inherits_from_hr():
     access.load_rules(SETTINGS, USERS)
-    folder = "demo/HR/Payslips/rohan/"
+    folder = "HR/Payslips/rohan/"
     assert access.may_read("meera", folder + "test.pdf")
     assert not access.may_read("rohan", folder + "test.pdf")
     assert access.may_add("meera", folder)
@@ -90,8 +90,8 @@ def test_different_case_inherits_from_hr():
 
 def test_same_filename_different_folders():
     access.load_rules(SETTINGS, USERS)
-    policy = "demo/Policies/test.pdf"
-    invoice = "demo/Finance/Invoices/test.pdf"
+    policy = "Policies/test.pdf"
+    invoice = "Finance/Invoices/test.pdf"
     assert access.may_read("rohan", policy)
     assert not access.may_read("rohan", invoice)
     assert access.may_read("finance_user", policy)
@@ -102,18 +102,18 @@ def test_admin_plus_hr_has_exactly_hr_rights():
     users = {**USERS, "admin": {"roles": ["Admin", "HR"], "employee_folder": None}}
     access.load_rules(SETTINGS, users)
     for file, readers in READ.items():
-        assert access.may_read("admin", "demo/" + file) is ("meera" in readers)
+        assert access.may_read("admin", file) is ("meera" in readers)
     for folder, writers in ADD.items():
-        assert access.may_add("admin", "demo/" + folder) is ("meera" in writers)
+        assert access.may_add("admin", folder) is ("meera" in writers)
 
 
 def test_management_only_gets_everyone_grants():
     users = {**USERS, "admin": {"roles": ["Management"], "employee_folder": None}}
     access.load_rules(SETTINGS, users)
     for file in READ:
-        assert access.may_read("admin", "demo/" + file) is file.startswith("Policies/")
+        assert access.may_read("admin", file) is file.startswith("Policies/")
     for folder in ADD:
-        assert not access.may_add("admin", "demo/" + folder)
+        assert not access.may_add("admin", folder)
 
 
 @pytest.mark.parametrize(("permission", "read", "add"), [
@@ -128,25 +128,25 @@ def test_empty_list_denies_only_that_permission(tmp_path, permission, read, add)
         encoding="utf-8",
     )
     access.load_rules(settings, USERS)
-    assert access.may_read("meera", "demo/HR/Reviews/test.pdf") is read
-    assert access.may_add("meera", "demo/HR/Reviews/") is add
+    assert access.may_read("meera", "HR/Reviews/test.pdf") is read
+    assert access.may_add("meera", "HR/Reviews/") is add
 
 
 def test_edit_takes_effect_on_explicit_reload(tmp_path):
     settings = tmp_path / "rules.yaml"
     settings.write_text("Policies: {read: [everyone], add: [role:HR]}\n", encoding="utf-8")
     access.load_rules(settings, USERS)
-    file = "demo/Policies/test.pdf"
+    file = "Policies/test.pdf"
     assert access.may_read("rohan", file)
-    assert access.may_add("meera", "demo/Policies/")
+    assert access.may_add("meera", "Policies/")
 
     settings.write_text("Policies: {read: [role:HR], add: [role:HR]}\n", encoding="utf-8")
     assert access.may_read("rohan", file)
     access.load_rules(settings, USERS)
     assert not access.may_read("rohan", file)
     assert access.may_read("meera", file)
-    assert access.may_add("meera", "demo/Policies/")
-    assert not access.may_add("rohan", "demo/Policies/")
+    assert access.may_add("meera", "Policies/")
+    assert not access.may_add("rohan", "Policies/")
 
 
 @pytest.mark.parametrize("previously_loaded", [False, True], ids=["startup", "reload"])
@@ -161,8 +161,8 @@ def test_invalid_settings_deny_all(tmp_path, previously_loaded, invalid_rule, er
     reload(access)
     if previously_loaded:
         access.load_rules(SETTINGS, USERS)
-        assert access.may_read("rohan", "demo/Policies/test.pdf")
-        assert access.may_add("meera", "demo/Policies/")
+        assert access.may_read("rohan", "Policies/test.pdf")
+        assert access.may_add("meera", "Policies/")
 
     settings = tmp_path / "rules.yaml"
     settings.write_text(
@@ -173,15 +173,15 @@ def test_invalid_settings_deny_all(tmp_path, previously_loaded, invalid_rule, er
         access.load_rules(settings, USERS)
     for username in USERS:
         for file in READ:
-            assert not access.may_read(username, "demo/" + file)
+            assert not access.may_read(username, file)
         for folder in ADD:
-            assert not access.may_add(username, "demo/" + folder)
+            assert not access.may_add(username, folder)
 
 
 def test_replace_and_delete_use_folder_add_rights():
     access.load_rules(SETTINGS, USERS)
-    assert access.may_add("meera", "demo/HR/Reviews/")
-    assert not access.may_add("rohan", "demo/HR/Payslips/Rohan/")
+    assert access.may_add("meera", "HR/Reviews/")
+    assert not access.may_add("rohan", "HR/Payslips/Rohan/")
 
 
 @pytest.mark.parametrize(("source", "destination", "allowed"), [
@@ -191,4 +191,4 @@ def test_replace_and_delete_use_folder_add_rights():
 ])
 def test_move_requires_add_in_both_folders(source, destination, allowed):
     access.load_rules(SETTINGS, USERS)
-    assert access.may_move("meera", "demo/" + source, "demo/" + destination) is allowed
+    assert access.may_move("meera", source, destination) is allowed

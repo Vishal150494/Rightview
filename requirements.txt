@@ -1,2 +1,6 @@
 pytest==9.1.1
 PyYAML==6.0.3
+pypdf==7.2.0
+lancedb==0.42.1
+pyarrow==26.0.1
+ollama==0.6.4

@@ -81,9 +81,9 @@ def load_rules(settings, users):
 
 def _allowed(rules, username, path, permission):
     parts = _parts(path.rstrip("/\\") if permission == "add" else path)
-    if not parts or parts[0] != "demo":
+    if not parts:
         return False
-    folder = parts[1:-1] if permission == "read" else parts[1:]
+    folder = parts[:-1] if permission == "read" else parts
     while folder:
         permissions = rules.get(folder, {})
         if permission in permissions:

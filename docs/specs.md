@@ -41,7 +41,7 @@ Goal: documents arrive through an upload page into a store only the server can r
 - The store sits behind one document-source boundary, so S3 can replace it later (D16).
 - The demo data is loaded by a setup script, not by hand.
 
-Done when: HR uploads a new slip into `HR/Payslips/Rohan/` and Rohan and HR can ask about it within about two minutes on the laptop; Rohan's upload into `Policies/` is refused; after a restart in the middle of a move, the start-up check leaves the index matching the store.
+Done when: HR uploads a new slip into `HR/Payslips/Rohan/` and Rohan and HR can ask about it within about two minutes on the laptop; Rohan's upload into `Policies/` is refused; after a crash at any step of add, replace, delete or move, the start-up check leaves the index matching the store (D25).
 
 ## S4. Accounts and "my"
 
