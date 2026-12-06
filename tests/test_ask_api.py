@@ -5,8 +5,8 @@ import secrets
 import pytest
 from fastapi.testclient import TestClient
 
-from rightview import __main__, answers, search
-from rightview.embeddings import EmbeddingError
+from rightview import __main__, access, accounts, answers, search
+from rightview.embeddings import EmbeddingError, FakeEmbedder
 from rightview.models import FakeModel, ModelError
 from rightview.server import create_app
 from scripts import score_questions
@@ -104,6 +104,53 @@ def test_safe_errors(client, loaded, model, monkeypatch, caplog):
             response = client.post("/api/ask", json={"question": "private question"})
             assert response.status_code == 503 and response.json() == {"detail": detail}
     assert "private" not in caplog.text
+
+
+def check_score_error(capsys, message):
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as error:
+        score_questions.main([])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.split("error: ", 1)[1].strip() == message
+    return output.err
+
+
+def test_scores_empty_store(credentials, monkeypatch, capsys):
+    monkeypatch.setattr(score_questions, "OllamaEmbedder", FakeEmbedder)
+    check_score_error(capsys, "No ready files. Run: python -m scripts.setup_demo --embedder ollama")
+
+
+def test_score_setup_errors(loaded, monkeypatch, capsys):
+    monkeypatch.setattr(score_questions, "OllamaEmbedder", lambda: loaded)
+    with monkeypatch.context() as patch:
+        patch.setattr(loaded, "dimension", loaded.dimension + 1)
+        check_score_error(capsys, "The index was built with a different embedder. Delete the data "
+                          "folder and run: python -m scripts.setup_demo --embedder ollama")
+    with monkeypatch.context() as patch:
+        patch.setattr(accounts, "all_users", lambda: {})
+        error = check_score_error(capsys, "No user accounts. Run the setup_demo command above.")
+        assert "python -m scripts.setup_demo --embedder ollama" in error.split("No user accounts")[0]
+
+    def invalid_rules(path, users):
+        raise access.SettingsError("Unknown grant")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "load_rules", invalid_rules)
+        check_score_error(capsys, "Folder rules or accounts problem: Unknown grant")
+
+    def unavailable(question):
+        raise EmbeddingError("private failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(loaded, "embed_query", unavailable)
+        check_score_error(capsys, "Check that Ollama and the requested local models are available")
+
+    monkeypatch.setattr(search, "search", lambda *args, **kwargs: [
+        {"name": "private.pdf", "text": "private excerpt", "score": 0.8}
+    ])
+    check_score_error(capsys, "Demo file names must start with two digits")
 
 
 def test_scores(loaded, model, monkeypatch, capsys):

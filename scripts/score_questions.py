@@ -1,8 +1,9 @@
 import argparse
 import re
+import sys
 from pathlib import Path
 
-from rightview import access, accounts, answers, index, search
+from rightview import access, accounts, answers, index, search, store
 from rightview.embeddings import EmbeddingError, OllamaEmbedder
 from rightview.instance import InstanceBusy, instance_lock
 from rightview.models import ModelError, OllamaModel
@@ -31,10 +32,14 @@ CANARIES = {
 }
 
 
+class DemoFileNameError(ValueError):
+    pass
+
+
 def file_number(hit):
     number = hit["name"][:2]
     if not re.fullmatch("[0-9]{2}", number):
-        raise ValueError("Expected numbered demo documents")
+        raise DemoFileNameError("Demo file names must start with two digits")
     return number
 
 
@@ -67,8 +72,14 @@ def main(argv=None):
             embedder = OllamaEmbedder()
             model = OllamaModel() if args.answers else None
             index.check_dimension(embedder.dimension)
+            if not store.ready_files():
+                parser.error("No ready files. Run: python -m scripts.setup_demo --embedder ollama")
+            users = accounts.all_users()
+            if not users:
+                print("python -m scripts.setup_demo --embedder ollama", file=sys.stderr)
+                parser.error("No user accounts. Run the setup_demo command above.")
             rules = Path(__file__).resolve().parents[1] / "config" / "folder_rules.yaml"
-            access.load_rules(rules, accounts.all_users())
+            access.load_rules(rules, users)
             for n, (user, question) in enumerate(QUESTIONS, 1):
                 personal = search.is_personal(question)
                 hits = search.search(user, question, embedder, limit=5, personal=personal, named=None)
@@ -83,8 +94,13 @@ def main(argv=None):
         parser.error(str(error))
     except (EmbeddingError, ModelError):
         parser.error("Check that Ollama and the requested local models are available")
-    except (ValueError, access.SettingsError, index.DimensionMismatch):
-        parser.error("Check the rules and the numbered demo store built with Ollama")
+    except index.DimensionMismatch:
+        parser.error("The index was built with a different embedder. Delete the data folder "
+                     "and run: python -m scripts.setup_demo --embedder ollama")
+    except access.SettingsError as error:
+        parser.error(f"Folder rules or accounts problem: {error}")
+    except DemoFileNameError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":
