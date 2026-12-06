@@ -1,5 +1,6 @@
 import hmac
-from contextlib import ExitStack, asynccontextmanager
+import logging
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from threading import Lock
 from time import monotonic
@@ -9,13 +10,26 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import access, accounts, answers, index, search
+from . import access, accounts, answers, index, search, store
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError, OllamaModel
 from .reconcile import reconcile
 from .settings import load_settings, session_secret
+
+
+logger = logging.getLogger(__name__)
+
+
+def _file_status():
+    counts = dict(ready=0, pending=0, unreadable=0, missing=0, changed=0)
+    problems = []
+    for row in store.file_statuses():
+        counts[row["status"]] += 1
+        if row["status"] != "ready":
+            problems.append(FileProblem(**row))
+    return counts, problems
 
 
 @dataclass
@@ -61,6 +75,21 @@ class Answer:
     answer: str
     refused: bool
     sources: list[Source]
+
+
+@dataclass
+class FileProblem:
+    file_id: int
+    folder: str
+    name: str
+    status: str
+
+
+@dataclass
+class AdminStatus:
+    startup: dict[str, int]
+    files: dict[str, int]
+    problems: list[FileProblem]
 
 
 def current_user(request: Request) -> Identity:
@@ -119,12 +148,10 @@ def create_app(embedder, rules_path, model=None):
     if model is None:
         model = OllamaModel()
 
-    @asynccontextmanager
-    async def lifespan(app):
-        with ExitStack() as lifetime:
+    @contextmanager
+    def startup(settings):
+        with instance_lock(settings.data_dir):
             with shared_lock:
-                settings = load_settings()
-                lifetime.enter_context(instance_lock(settings.data_dir))
                 session_secret()
                 users = accounts.all_users()
                 if not users:
@@ -135,10 +162,29 @@ def create_app(embedder, rules_path, model=None):
                 accounts.delete_expired_sessions()
                 app.state.failures = {}
                 app.state.login_lock = Lock()
+                counts, problems = _file_status()
+                logger.info("Rightview ready: %d ready, %d problems", counts["ready"], len(problems))
+            yield
+
+    @asynccontextmanager
+    async def lifespan(app):
+        with startup(load_settings()):
             yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None,
                   telemetry={"auto_configure": False}, dependencies=[Depends(protect_changes)])
+    app.state.startup = startup
+
+    # Starlette re-raises errors handled by its outer 500 handler to the server.
+    # Catch them here so uvicorn never logs the original exception.
+    @app.middleware("http")
+    async def safe_errors(request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as error:
+            route = request.scope.get("route")
+            logger.error("%s %s", type(error).__name__, getattr(route, "path", "unknown"))
+            return JSONResponse({"detail": "Internal error"}, status_code=500)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, error):
@@ -176,6 +222,14 @@ def create_app(embedder, rules_path, model=None):
             raise HTTPException(503, "Search is unavailable") from None
         except ModelError:
             raise HTTPException(503, MODEL_FAILURE) from None
+
+    @app.get("/api/admin/status")
+    def status(user: Identity = Depends(current_user)) -> AdminStatus:
+        if "Admin" not in user.roles:
+            raise HTTPException(403, "Admin role required")
+        with shared_lock:
+            files, problems = _file_status()
+            return AdminStatus(app.state.reconcile_report["counts"], files, problems)
 
     @app.get("/api/health")
     def health():

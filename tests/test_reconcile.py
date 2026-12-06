@@ -76,7 +76,7 @@ def test_invalid_catalog_preserves_every_byte(root, problem):
         with closing(sqlite3.connect(catalog)) as db:
             db.execute("CREATE TABLE files (id, folder, name, storage_name, fingerprint, status, chunk_count, error)")
     before = disk(root)
-    with pytest.raises((store.StoreError, sqlite3.DatabaseError)):
+    with pytest.raises(store.StoreError):
         reconcile(FakeEmbedder())
     assert disk(root) == before
 

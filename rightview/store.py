@@ -62,12 +62,15 @@ def _catalog(create=False):
         files.mkdir(parents=True, exist_ok=True)
     else:
         _require(catalog.is_file())
-    with closing(sqlite3.connect(catalog)) as db, db:
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA secure_delete = ON")
-        if create:
-            db.execute(_FILES_SCHEMA)
-        yield db, files
+    try:
+        with closing(sqlite3.connect(catalog)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA secure_delete = ON")
+            if create:
+                db.execute(_FILES_SCHEMA)
+            yield db, files
+    except sqlite3.DatabaseError:
+        raise StoreError("Invalid Rightview catalog") from None
 
 
 def _file(db, file_id):
@@ -166,6 +169,13 @@ def ready_files():
         return db.execute(
             "SELECT id, folder, name, fingerprint FROM files WHERE status = 'ready'"
         ).fetchall()
+
+
+def file_statuses():
+    if not _catalog_path().exists():
+        return []
+    with _catalog() as (db, _):
+        return db.execute("SELECT id AS file_id, folder, name, status FROM files ORDER BY id").fetchall()
 
 
 def _finish(file_id, fingerprint, status, chunk_count, error):

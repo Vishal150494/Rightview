@@ -41,6 +41,13 @@ Source of truth for scope. If a task conflicts with a line here, stop and say wh
 | D35 | Citations | Number the excerpts. The model returns a string answer and integer source numbers in JSON. Keep only sent numbers and build unique citations in excerpt order from the catalog and indexed page. Refuse if none are valid | The model cannot supply citation metadata |
 | D36 | Answer-time check (D19) | Hold the shared lock for scoped retrieval and re-checking, release it for generation, then check every sent file under the lock again. Refuse the whole answer if any file is no longer ready, has a different fingerprint or fails current read or scope rules | Even an uncited excerpt can influence the answer |
 | D37 | Floor tuning | Set the floor to 0.45 from the [December 6 Ollama run](score_run_2026-12-06.md). Measure again in Sprint 7 with the extra demo files | New files can change which excerpts rank in the top five |
+| D38 | Ops status and logs | Only Admin may call GET /api/admin/status. Return startup repair counts, including embedding failures, current file counts and the ID, folder, name and status of each file that is not ready. Load rules at startup and stop if they are invalid | Admin needs file names for repairs, as in S6. Exclude document text, catalog errors, fingerprints and storage names. Sprint 5 adds rule reload and its report to the admin screen |
+
+Operational logs must never contain questions, answers, excerpts, passwords,
+session IDs, cookies, CSRF tokens, the session secret or model messages. This
+also applies to exception messages and tracebacks. Log startup counts only.
+For unexpected route failures, log only the exception class and route path.
+The restricted audit log in S6 is separate and comes in Sprint 4.
 
 ## Account and session rules (D32)
 

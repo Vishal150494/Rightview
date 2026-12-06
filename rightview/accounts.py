@@ -18,18 +18,25 @@ from .settings import session_secret
 _DUMMY = bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt())
 
 
+class AccountsError(ValueError):
+    pass
+
+
 @contextmanager
 def _database():
     root = store.data_dir()
     root.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(root / "accounts.sqlite3")) as db, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS users (
-            username TEXT PRIMARY KEY, password_hash BLOB NOT NULL,
-            roles TEXT NOT NULL, employee_folder TEXT, created REAL NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS sessions (
-            id_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
-            csrf_token TEXT NOT NULL, expires REAL NOT NULL)""")
-        yield db
+    try:
+        with closing(sqlite3.connect(root / "accounts.sqlite3")) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY, password_hash BLOB NOT NULL,
+                roles TEXT NOT NULL, employee_folder TEXT, created REAL NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS sessions (
+                id_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
+                csrf_token TEXT NOT NULL, expires REAL NOT NULL)""")
+            yield db
+    except sqlite3.DatabaseError:
+        raise AccountsError("Invalid accounts database") from None
 
 
 def _password_bytes(password):
