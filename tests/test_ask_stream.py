@@ -247,6 +247,20 @@ def test_stream_errors(client, loaded, model, monkeypatch, failure):
         assert model.closed and json.loads(row["sent_files"])
 
 
+def test_prepare_failure_logs_only_exception_class(client, model, monkeypatch, caplog):
+    sign_in(client, "rohan")
+    question = "secret question text"
+    monkeypatch.setattr(answers, "_prepare", Mock(side_effect=RuntimeError(question)))
+    caplog.clear()
+    response = post(client, question)
+    assert events(response) == [("error", {"detail": "Internal error"})]
+    row, = rows()
+    assert row["outcome"] == "failed" and not model.calls
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert [record.getMessage() for record in errors] == ["Answer stream failed: RuntimeError"]
+    assert errors[0].exc_info is None and "secret" not in caplog.text
+
+
 def test_audit_start_failure_is_http_503(client, loaded, model, monkeypatch):
     sign_in(client, "rohan")
     reject_audit("INSERT", "WHEN NEW.action = 'question'")

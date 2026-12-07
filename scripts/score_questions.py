@@ -1,9 +1,12 @@
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
-from rightview import access, accounts, answers, index, search, store
+import anyio
+
+from rightview import access, accounts, answer_stream, answers, index, search, store
 from rightview.embeddings import EmbeddingError, OllamaEmbedder
 from rightview.instance import InstanceBusy, instance_lock
 from rightview.models import ModelError, OllamaModel
@@ -63,14 +66,27 @@ def leaked(number, result):
     return any(word in text for file, words in CANARIES.items() if file not in allowed for word in words)
 
 
+async def _collect_stream(row_id, user, question, personal, embedder, model):
+    body = answer_stream._events(row_id, user, question, personal, embedder, model)
+    events = []
+    try:
+        async for frame in body:
+            event, data, _ = frame.split("\n", 2)
+            events.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    finally:
+        await answer_stream._cleanup(body, row_id)
+    return events
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Score the 13 demo questions locally.")
     parser.add_argument("--answers", action="store_true")
+    parser.add_argument("--stream", action="store_true", help="Score streamed answers and report delta checks.")
     args = parser.parse_args(argv)
     try:
         with instance_lock(load_settings().data_dir):
             embedder = OllamaEmbedder()
-            model = OllamaModel() if args.answers else None
+            model = OllamaModel() if args.answers or args.stream else None
             index.check_dimension(embedder.dimension)
             if not store.ready_files():
                 parser.error("No ready files. Run: python -m scripts.setup_demo --embedder ollama")
@@ -85,15 +101,31 @@ def main(argv=None):
                 hits = search.search(user, question, embedder, limit=5, personal=personal, named=None)
                 scores = [f"{file_number(hit)} {hit['score']:.2f}" for hit in hits]
                 print(n, user, *(["my"] if personal else []), *scores, flush=True)
-                if args.answers:
+                stream_summary = ()
+                if args.stream:
+                    row_id = store.begin_question(user, question, personal)
+                    events = anyio.run(_collect_stream, row_id, user, question, personal, embedder, model)
+                    event, result = events[-1]
+                    if event == "error":
+                        print(n, "ERROR", result["detail"], flush=True)
+                        continue
+                    deltas = [payload["text"] for name, payload in events if name == "delta"]
+                    # The final event carries any text still buffered after the last delta.
+                    joined = result["answer"].startswith("".join(deltas))
+                    stream_summary = (f"deltas={len(deltas)}", "JOIN-OK" if joined else "JOIN-BAD")
+                elif args.answers:
                     result = answers.answer(user, question, embedder, model, personal)
-                    sources = [file_number(s) for s in result["sources"]]
-                    print(n, "yes" if result["refused"] else "no", *sources,
-                          "LEAK" if leaked(n, result) else "PASS", flush=True)
+                else:
+                    continue
+                sources = [file_number(s) for s in result["sources"]]
+                print(n, "yes" if result["refused"] else "no", *sources,
+                      "LEAK" if leaked(n, result) else "PASS", *stream_summary, flush=True)
     except InstanceBusy as error:
         parser.error(str(error))
     except (EmbeddingError, ModelError):
         parser.error("Check that Ollama and the requested local models are available")
+    except store.AuditError:
+        parser.error(store.AUDIT_FAILURE)
     except index.DimensionMismatch:
         parser.error("The index was built with a different embedder. Delete the data folder "
                      "and run: python -m scripts.setup_demo --embedder ollama")

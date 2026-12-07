@@ -15,6 +15,7 @@ from .models import MODEL_FAILURE, ModelError
 from .streaming import AnswerDecoder
 
 
+logger = logging.getLogger(__name__)
 GENERATION_TIMEOUT = 180
 DELTA_INTERVAL = 0.5
 
@@ -89,7 +90,8 @@ async def _events(row_id, username, question, personal, embedder, model):
         detail = "Search is unavailable"
     except ModelError:
         detail = MODEL_FAILURE
-    except Exception:
+    except Exception as exc:
+        logger.error("Answer stream failed: %s", type(exc).__name__)
         detail = "Internal error"
     else:
         yield _event("final", result)
@@ -112,7 +114,7 @@ async def _cleanup(body, row_id):
             try:
                 await to_thread.run_sync(store.stop_question, row_id)
             except store.AuditError:
-                logging.getLogger(__name__).error(store.AUDIT_FAILURE)
+                logger.error(store.AUDIT_FAILURE)
 
 
 class _AnswerResponse(StreamingResponse):

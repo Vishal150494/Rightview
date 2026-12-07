@@ -1,13 +1,20 @@
 import asyncio
 import json
 import logging
+from contextlib import aclosing
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import ollama
 import pytest
+from anyio import fail_after, to_thread
 
+from rightview import answers
+from rightview.documents import extract_pages
 from rightview.models import MODEL_FAILURE, SCHEMA, FakeModel, ModelError, OllamaModel
+from rightview.streaming import AnswerDecoder
+from scripts import score_questions, setup_demo
 
 
 MESSAGES = [{"role": "user", "content": "question"}]
@@ -163,3 +170,49 @@ async def test_fake_stream_uses_json_by_default():
     fragments = [fragment async for fragment in model.stream(MESSAGES)]
     assert len(fragments) > 1 and json.loads("".join(fragments)) == reply
     assert model.closed and model.fragments_produced == len(fragments)
+
+
+@pytest.fixture
+def demo_messages():
+    path = setup_demo.DEMO / "Policies" / "01_Leave_Policy_2026.pdf"
+    page, text = extract_pages(path.read_bytes())[0]
+    hit = {"folder": "Policies", "name": path.name, "page": page, "text": text}
+    user, question = score_questions.QUESTIONS[0]
+    return answers._messages(user, "Rohan", [hit], question)
+
+
+@pytest.mark.ollama
+@pytest.mark.anyio
+async def test_real_stream_key_order(demo_messages):
+    decoder = AnswerDecoder()
+    raw, decoded = [], []
+    async with aclosing(OllamaModel().stream(demo_messages)) as fragments:
+        async for fragment in fragments:
+            raw.append(fragment)
+            decoded.append(decoder.feed(fragment))
+    first_key = json.loads("".join(raw), object_pairs_hook=list)[0][0]
+    assert first_key in {"answer", "sources"}
+    assert "".join(decoded) == decoder.finish()["answer"]
+    print(f"\nOllama first key: {first_key}")
+
+
+@pytest.mark.ollama
+@pytest.mark.anyio
+async def test_real_stream_cancellation(demo_messages):
+    model = OllamaModel()
+    stream = model.stream(demo_messages)
+    try:
+        await anext(stream)
+        await anext(stream)
+    finally:
+        started = monotonic()
+        with fail_after(2):
+            await stream.aclose()
+        close_time = monotonic() - started
+    started = monotonic()
+    with fail_after(180):
+        reply = await to_thread.run_sync(model.complete, demo_messages, abandon_on_cancel=True)
+    complete_time = monotonic() - started
+    print(f"\nOllama aclose: {close_time:.3f} s; following complete: {complete_time:.3f} s")
+    assert close_time < 2 and complete_time < 180
+    assert reply["answer"] and reply["sources"]
