@@ -6,12 +6,13 @@ from threading import Lock
 from time import monotonic
 from typing import Annotated
 
+from anyio import to_thread
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import access, accounts, answers, index, search, store
+from . import access, accounts, answer_stream, answers, index, search, store
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
@@ -255,6 +256,17 @@ def create_app(embedder, rules_path, model=None):
             raise HTTPException(503, MODEL_FAILURE) from None
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
+
+    @app.post("/api/ask/stream", response_class=StreamingResponse,
+              responses={200: {"content": {"text/event-stream": {}}}})
+    async def ask_stream(body: SearchQuestion, user: Identity = Depends(current_user)):
+        question = body.question
+        personal = search.is_personal(question)
+        try:
+            row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        return answer_stream.response(row_id, user.username, question, personal, embedder, model)
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:

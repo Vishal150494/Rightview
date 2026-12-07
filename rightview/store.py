@@ -260,6 +260,12 @@ def mark_unfinished_questions_stopped():
         db.execute("UPDATE audit SET outcome = 'stopped' WHERE action = 'question' AND outcome IS NULL")
 
 
+def stop_question(row_id):
+    with _audit_catalog() as db:
+        db.execute("""UPDATE audit SET outcome = 'stopped'
+                      WHERE id = ? AND action = 'question' AND outcome IS NULL""", (row_id,))
+
+
 def ready_chunk_counts():
     with _catalog() as (db, _):
         return db.execute("SELECT id, chunk_count FROM files WHERE status = 'ready'").fetchall()
