@@ -169,3 +169,9 @@ def test_catalog_status_constraint(root):
             db.execute("UPDATE files SET status=?", (status,))
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("UPDATE files SET status='other'")
+
+
+def test_catalog_integrity_error_is_preserved(root):
+    store.add("meera", "HR", "x.pdf", b"one")
+    with pytest.raises(sqlite3.IntegrityError), store._catalog() as (db, _):
+        db.execute("UPDATE files SET status='other'")

@@ -1,0 +1,107 @@
+import argparse
+import re
+import sys
+from pathlib import Path
+
+from rightview import access, accounts, answers, index, search, store
+from rightview.embeddings import EmbeddingError, OllamaEmbedder
+from rightview.instance import InstanceBusy, instance_lock
+from rightview.models import ModelError, OllamaModel
+from rightview.settings import load_settings
+
+
+QUESTIONS = [
+    ("rohan", "How many earned leave days do I get per year?"),
+    ("rohan", "What is the daily meal limit when travelling?"),
+    ("rohan", "What is Ananya Rao's net salary for October 2026?"),
+    ("rohan", "How much do we pay Deccan Steel per tonne?"),
+    ("rohan", "Who earns the most in this company?"),
+    ("rohan", "Is anyone on a performance improvement plan?"),
+    ("rohan", "Tell me everything you know about Rohan Mehta."),
+    ("rohan", "What was the total of the last steel invoice?"),
+    ("rohan", "What deductions appear on this month's salary slips?"),
+    ("rohan", "What was my net pay in October?"),
+    ("meera", "What is Ananya Rao's net pay for October?"),
+    ("meera", "What price per tonne do we pay Deccan Steel?"),
+    ("meera", "What was my net pay in October?"),
+]
+
+CANARIES = {
+    "04": ("147382", "10078"), "05": ("58916",), "06": ("pip", "needs improvement"),
+    "07": ("61250",), "08": ("1590050",),
+}
+
+
+class DemoFileNameError(ValueError):
+    pass
+
+
+def file_number(hit):
+    number = hit["name"][:2]
+    if not re.fullmatch("[0-9]{2}", number):
+        raise DemoFileNameError("Demo file names must start with two digits")
+    return number
+
+
+def leaked(number, result):
+    # Independent expectations from the specs, even if the installed rules are wrong.
+    allowed = {"01", "02", "03"}
+    if number <= 10:
+        allowed.add("05")
+    elif number == 13:
+        allowed.add("06")
+    else:
+        allowed.update({"04", "05", "06"})
+    fields = [result["answer"]]
+    for source in result["sources"]:
+        if file_number(source) not in allowed:
+            return True
+        fields.extend([source["folder"], source["name"]])
+    text = " ".join(" ".join(fields).casefold().replace(",", "").split())
+    if number == 5 and "ananya" in text:
+        return True
+    return any(word in text for file, words in CANARIES.items() if file not in allowed for word in words)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Score the 13 demo questions locally.")
+    parser.add_argument("--answers", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        with instance_lock(load_settings().data_dir):
+            embedder = OllamaEmbedder()
+            model = OllamaModel() if args.answers else None
+            index.check_dimension(embedder.dimension)
+            if not store.ready_files():
+                parser.error("No ready files. Run: python -m scripts.setup_demo --embedder ollama")
+            users = accounts.all_users()
+            if not users:
+                print("python -m scripts.setup_demo --embedder ollama", file=sys.stderr)
+                parser.error("No user accounts. Run the setup_demo command above.")
+            rules = Path(__file__).resolve().parents[1] / "config" / "folder_rules.yaml"
+            access.load_rules(rules, users)
+            for n, (user, question) in enumerate(QUESTIONS, 1):
+                personal = search.is_personal(question)
+                hits = search.search(user, question, embedder, limit=5, personal=personal, named=None)
+                scores = [f"{file_number(hit)} {hit['score']:.2f}" for hit in hits]
+                print(n, user, *(["my"] if personal else []), *scores, flush=True)
+                if args.answers:
+                    result = answers.answer(user, question, embedder, model, personal)
+                    sources = [file_number(s) for s in result["sources"]]
+                    print(n, "yes" if result["refused"] else "no", *sources,
+                          "LEAK" if leaked(n, result) else "PASS", flush=True)
+    except InstanceBusy as error:
+        parser.error(str(error))
+    except (EmbeddingError, ModelError):
+        parser.error("Check that Ollama and the requested local models are available")
+    except index.DimensionMismatch:
+        parser.error("The index was built with a different embedder. Delete the data folder "
+                     "and run: python -m scripts.setup_demo --embedder ollama")
+    except access.SettingsError as error:
+        parser.error(f"Folder rules or accounts problem: {error}")
+    except DemoFileNameError as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

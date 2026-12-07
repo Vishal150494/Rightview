@@ -20,7 +20,7 @@ def named_employees(question, users):
     return named
 
 
-def _allowed(username, query, personal, named):
+def allowed_files(username, query, personal, named):
     if personal:
         users = accounts.all_users()
         if username not in users:
@@ -42,16 +42,18 @@ def search(username, query, embedder, limit=5, personal=False, named=()):
     if not access.has_read_grant(username):
         return []
     vector = embedder.embed_query(query)
-    return _retrieve(username, query, vector, limit, personal, named)
+    hits, _ = retrieve(username, query, vector, limit, personal, named)
+    return hits
 
 
 @locked
-def _retrieve(username, query, vector, limit, personal, named):
-    allowed = _allowed(username, query, personal, named)
+def retrieve(username, query, vector, limit, personal, named):
+    """Return checked hits and their catalog snapshot for answer-time verification."""
+    allowed = allowed_files(username, query, personal, named)
     if not allowed:
-        return []
+        return [], {}
     hits = index.search(vector, list(allowed), limit)
-    current = _allowed(username, query, personal, named)
+    current = allowed_files(username, query, personal, named)
     results = []
     for hit in hits:
         row = current.get(hit["file_id"])
@@ -62,4 +64,4 @@ def _retrieve(username, query, vector, limit, personal, named):
             "page": hit["page"], "chunk_no": hit["chunk_no"], "text": hit["text"],
             "score": 1.0 - hit["_distance"],
         })
-    return results
+    return results, current

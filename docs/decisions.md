@@ -32,11 +32,22 @@ Source of truth for scope. If a task conflicts with a line here, stop and say wh
 | D26 | Sprint 2 deferrals | File-action logging waits for the audit log (Sprint 4), admin remove for the admin screen (Sprint 5), "my" questions for S4 (Sprint 3). Store functions already take the acting username | Keeps Sprint 2 to the store, pipeline and search |
 | D27 | Data folder setting | RIGHTVIEW_DATA_DIR from the environment, default ./data. See D28 for .env loading | Keeps the store independent of how settings are loaded |
 | D28 | Settings loading | At start-up python-dotenv reads .env without overriding environment variables. RIGHTVIEW_DATA_DIR defaults to ./data, RIGHTVIEW_EMBEDDER accepts ollama (default) or fake, and RIGHTVIEW_SESSION_SECRET is used from Prompt 10. Commit only empty settings in .env.example | Local defaults stay private and the environment takes precedence |
-| D29 | Relevance | Drop chunks scoring below 0.50. Tune the floor against the 13 questions in Sprint 3b. If the remaining chunks don't answer the question, the model must reply "I can't find that in documents you can access" | A weak match should never force an answer |
+| D29 | Relevance | Drop chunks scoring below 0.45. Answer supported parts of a question. Rankings, comparisons and totals require complete coverage. Use the standard refusal when evidence is insufficient | At 0.50 the right file for Q10 cleared the floor by only 0.02. Scores alone cannot decide when to refuse |
 | D30 | "My" questions | Match I, me, my, mine or myself as whole words, ignoring case. Such a question searches the asker's own personal folder, the personal folders of employees the question names, and shared documents. Every file still needs read access under the normal rules. No other personal folder is used, even for HR | An ordinary word such as "Will" counts as a name if it matches an employee folder. This can widen an HR search within existing read permissions |
 | D31 | Sprint 3 split | 3a covers server start-up, accounts and "my" (Prompts 9–11). 3b covers answers, the answer-time access check and ops reporting (Prompts 12–13) | Establish identity and search scope before generating answers |
 | D32 | Accounts and sessions | Keep accounts and revocable sessions in data/accounts.sqlite3, separate from the document catalog. See the rules below | A signed cookie identifies a server-side session. Logout invalidates copied cookies immediately |
 | D33 | Search route | POST /api/search accepts a question from a signed-in user with CSRF protection and returns permitted chunks and the personal flag | Sending the question in the JSON body keeps it out of URLs and uvicorn access logs. Do not log questions or results on this route |
+| D34 | Answer route | POST /api/ask returns the whole answer as JSON. Like search, require login, CSRF and only a question string of 1 to 500 characters. Take the username from the session and apply D30 | Streaming waits for the Sprint 4 chat screen |
+| D35 | Citations | Number the excerpts. The model returns a string answer and integer source numbers in JSON. Keep only sent numbers and build unique citations in excerpt order from the catalog and indexed page. Refuse if none are valid | The model cannot supply citation metadata |
+| D36 | Answer-time check (D19) | Hold the shared lock for scoped retrieval and re-checking, release it for generation, then check every sent file under the lock again. Refuse the whole answer if any file is no longer ready, has a different fingerprint or fails current read or scope rules | Even an uncited excerpt can influence the answer |
+| D37 | Floor tuning | Set the floor to 0.45 from the [December 6 Ollama run](score_run_2026-12-06.md). Measure again in Sprint 7 with the extra demo files | New files can change which excerpts rank in the top five |
+| D38 | Ops status and logs | Only Admin may call GET /api/admin/status. Return startup repair counts, including embedding failures, current file counts and the ID, folder, name and status of each file that is not ready. Load rules at startup and stop if they are invalid | Admin needs file names for repairs, as in S6. Exclude document text, catalog errors, fingerprints and storage names. Sprint 5 adds rule reload and its report to the admin screen |
+
+Operational logs must never contain questions, answers, excerpts, passwords,
+session IDs, cookies, CSRF tokens, the session secret or model messages. This
+also applies to exception messages and tracebacks. Log startup counts only.
+For unexpected route failures, log only the exception class and route path.
+The restricted audit log in S6 is separate and comes in Sprint 4.
 
 ## Account and session rules (D32)
 

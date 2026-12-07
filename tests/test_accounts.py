@@ -62,6 +62,14 @@ def test_accounts_and_storage(credentials, monkeypatch):
     assert updated and not old_valid, "Password change failed"
 
 
+def test_duplicate_username_keeps_original_account(credentials):
+    password = os.environ["RIGHTVIEW_DEMO_PASSWORD"]
+    accounts.create_user("rohan", password, ["Employee"], "Rohan")
+    with pytest.raises(accounts.AccountsError, match="^Username already exists$"):
+        accounts.create_user("rohan", password, ["Admin"], None, update=False)
+    assert accounts.get_user("rohan") == {"roles": ["Employee"], "employee_folder": "Rohan"}
+
+
 def test_validation(credentials, monkeypatch):
     for size in (7, 73):
         with pytest.raises(ValueError):

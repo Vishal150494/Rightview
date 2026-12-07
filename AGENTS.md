@@ -48,9 +48,10 @@ Use only these. If a task seems to need anything else, stop and ask first.
 - Login: bcrypt, used directly.
 - Models: the ollama Python client. The Ollama app, llama3.2:3b and
   nomic-embed-text are installed by me, not by you.
-- Tests: pytest and httpx for the backend (use a fake embedder so most tests run
-  without Ollama), Vitest and Testing Library for components, Playwright for
-  end-to-end tests that run the leak questions through the real UI.
+- Tests: pytest and httpx2 through TestClient for the backend (use a fake
+  embedder so most tests run without Ollama), Vitest and Testing Library for
+  components, Playwright for end-to-end tests that run the leak questions
+  through the real UI.
 - Not yet: Docling (OCR) and S3 (boto3) come after the contest. A cloud model
   client is added only in the sprint that builds the model switch.
 

@@ -1,5 +1,4 @@
 import os
-import sqlite3
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -44,7 +43,8 @@ def test_startup_and_routes(demo, root):
         response = client.get("/api/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
-        paths = {"/api/health", "/api/login", "/api/logout", "/api/me", "/api/search"}
+        paths = {"/api/health", "/api/login", "/api/logout", "/api/me", "/api/search", "/api/ask"}
+        paths.add("/api/admin/status")
         assert {route.path for route in demo.routes} == paths | {"/openapi.json"}
         assert set(client.get("/openapi.json").json()["paths"]) == paths
         for path in ("/docs", "/redoc"):
@@ -60,7 +60,7 @@ def test_bad_catalog_stops_before_serving_or_removing_files(demo, root, missing)
         catalog.write_bytes(b"corrupt")
     before = disk(root / "files")
     assert before
-    with pytest.raises(store.StoreError if missing else sqlite3.DatabaseError):
+    with pytest.raises(store.StoreError):
         with TestClient(demo):
             pytest.fail("Server accepted requests")
     assert disk(root / "files") == before
