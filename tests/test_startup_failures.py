@@ -8,12 +8,16 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from rightview import __main__, accounts, pipeline, server, store
 from rightview.embeddings import EmbeddingError, FakeEmbedder
 from rightview.instance import InstanceBusy, instance_lock
+from rightview.models import FakeModel, quote_first
 from scripts import setup_demo
 from test_access import SETTINGS
+from test_search_api import sign_in
+from test_store import audit_rows
 
 
 @pytest.fixture
@@ -43,6 +47,43 @@ def test_missing_accounts_and_corrupt_accounts(project):
     failed_start("No user accounts")
     (project / "accounts.sqlite3").write_bytes(b"invalid database")
     assert "backup" in failed_start("Invalid accounts database")
+
+
+@pytest.fixture
+def accounts_only(project):
+    rules = Path("config/folder_rules.yaml")
+    rules.write_text("Policies: {read: [everyone]}\n", encoding="utf-8")
+    accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["Employee"], "Rohan")
+    assert not (project / "catalog.sqlite3").exists()
+    return rules
+
+
+def test_accounts_only_startup_creates_catalog_and_audits_refusal(project, accounts_only):
+    model = FakeModel(quote_first)
+    app = server.create_app(FakeEmbedder(), accounts_only, model)
+    with TestClient(app) as client:
+        assert (project / "catalog.sqlite3").is_file()
+        assert store.all_files() == [] and audit_rows(project) == []
+        sign_in(client, "rohan")
+        response = client.post("/api/ask", json={"question": "Is there a leave policy?"})
+    assert response.status_code == 200 and response.json()["refused"]
+    row, = audit_rows(project)
+    assert (row["action"], row["username"], row["outcome"]) == ("question", "rohan", "refused")
+    assert row["scope_file_count"] == 0 and row["sent_files"] == "[]"
+    assert not model.calls
+
+
+@pytest.mark.parametrize("remains", ["files", "index"])
+def test_accounts_only_startup_refuses_to_recreate_lost_catalog(project, accounts_only, remains):
+    directory = project / remains
+    directory.mkdir()
+    if remains == "files":
+        (directory / "stored").write_bytes(b"stored fixture")
+    app = server.create_app(FakeEmbedder(), accounts_only)
+    with pytest.raises(store.StoreError, match="^Missing Rightview catalog$"), TestClient(app):
+        pytest.fail("Server started")
+    assert "Restore data/ from a backup" in failed_start("Missing Rightview catalog")
+    assert not (project / "catalog.sqlite3").exists()
 
 
 def test_busy_missing_and_corrupt_catalog(project):

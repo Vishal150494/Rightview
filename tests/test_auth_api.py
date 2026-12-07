@@ -11,18 +11,12 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from rightview import accounts, server, store
+from rightview import accounts, server
 from rightview.embeddings import FakeEmbedder
 
 
 @pytest.fixture
-def empty_catalog(credentials):
-    with store._catalog(create=True):
-        pass
-
-
-@pytest.fixture
-def app(empty_catalog, tmp_path):
+def app(credentials, tmp_path):
     rules = tmp_path / "rules.yaml"
     rules.write_text("{}", encoding="utf-8")
     return server.create_app(FakeEmbedder(), rules)
@@ -185,7 +179,7 @@ def test_login_checks_can_overlap(client, monkeypatch):
         assert [call.result(timeout=10).status_code for call in calls] == [401, 401]
 
 
-def test_startup_disables_auto_telemetry_and_cleans_sessions(empty_catalog, tmp_path, monkeypatch):
+def test_startup_disables_auto_telemetry_and_cleans_sessions(credentials, tmp_path, monkeypatch):
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     rules = tmp_path / "rules.yaml"
     rules.write_text("{}", encoding="utf-8")

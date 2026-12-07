@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import access, accounts, answers, index, search, store
 from .embeddings import EmbeddingError
@@ -20,6 +21,39 @@ from .settings import load_settings, session_secret
 
 
 logger = logging.getLogger(__name__)
+
+
+class SafeErrorsMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def track_start(message: Message):
+            nonlocal started
+            await send(message)
+            if message["type"] == "http.response.start":
+                started = True
+
+        try:
+            await self.app(scope, receive, track_start)
+        except Exception as error:
+            route = scope.get("route")
+            logger.error("%s %s", type(error).__name__, getattr(route, "path", "unknown"))
+            try:
+                if started:
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                else:
+                    response = JSONResponse({"detail": "Internal error"}, status_code=500)
+                    await response(scope, receive, send)
+            except Exception:
+                # The client or server may have already closed the response.
+                pass
 
 
 def _file_status():
@@ -157,6 +191,7 @@ def create_app(embedder, rules_path, model=None):
                 if not users:
                     raise access.SettingsError("No user accounts. For the demo, run python -m scripts.setup_demo first.")
                 access.load_rules(rules_path, users)
+                store.ensure_catalog()
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
                 store.mark_unfinished_questions_stopped()
@@ -178,14 +213,7 @@ def create_app(embedder, rules_path, model=None):
 
     # Starlette re-raises errors handled by its outer 500 handler to the server.
     # Catch them here so uvicorn never logs the original exception.
-    @app.middleware("http")
-    async def safe_errors(request, call_next):
-        try:
-            return await call_next(request)
-        except Exception as error:
-            route = request.scope.get("route")
-            logger.error("%s %s", type(error).__name__, getattr(route, "path", "unknown"))
-            return JSONResponse({"detail": "Internal error"}, status_code=500)
+    app.add_middleware(SafeErrorsMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, error):

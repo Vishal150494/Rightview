@@ -115,6 +115,12 @@ def _catalog(create=False):
         raise StoreError("Invalid Rightview catalog") from None
 
 
+def ensure_catalog():
+    if not _catalog_path().exists():
+        with _catalog(create=True):
+            pass
+
+
 def _file(db, file_id):
     _require(type(file_id) is int and 0 < file_id < 2**63)
     row = db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
