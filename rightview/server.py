@@ -159,6 +159,7 @@ def create_app(embedder, rules_path, model=None):
                 access.load_rules(rules_path, users)
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
+                store.mark_unfinished_questions_stopped()
                 accounts.delete_expired_sessions()
                 app.state.failures = {}
                 app.state.login_lock = Lock()
@@ -207,10 +208,12 @@ def create_app(embedder, rules_path, model=None):
     def find(body: SearchQuestion, user: Identity = Depends(current_user)) -> SearchResults:
         personal = search.is_personal(body.question)
         try:
-            # Resolve names from current accounts inside the retrieval lock.
-            hits = search.search(user.username, body.question, embedder, personal=personal, named=None)
+            hits = search.audited_search(user.username, body.question, embedder,
+                                         personal, answers.RELEVANCE_FLOOR)
         except EmbeddingError:
             raise HTTPException(503, "Search is unavailable") from None
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
         return SearchResults(personal, [SearchHit(**hit) for hit in hits])
 
     @app.post("/api/ask")
@@ -222,6 +225,8 @@ def create_app(embedder, rules_path, model=None):
             raise HTTPException(503, "Search is unavailable") from None
         except ModelError:
             raise HTTPException(503, MODEL_FAILURE) from None
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:

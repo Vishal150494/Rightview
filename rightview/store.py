@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sqlite3
@@ -53,6 +54,13 @@ _AUDIT_SCHEMA = """
 
 
 class StoreError(ValueError):
+    pass
+
+
+AUDIT_FAILURE = "Audit log unavailable"
+
+
+class AuditError(RuntimeError):
     pass
 
 
@@ -200,6 +208,57 @@ def move(username, file_id, new_folder):
 
 
 # Internal pipeline and search operations. Callers must enforce user access.
+@contextmanager
+def _audit_catalog():
+    try:
+        with _catalog() as (db, _):
+            yield db
+    except (sqlite3.Error, StoreError):
+        raise AuditError(AUDIT_FAILURE) from None
+
+
+def begin_question(username, question, personal, action="question"):
+    with _audit_catalog() as db:
+        cursor = db.execute(
+            """INSERT INTO audit (occurred_at, username, action, question, personal)
+               VALUES (?, ?, ?, ?, ?)""",
+            (datetime.now(UTC).isoformat(), username, action, question, personal),
+        )
+        return cursor.lastrowid
+
+
+def _file_snapshots(files):
+    if files is None:
+        return None
+    snapshots = {file["file_id"]: {key: file[key] for key in ("file_id", "folder", "name")}
+                 for file in files}
+    return json.dumps(list(snapshots.values()))
+
+
+def finish_question(row_id, outcome, *, sent_files, scope_file_count, excluded_chunk_count,
+                    below_floor_count, cited_files):
+    with _audit_catalog() as db:
+        result = db.execute(
+            """UPDATE audit SET outcome = ?, sent_files = ?, scope_file_count = ?,
+               excluded_chunk_count = ?, below_floor_count = ?, cited_files = ?
+               WHERE id = ? AND action = 'question' AND outcome IS NULL""",
+            (outcome, _file_snapshots(sent_files), scope_file_count, excluded_chunk_count,
+             below_floor_count, _file_snapshots(cited_files), row_id),
+        )
+        if result.rowcount != 1:
+            raise AuditError(AUDIT_FAILURE)
+
+
+def mark_unfinished_questions_stopped():
+    with _audit_catalog() as db:
+        db.execute("UPDATE audit SET outcome = 'stopped' WHERE action = 'question' AND outcome IS NULL")
+
+
+def ready_chunk_counts():
+    with _catalog() as (db, _):
+        return db.execute("SELECT id, chunk_count FROM files WHERE status = 'ready'").fetchall()
+
+
 def file_record(file_id):
     with _catalog() as (db, _):
         return _file(db, file_id)

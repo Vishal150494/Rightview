@@ -71,7 +71,7 @@ Goal: show afterwards who asked what, and which files the answer came from.
 
 - Keep one row per accepted question, including direct answers, streamed answers and /api/search. Record who, when, the question, the personal flag, the number of files in scope, the files whose excerpts went to the model, the cited files and the outcome. Keep file IDs, folders and names as they were at the time.
 - Count chunks excluded by access by summing chunk_count for ready files outside the question's scope. Never fetch forbidden chunks to count them. Separately count retrieved chunks dropped below the relevance floor.
-- The outcome starts NULL and becomes answered, refused, revoked, failed, stopped or searched. A failed stream access check records revoked even though the user gets the standard refusal. A disconnect records stopped. At startup under the instance lock, mark unfinished questions stopped.
+- The outcome starts NULL and becomes answered, refused, revoked, failed, stopped or searched. A failed access re-check records revoked for ordinary and streamed answers, whether the check is rolling or final. The user gets the standard refusal. A disconnect records stopped. At startup under the instance lock, mark unfinished questions stopped.
 - A successful /api/search records action question and outcome searched. Its sent files are the files returned to the caller and its cited list is empty.
 - From Sprint 5, log admin actions as those operations become available, including rule changes, override changes, user creation or changes and file removals.
 - For each add, replace, delete or move, record who, when, folder, file name, file ID and fingerprint in the catalog transaction. For moves keep both folders. Demo loads count. Startup repairs do not.
