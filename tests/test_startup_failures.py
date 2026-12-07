@@ -1,12 +1,15 @@
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from rightview import __main__, pipeline, server, store
+from rightview import __main__, accounts, pipeline, server, store
 from rightview.embeddings import EmbeddingError, FakeEmbedder
 from rightview.instance import InstanceBusy, instance_lock
 from scripts import setup_demo
@@ -53,6 +56,28 @@ def test_busy_missing_and_corrupt_catalog(project):
     assert "backup" in failed_start("Invalid Rightview catalog")
     with pytest.raises(store.StoreError, match="Invalid Rightview catalog"):
         store.ready_files()
+
+
+def test_locked_databases(project, monkeypatch):
+    setup_demo.setup(FakeEmbedder())
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0.05))
+    with closing(sqlite3.connect(project / "catalog.sqlite3")) as db:
+        db.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(store.StoreError, match="^Catalog could not be opened$"):
+            store.ready_files()
+        assert "Don't restore from a backup" in failed_start("Catalog could not be opened")
+    with closing(sqlite3.connect(project / "accounts.sqlite3")) as db:
+        db.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(accounts.AccountsError, match="^Accounts database could not be opened$"):
+            accounts.all_users()
+        assert "Don't restore from a backup" in failed_start("Accounts database could not be opened")
+
+
+def test_access_filter_preserves_unexpected_arguments():
+    args = ("client", "POST", "/api/ask", 200)
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s %s %s %s", args, None)
+    assert __main__._path_only(record) is True
+    assert record.args == args
 
 
 def test_dimension_mismatch(project):

@@ -35,6 +35,10 @@ def _database():
                 id_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
                 csrf_token TEXT NOT NULL, expires REAL NOT NULL)""")
             yield db
+    except sqlite3.IntegrityError:
+        raise AccountsError("Username already exists") from None
+    except sqlite3.OperationalError:
+        raise AccountsError("Accounts database could not be opened") from None
     except sqlite3.DatabaseError:
         raise AccountsError("Invalid accounts database") from None
 

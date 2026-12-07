@@ -69,6 +69,10 @@ def _catalog(create=False):
             if create:
                 db.execute(_FILES_SCHEMA)
             yield db, files
+    except sqlite3.IntegrityError:
+        raise
+    except sqlite3.OperationalError:
+        raise StoreError("Catalog could not be opened") from None
     except sqlite3.DatabaseError:
         raise StoreError("Invalid Rightview catalog") from None
 

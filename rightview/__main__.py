@@ -16,6 +16,8 @@ from .server import create_app
 
 def _path_only(record):
     # Uvicorn includes the query string in the third access log argument.
+    if not isinstance(record.args, tuple) or len(record.args) != 5:
+        return True
     client, method, target, version, status = record.args
     record.args = (client, method, target.partition("?")[0], version, status)
     return True
@@ -63,13 +65,14 @@ def main():
             lifetime.enter_context(app.state.startup(config))
         except (access.SettingsError, settings.SettingsError) as error:
             _stop(_settings_hint(error))
-        except store.StoreError as error:
-            reason = "Invalid Rightview catalog"
-            if str(error) == "Missing Rightview catalog":
-                reason = "Missing Rightview catalog"
-            _stop(f"{reason}. Restore data/ from a backup or ask support.")
-        except accounts.AccountsError:
-            _stop("Invalid accounts database. Restore data/ from a backup or ask support.")
+        except (store.StoreError, accounts.AccountsError) as error:
+            if str(error) in ("Catalog could not be opened", "Accounts database could not be opened"):
+                _stop(f"{error}. Check that the data folder exists and isn't locked by another "
+                      "program such as backup or antivirus software, then start again. "
+                      "Don't restore from a backup for this.")
+            if str(error) in ("Invalid accounts database", "Invalid Rightview catalog", "Missing Rightview catalog"):
+                _stop(f"{error}. Restore data/ from a backup or ask support.")
+            _stop("Database operation failed. Ask support.")
         except index.DimensionMismatch:
             _stop("The index uses a different embedding size. For demo data only, delete the data "
                   "folder and run python -m scripts.setup_demo again. For a real store, rebuild "
