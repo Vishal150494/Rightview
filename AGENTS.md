@@ -12,7 +12,10 @@ from documents they may see, decided by folder.
 3. Surgical changes. Touch only what the task needs. Don't reformat or refactor
    other code. Mention unrelated problems instead of fixing them.
 4. Goal-driven. Every task has a check. Write or update the test first, run
-   pytest, and report the result.
+   the test files for the code you changed (pytest tests/test_x.py), and report
+   the result. Run the full suite only when a prompt asks for it: GitHub
+   Actions runs it on Linux and Windows after every push
+   (.github/workflows/tests.yml).
 
 ## Project rules
 - docs/decisions.md and docs/specs.md are the source of truth. If a task
