@@ -4,10 +4,11 @@ import pytest
 
 from rightview import index, pipeline, store
 from rightview.embeddings import EmbeddingError, FakeEmbedder
+from rightview.reconcile import reconcile
 from rightview.search import search
 from test_access import USERS
 from test_documents import text_pdf
-from test_store import root, snapshot
+from test_store import audit_rows, root, snapshot
 
 
 def test_add_and_delete(root):
@@ -57,6 +58,11 @@ def test_embedding_failure_removes_old_chunks(root, monkeypatch):
         pipeline.replace("meera", file_id, text_pdf(["new"]), embedder)
     assert snapshot(root)[0][file_id]["status"] == "pending"
     assert index.count(file_id) == 0
+    entries = audit_rows(root)
+    assert [row["action"] for row in entries] == ["add", "replace"]
+    reconcile(FakeEmbedder())
+    assert store.file_record(file_id)["status"] == "ready"
+    assert audit_rows(root) == entries
 
 
 def test_incomplete_index_stays_pending(root, monkeypatch):

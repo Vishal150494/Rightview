@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timedelta
 from hashlib import sha256
 
 import pytest
@@ -26,6 +27,75 @@ def snapshot(root):
             rows = {row["id"]: dict(row) for row in db.execute("SELECT * FROM files")}
     files = {p.name: p.read_bytes() for p in (root / "files").glob("*")}
     return rows, files
+
+
+def audit_rows(root):
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute("SELECT * FROM audit ORDER BY id")]
+
+
+def test_fresh_audit_accepts_pending_and_all_question_outcomes(root):
+    with store._catalog(create=True) as (db, _):
+        insert = """INSERT INTO audit
+            (occurred_at, username, action, question, personal, sent_files,
+             scope_file_count, excluded_chunk_count, below_floor_count, cited_files, outcome)
+            VALUES (CURRENT_TIMESTAMP, 'meera', 'question', 'Leave?', 0, '[]', 0, 0, 0, '[]', ?)"""
+        for outcome in (None, "answered", "refused", "revoked", "failed", "stopped", "searched"):
+            db.execute(insert, (outcome,))
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(insert, ("unknown",))
+
+
+def test_upgrade_on_read_preserves_existing_catalog(root):
+    file_id = store.add("meera", "HR", "x.pdf", b"one")
+    before = snapshot(root)
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        db.execute("DROP TABLE IF EXISTS audit")
+    assert store.file_record(file_id)["name"] == "x.pdf"
+    assert audit_rows(root) == []
+    assert snapshot(root) == before
+    store.move("meera", file_id, "Policies")
+    assert [row["action"] for row in audit_rows(root)] == ["move"]
+
+
+def test_file_action_history(root):
+    file_id = store.add("meera", "HR", "x.pdf", b"one")
+    store.replace("meera", file_id, b"two")
+    store.move("meera", file_id, "Policies")
+    refused(root, store.delete, "rohan", file_id)
+    store.delete("meera", file_id)
+    rows = audit_rows(root)
+    first, second = (sha256(data).hexdigest() for data in (b"one", b"two"))
+    assert [(r["action"], r["folder"], r["new_folder"], r["fingerprint"]) for r in rows] == [
+        ("add", "HR", None, first),
+        ("replace", "HR", None, second),
+        ("move", "HR", "Policies", second),
+        ("delete", "Policies", None, second),
+    ]
+    for row in rows:
+        assert (row["username"], row["file_id"], row["name"]) == ("meera", file_id, "x.pdf")
+        assert datetime.fromisoformat(row["occurred_at"]).utcoffset() == timedelta(0)
+        assert row["question"] is row["outcome"] is None
+
+
+@pytest.mark.parametrize("action", ["add", "replace", "delete", "move"])
+def test_audit_failure_rolls_back_catalog_change(root, action):
+    file_id = store.add("meera", "HR", "x.pdf", b"one")
+    before = snapshot(root)[0], audit_rows(root)
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        db.execute("""CREATE TRIGGER reject_audit BEFORE INSERT ON audit
+                      BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END""")
+    operations = {
+        "add": lambda: store.add("meera", "HR", "y.pdf", b"two"),
+        "replace": lambda: store.replace("meera", file_id, b"two"),
+        "delete": lambda: store.delete("meera", file_id),
+        "move": lambda: store.move("meera", file_id, "Policies"),
+    }
+    with pytest.raises(sqlite3.IntegrityError, match="audit unavailable"):
+        operations[action]()
+    assert (snapshot(root)[0], audit_rows(root)) == before
+    assert store.read_bytes(file_id) == b"one"
 
 
 def refused(root, operation, *args):

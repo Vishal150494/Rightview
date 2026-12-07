@@ -2,6 +2,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -22,6 +23,31 @@ _FILES_SCHEMA = """
         chunk_count INTEGER NOT NULL DEFAULT 0,
         error TEXT,
         UNIQUE (folder, name)
+    )
+"""
+
+
+_AUDIT_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        occurred_at TEXT NOT NULL,
+        username TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('add', 'replace', 'delete', 'move', 'question')),
+        file_id INTEGER,
+        folder TEXT,
+        name TEXT,
+        fingerprint TEXT,
+        new_folder TEXT,
+        question TEXT,
+        personal INTEGER CHECK (personal IN (0, 1)),
+        sent_files TEXT,
+        scope_file_count INTEGER,
+        excluded_chunk_count INTEGER,
+        below_floor_count INTEGER,
+        cited_files TEXT,
+        outcome TEXT CHECK (
+            outcome IN ('answered', 'refused', 'revoked', 'failed', 'stopped', 'searched')
+        )
     )
 """
 
@@ -68,6 +94,10 @@ def _catalog(create=False):
             db.execute("PRAGMA secure_delete = ON")
             if create:
                 db.execute(_FILES_SCHEMA)
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='audit'").fetchone() is None:
+                # Validate a legacy catalog before making any upgrade persistent.
+                _checked_files(db)
+                db.execute(_AUDIT_SCHEMA)
             yield db, files
     except sqlite3.IntegrityError:
         raise
@@ -107,6 +137,15 @@ def _store_bytes(files, data):
     return target.name, fingerprint
 
 
+def _audit_file(db, username, action, file_id, folder, name, fingerprint, new_folder=None):
+    db.execute(
+        """INSERT INTO audit
+           (occurred_at, username, action, file_id, folder, name, fingerprint, new_folder)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (datetime.now(UTC).isoformat(), username, action, file_id, folder, name, fingerprint, new_folder),
+    )
+
+
 def add(username, folder, name, data):
     folder = _folder(folder)
     _require(isinstance(name, str) and access._parts(name) == (name,)
@@ -120,7 +159,9 @@ def add(username, folder, name, data):
                VALUES (?, ?, ?, ?, 'pending')""",
             (folder, name, storage_name, fingerprint),
         )
-        return cursor.lastrowid
+        file_id = cursor.lastrowid
+        _audit_file(db, username, "add", file_id, folder, name, fingerprint)
+        return file_id
 
 
 def replace(username, file_id, data):
@@ -134,6 +175,7 @@ def replace(username, file_id, data):
                chunk_count = 0, error = NULL WHERE id = ?""",
             (storage_name, fingerprint, file_id),
         )
+        _audit_file(db, username, "replace", file_id, row["folder"], row["name"], fingerprint)
     # The catalog must commit before the previous bytes can be removed.
     (files / row["storage_name"]).unlink(missing_ok=True)
 
@@ -143,6 +185,7 @@ def delete(username, file_id):
         row = _file(db, file_id)
         _require(access.may_add(username, row["folder"]))
         db.execute("DELETE FROM files WHERE id = ?", (file_id,))
+        _audit_file(db, username, "delete", file_id, row["folder"], row["name"], row["fingerprint"])
     (files / row["storage_name"]).unlink(missing_ok=True)
 
 
@@ -153,6 +196,7 @@ def move(username, file_id, new_folder):
         _require(access.may_move(username, row["folder"], new_folder))
         _require_available(db, new_folder, row["name"])
         db.execute("UPDATE files SET folder = ? WHERE id = ?", (new_folder, file_id))
+        _audit_file(db, username, "move", file_id, row["folder"], row["name"], row["fingerprint"], new_folder)
 
 
 # Internal pipeline and search operations. Callers must enforce user access.
@@ -215,19 +259,23 @@ def all_files():
     if not _catalog_path().exists():
         return []
     with _catalog() as (db, _):
-        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise StoreError("Invalid Rightview catalog")
-        # SQLite omits IF NOT EXISTS when it records the table definition.
-        schema = db.execute(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'files'"
-        ).fetchone()
-        expected = _FILES_SCHEMA.replace("IF NOT EXISTS ", "")
-        if schema is None or schema[0].split() != expected.split():
-            raise StoreError("Invalid Rightview catalog")
-        rows = db.execute("SELECT * FROM files ORDER BY id").fetchall()
-        if any(not re.fullmatch("[0-9a-f]{32}", row["storage_name"]) for row in rows):
-            raise StoreError("Invalid Rightview catalog")
-        return rows
+        return _checked_files(db)
+
+
+def _checked_files(db):
+    if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        raise StoreError("Invalid Rightview catalog")
+    # SQLite omits IF NOT EXISTS when it records the table definition.
+    schema = db.execute(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'files'"
+    ).fetchone()
+    expected = _FILES_SCHEMA.replace("IF NOT EXISTS ", "")
+    if schema is None or schema[0].split() != expected.split():
+        raise StoreError("Invalid Rightview catalog")
+    rows = db.execute("SELECT * FROM files ORDER BY id").fetchall()
+    if any(not re.fullmatch("[0-9a-f]{32}", row["storage_name"]) for row in rows):
+        raise StoreError("Invalid Rightview catalog")
+    return rows
 
 
 def _set_status(file_id, status):

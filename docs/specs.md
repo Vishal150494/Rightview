@@ -69,10 +69,13 @@ Done when: all 13 test questions pass three runs in a row.
 
 Goal: show afterwards who asked what, and which files the answer came from.
 
-- For each question: who, when, the question, which files were searched, how many chunks were filtered out, and which files were cited.
-- For each admin action: rule changes, overrides, users created or changed, files removed.
-- For each file action (add, replace, delete, move): who, when, folder, file name and a file fingerprint.
-- The log keeps questions and file names, not answer text.
+- Keep one row per accepted question, including direct answers, streamed answers and /api/search. Record who, when, the question, the personal flag, the number of files in scope, the files whose excerpts went to the model, the cited files and the outcome. Keep file IDs, folders and names as they were at the time.
+- Count chunks excluded by access by summing chunk_count for ready files outside the question's scope. Never fetch forbidden chunks to count them. Separately count retrieved chunks dropped below the relevance floor.
+- The outcome starts NULL and becomes answered, refused, revoked, failed, stopped or searched. A failed stream access check records revoked even though the user gets the standard refusal. A disconnect records stopped. At startup under the instance lock, mark unfinished questions stopped.
+- A successful /api/search records action question and outcome searched. Its sent files are the files returned to the caller and its cited list is empty.
+- From Sprint 5, log admin actions as those operations become available, including rule changes, override changes, user creation or changes and file removals.
+- For each add, replace, delete or move, record who, when, folder, file name, file ID and fingerprint in the catalog transaction. For moves keep both folders. Demo loads count. Startup repairs do not.
+- Keep questions only in the restricted audit log. Never store answer text, excerpts, prompts or error messages there. Stop the request if an audit write fails.
 - Entries stay until the admin clears them.
 
 Done when: after a test run, each of the 13 questions has one log entry naming its files.
