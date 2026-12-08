@@ -10,3 +10,4 @@ httpx2==2.18.0
 python-dotenv==1.2.4
 itsdangerous==2.2.0
 bcrypt==5.1.0
+pytest-xdist==3.8.0
