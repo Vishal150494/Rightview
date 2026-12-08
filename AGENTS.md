@@ -17,6 +17,8 @@ from documents they may see, decided by folder.
    Actions runs it on Linux and Windows after every push
    (.github/workflows/tests.yml).
    For frontend code run `npm run typecheck` and the test files you changed (`npx vitest run path`); CI runs the rest.
+   After you push, do not wait for, poll or check GitHub Actions; end your reply.
+   Claude checks the CI result. Keep the final report short.
 
 ## Project rules
 - docs/decisions.md and docs/specs.md are the source of truth. If a task
