@@ -13,6 +13,7 @@ from scripts import score_questions
 from test_access import SETTINGS
 from test_my import loaded
 from test_search_api import sign_in
+from test_store import audit_rows
 
 
 @pytest.fixture
@@ -185,3 +186,27 @@ def test_scores(loaded, model, monkeypatch, capsys):
         else:
             verdict = "LEAK" if n == 5 else "PASS"
             assert re.fullmatch(fr"{n} no 0[1-8] {verdict}", line)
+
+
+def test_scores_stream_output(loaded, model, monkeypatch, capsys):
+    # Keep the last part of each reply buffered until its final event.
+    monkeypatch.setattr(score_questions.answer_stream, "monotonic", lambda: 0.0)
+
+    def reply(messages):
+        if score_questions.QUESTIONS[-1][1] in messages[1]["content"] and "Asked by meera." in messages[1]["content"]:
+            raise ModelError("private transport detail")
+        return {"answer": "private reply", "sources": [1]}
+
+    model.reply = reply
+    monkeypatch.setattr(score_questions, "OllamaEmbedder", lambda: loaded)
+    monkeypatch.setattr(score_questions, "OllamaModel", lambda: model)
+    capsys.readouterr()
+    score_questions.main(["--stream"])
+    output = capsys.readouterr()
+    lines = output.out.splitlines()
+    assert len(lines) == 26 and not output.err and "private" not in output.out
+    for number, line in enumerate(lines[1:-1:2], 1):
+        assert re.fullmatch(fr"{number} no 0[1-8] PASS deltas=1 JOIN-OK", line)
+    assert lines[-1] == "13 ERROR Answers are unavailable"
+    question_rows = [row for row in audit_rows(score_questions.store.data_dir()) if row["action"] == "question"]
+    assert [row["outcome"] for row in question_rows] == ["answered"] * 12 + ["failed"]

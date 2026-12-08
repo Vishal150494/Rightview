@@ -8,7 +8,7 @@ from rightview import store
 from rightview.embeddings import FakeEmbedder
 from scripts import setup_demo
 from test_documents import text_pdf
-from test_store import root
+from test_store import audit_rows, root
 
 
 pytestmark = pytest.mark.usefixtures("credentials")
@@ -26,6 +26,9 @@ def test_setup_and_repeat(root, capsys, monkeypatch):
     assert "ready 8, pending 0, unreadable 0, missing 0, changed 0" in lines
     assert lines[-5:] == ["admin 3", "rohan 4", "ananya 4", "meera 6", "finance_user 5"]
     assert len(store.ready_files()) == 8
+    assert sorted((row["action"], row["file_id"]) for row in audit_rows(root)) == sorted(
+        ("add", row["id"]) for row in store.ready_files()
+    )
     before = disk(root)
     for method in ("embed_documents", "embed_query"):
         monkeypatch.setattr(FakeEmbedder, method, Mock(side_effect=AssertionError))

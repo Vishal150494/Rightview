@@ -1,6 +1,6 @@
 import logging
 
-from . import accounts, search
+from . import accounts, search, store
 from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError
 
@@ -36,44 +36,75 @@ def _messages(username, folder, hits, question):
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-def answer(username, question, embedder, model, personal, named=None):
+def _prepare(username, question, embedder, personal, named):
     vector = embedder.embed_query(question)
     with shared_lock:
-        hits, catalog = search.retrieve(username, question, vector, 5, personal, named)
+        hits, catalog, counts = search.retrieve_with_counts(
+            username, question, vector, 5, personal, named, RELEVANCE_FLOOR)
         sent = [hit for hit in hits if hit["score"] >= RELEVANCE_FLOOR]
-        if not sent:
-            return _refusal()
-        user = accounts.get_user(username)
+        user = accounts.get_user(username) if sent else None
         if user is None:
-            return _refusal()
+            return [], catalog, None, counts
+        return sent, catalog, user["employee_folder"], counts
 
-    messages = _messages(username, user["employee_folder"], sent, question)
+
+def _recheck(username, question, personal, named, sent, catalog):
+    """Check even uncited excerpts under the caller's shared lock."""
+    current = search.allowed_files(username, question, personal, named)
+    for hit in sent:
+        file_id = hit["file_id"]
+        if file_id not in current or current[file_id]["fingerprint"] != catalog[file_id]["fingerprint"]:
+            return None
+    return current
+
+
+def _finish(reply, sent, current):
+    text = reply["answer"].strip()
+    if not text or text.removesuffix(".").rstrip().casefold() == REFUSAL[:-1].casefold():
+        return _refusal()
+    cited = {n for n in reply["sources"] if type(n) is int}
+    sources = []
+    for n, hit in enumerate(sent, 1):
+        if n in cited:
+            row = current[hit["file_id"]]
+            source = {"file_id": row["id"], "folder": row["folder"], "name": row["name"],
+                      "page": hit["page"]}
+            if source not in sources:
+                sources.append(source)
+    if not sources:
+        return _refusal()
+    return {"answer": text, "refused": False, "sources": sources}
+
+
+def _complete(model, messages):
     try:
-        reply = model.complete(messages)
+        return model.complete(messages)
     except ModelError:
         logging.getLogger(__name__).error(MODEL_FAILURE)
         raise ModelError(MODEL_FAILURE) from None
 
-    with shared_lock:
-        current = search.allowed_files(username, question, personal, named)
-        # Uncited excerpts may also have contributed to the answer.
-        for hit in sent:
-            file_id = hit["file_id"]
-            if file_id not in current or current[file_id]["fingerprint"] != catalog[file_id]["fingerprint"]:
-                return _refusal()
 
-        text = reply["answer"].strip()
-        if not text or text.removesuffix(".").rstrip().casefold() == REFUSAL[:-1].casefold():
-            return _refusal()
-        cited = {n for n in reply["sources"] if type(n) is int}
-        sources = []
-        for n, hit in enumerate(sent, 1):
-            if n in cited:
-                row = current[hit["file_id"]]
-                source = {"file_id": row["id"], "folder": row["folder"], "name": row["name"],
-                          "page": hit["page"]}
-                if source not in sources:
-                    sources.append(source)
-        if not sources:
-            return _refusal()
-        return {"answer": text, "refused": False, "sources": sources}
+def answer(username, question, embedder, model, personal, named=None):
+    row_id = store.begin_question(username, question, personal)
+    sent = None
+    counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
+    try:
+        sent, catalog, folder, counts = _prepare(username, question, embedder, personal, named)
+        result, outcome = _refusal(), "refused"
+        if sent:
+            reply = _complete(model, _messages(username, folder, sent, question))
+        with shared_lock:
+            if sent:
+                current = _recheck(username, question, personal, named, sent, catalog)
+                if current is None:
+                    outcome = "revoked"
+                else:
+                    result = _finish(reply, sent, current)
+                    outcome = "refused" if result["refused"] else "answered"
+            store.finish_question(row_id, outcome, sent_files=sent, cited_files=result["sources"], **counts)
+            return result
+    except store.AuditError:
+        raise
+    except Exception:
+        store.finish_question(row_id, "failed", sent_files=sent, cited_files=[], **counts)
+        raise

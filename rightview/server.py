@@ -6,11 +6,13 @@ from threading import Lock
 from time import monotonic
 from typing import Annotated
 
+from anyio import to_thread
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import access, accounts, answers, index, search, store
+from . import access, accounts, answer_stream, answers, index, search, store
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
@@ -20,6 +22,39 @@ from .settings import load_settings, session_secret
 
 
 logger = logging.getLogger(__name__)
+
+
+class SafeErrorsMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def track_start(message: Message):
+            nonlocal started
+            await send(message)
+            if message["type"] == "http.response.start":
+                started = True
+
+        try:
+            await self.app(scope, receive, track_start)
+        except Exception as error:
+            route = scope.get("route")
+            logger.error("%s %s", type(error).__name__, getattr(route, "path", "unknown"))
+            try:
+                if started:
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                else:
+                    response = JSONResponse({"detail": "Internal error"}, status_code=500)
+                    await response(scope, receive, send)
+            except Exception:
+                # The client or server may have already closed the response.
+                pass
 
 
 def _file_status():
@@ -157,8 +192,10 @@ def create_app(embedder, rules_path, model=None):
                 if not users:
                     raise access.SettingsError("No user accounts. For the demo, run python -m scripts.setup_demo first.")
                 access.load_rules(rules_path, users)
+                store.ensure_catalog()
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
+                store.mark_unfinished_questions_stopped()
                 accounts.delete_expired_sessions()
                 app.state.failures = {}
                 app.state.login_lock = Lock()
@@ -177,14 +214,7 @@ def create_app(embedder, rules_path, model=None):
 
     # Starlette re-raises errors handled by its outer 500 handler to the server.
     # Catch them here so uvicorn never logs the original exception.
-    @app.middleware("http")
-    async def safe_errors(request, call_next):
-        try:
-            return await call_next(request)
-        except Exception as error:
-            route = request.scope.get("route")
-            logger.error("%s %s", type(error).__name__, getattr(route, "path", "unknown"))
-            return JSONResponse({"detail": "Internal error"}, status_code=500)
+    app.add_middleware(SafeErrorsMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, error):
@@ -207,10 +237,12 @@ def create_app(embedder, rules_path, model=None):
     def find(body: SearchQuestion, user: Identity = Depends(current_user)) -> SearchResults:
         personal = search.is_personal(body.question)
         try:
-            # Resolve names from current accounts inside the retrieval lock.
-            hits = search.search(user.username, body.question, embedder, personal=personal, named=None)
+            hits = search.audited_search(user.username, body.question, embedder,
+                                         personal, answers.RELEVANCE_FLOOR)
         except EmbeddingError:
             raise HTTPException(503, "Search is unavailable") from None
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
         return SearchResults(personal, [SearchHit(**hit) for hit in hits])
 
     @app.post("/api/ask")
@@ -222,6 +254,19 @@ def create_app(embedder, rules_path, model=None):
             raise HTTPException(503, "Search is unavailable") from None
         except ModelError:
             raise HTTPException(503, MODEL_FAILURE) from None
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+
+    @app.post("/api/ask/stream", response_class=StreamingResponse,
+              responses={200: {"content": {"text/event-stream": {}}}})
+    async def ask_stream(body: SearchQuestion, user: Identity = Depends(current_user)):
+        question = body.question
+        personal = search.is_personal(question)
+        try:
+            row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        return answer_stream.response(row_id, user.username, question, personal, embedder, model)
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:

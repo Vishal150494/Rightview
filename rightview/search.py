@@ -1,7 +1,7 @@
 import re
 
 from . import access, accounts, index, store
-from .lock import locked
+from .lock import locked, shared_lock
 
 
 def is_personal(question):
@@ -65,3 +65,39 @@ def retrieve(username, query, vector, limit, personal, named):
             "score": 1.0 - hit["_distance"],
         })
     return results, current
+
+
+def _retrieval_counts(hits, catalog, floor):
+    return {
+        "scope_file_count": len(catalog),
+        "excluded_chunk_count": sum(row["chunk_count"] for row in store.ready_chunk_counts()
+                                    if row["id"] not in catalog),
+        "below_floor_count": sum(hit["score"] < floor for hit in hits),
+    }
+
+
+@locked
+def retrieve_with_counts(username, query, vector, limit, personal, named, floor):
+    hits, catalog = retrieve(username, query, vector, limit, personal, named)
+    return hits, catalog, _retrieval_counts(hits, catalog, floor)
+
+
+def _search_with_counts(username, query, embedder, personal, floor):
+    with shared_lock:
+        if not access.has_read_grant(username):
+            return [], _retrieval_counts([], {}, floor)
+    vector = embedder.embed_query(query)
+    hits, _, counts = retrieve_with_counts(username, query, vector, 5, personal, None, floor)
+    return hits, counts
+
+
+def audited_search(username, query, embedder, personal, floor):
+    row_id = store.begin_question(username, query, personal)
+    try:
+        hits, counts = _search_with_counts(username, query, embedder, personal, floor)
+    except Exception:
+        store.finish_question(row_id, "failed", sent_files=None, scope_file_count=None,
+                              excluded_chunk_count=None, below_floor_count=None, cited_files=[])
+        raise
+    store.finish_question(row_id, "searched", sent_files=hits, cited_files=[], **counts)
+    return hits
