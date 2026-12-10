@@ -2,14 +2,17 @@ import hmac
 import logging
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 from typing import Annotated
+from urllib.parse import unquote
 
 from anyio import to_thread
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import access, accounts, answer_stream, answers, index, search, store
@@ -22,6 +25,55 @@ from .settings import load_settings, session_secret
 
 
 logger = logging.getLogger(__name__)
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+       "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def add_headers(message: Message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in (
+                    ("X-Content-Type-Options", "nosniff"),
+                    ("Referrer-Policy", "no-referrer"),
+                    ("X-Frame-Options", "DENY"),
+                ):
+                    if name not in headers:
+                        headers[name] = value
+                if (headers.get("content-type", "").split(";", 1)[0].strip().lower() == "text/html"
+                        and "Content-Security-Policy" not in headers):
+                    headers["Content-Security-Policy"] = CSP
+            await send(message)
+
+        await self.app(scope, receive, add_headers)
+
+
+def _safe_path(request: Request):
+    raw = request.scope.get("raw_path", request.url.path.encode("utf-8"))
+    path = raw.decode("latin-1")
+    while "%" in path:
+        decoded = unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+    if (not path.startswith("/") or "//" in path or "\\" in path or "\x00" in path
+            or any(segment.startswith(".") or ":" in segment for segment in path.split("/") if segment)):
+        return None
+    return path
+
+
+def _static_file(static_dir: Path, relative: str):
+    file = (static_dir / relative).resolve()
+    return file if file.is_relative_to(static_dir) and file.is_file() else None
 
 
 class SafeErrorsMiddleware:
@@ -179,12 +231,16 @@ def login(request: Request, response: Response, username: str = Body(), password
     return Identity(username, accounts.get_user(username)["roles"], csrf)
 
 
-def create_app(embedder, rules_path, model=None):
+def create_app(embedder, rules_path, model=None, *, static_dir=None):
     if model is None:
         model = OllamaModel()
+    static_dir = Path(static_dir if static_dir is not None else
+                      Path(__file__).resolve().parents[1] / "frontend" / "dist").resolve()
 
     @contextmanager
     def startup(settings):
+        if settings.data_dir.resolve().is_relative_to(static_dir):
+            raise access.SettingsError("Data folder cannot be inside public frontend files")
         with instance_lock(settings.data_dir):
             with shared_lock:
                 session_secret()
@@ -201,6 +257,8 @@ def create_app(embedder, rules_path, model=None):
                 app.state.login_lock = Lock()
                 counts, problems = _file_status()
                 logger.info("Rightview ready: %d ready, %d problems", counts["ready"], len(problems))
+                if _static_file(static_dir, "index.html") is None:
+                    logger.info("Frontend not built")
             yield
 
     @asynccontextmanager
@@ -215,6 +273,7 @@ def create_app(embedder, rules_path, model=None):
     # Starlette re-raises errors handled by its outer 500 handler to the server.
     # Catch them here so uvicorn never logs the original exception.
     app.add_middleware(SafeErrorsMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, error):
@@ -279,5 +338,38 @@ def create_app(embedder, rules_path, model=None):
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    async def unknown_api(request: Request):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    app.router.add_route("/api/{path:path}", unknown_api,
+                         methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"])
+
+    @app.api_route("/assets/{file_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def asset(request: Request, file_path: str):
+        requested = _safe_path(request)
+        if (not file_path or requested is None or not requested.startswith("/assets/")
+                or _static_file(static_dir, "index.html") is None):
+            raise HTTPException(404)
+        file = _static_file(static_dir, requested[1:])
+        if file is None:
+            raise HTTPException(404)
+        return FileResponse(file, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def frontend(request: Request, path: str):
+        requested = _safe_path(request)
+        if requested is None or path == "api" or path.startswith("api/"):
+            raise HTTPException(404)
+        index_file = _static_file(static_dir, "index.html")
+        if index_file is None:
+            raise HTTPException(404, "Frontend not built")
+        relative = requested[1:]
+        if relative and "/" not in relative:
+            file = _static_file(static_dir, relative)
+            if file is not None:
+                return FileResponse(file, headers={"Cache-Control": "no-cache"})
+        return FileResponse(index_file, media_type="text/html",
+                            headers={"Cache-Control": "no-store"})
 
     return app

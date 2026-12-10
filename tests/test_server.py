@@ -31,7 +31,7 @@ def demo(root, monkeypatch, tmp_path, credentials):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RIGHTVIEW_EMBEDDER", "fake")
     setup_demo.main(["--embedder", "fake"])
-    return create_app(FakeEmbedder(), RULES)
+    return create_app(FakeEmbedder(), RULES, static_dir=tmp_path / "unbuilt")
 
 
 def test_startup_and_routes(demo, root):
@@ -45,7 +45,9 @@ def test_startup_and_routes(demo, root):
         assert response.json() == {"status": "ok"}
         paths = {"/api/health", "/api/login", "/api/logout", "/api/me", "/api/search", "/api/ask", "/api/ask/stream"}
         paths.add("/api/admin/status")
-        assert {route.path for route in demo.routes} == paths | {"/openapi.json"}
+        assert {route.path for route in demo.routes} == paths | {
+            "/openapi.json", "/api/{path:path}", "/assets/{file_path:path}", "/{path:path}",
+        }
         assert set(client.get("/openapi.json").json()["paths"]) == paths
         for path in ("/docs", "/redoc"):
             assert client.get(path).status_code == 404
