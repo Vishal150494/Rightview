@@ -18,16 +18,16 @@ export class ApiError extends Error {
 type Operation<P extends keyof paths> = NonNullable<paths[P]['get'] | paths[P]['post']>
 type Options<P extends keyof paths> = paths[P]['get'] extends undefined
   ? Operation<P> extends { requestBody: { content: { 'application/json': infer Body } } }
-    ? [method: 'POST', body: Body]
-    : [method: 'POST']
-  : []
+    ? [method: 'POST', body: Body, signal?: AbortSignal]
+    : [method: 'POST', body?: undefined, signal?: AbortSignal]
+  : [method?: 'GET', body?: undefined, signal?: AbortSignal]
 type Result<P extends keyof paths> = Operation<P>['responses'][200]['content'] extends
   { 'application/json': infer Data } ? Data : Response
 
 export async function api<P extends keyof paths>(
   cache: QueryClient, path: P, ...options: Options<P>
 ): Promise<Result<P>> {
-  const [method = 'GET', body] = options
+  const [method = 'GET', body, signal] = options
   const headers = new Headers()
   const identity = cache.getQueryData<Identity | null>(sessionKey)
   if (method !== 'GET' && path !== '/api/login') {
@@ -36,7 +36,7 @@ export async function api<P extends keyof paths>(
   }
   if (body !== undefined) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, {
-    method, credentials: 'same-origin', headers, body: JSON.stringify(body),
+    method, credentials: 'same-origin', headers, body: JSON.stringify(body), signal,
   })
   if (!response.ok) {
     if (response.status === 401 && cache.getQueryData(sessionKey) === identity) {

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-router'
 import { api, ApiError, getHealth, sessionKey } from './api/client'
 import { Button } from './components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
+import Chat from './Chat'
 import Login from './Login'
 
 function Layout({ username }: { username: string }) {
@@ -35,18 +35,6 @@ function Layout({ username }: { username: string }) {
   )
 }
 
-function Home() {
-  return (
-    <Card>
-      <CardHeader><CardTitle><h1>Chat comes in the next step</h1></CardTitle></CardHeader>
-      <CardContent className="max-w-prose text-sm leading-6 text-neutral-600">
-        Each question is answered on its own. Earlier questions stay on this page until
-        New chat clears it. The restricted audit log keeps questions, not answers.
-      </CardContent>
-    </Card>
-  )
-}
-
 function SessionRoutes() {
   const cache = useQueryClient()
   const session = useQuery({
@@ -70,7 +58,7 @@ function SessionRoutes() {
     <Routes>
       <Route path="/login" element={identity ? <Navigate to="/" replace /> : <Login />} />
       <Route element={identity ? <Layout username={identity.username} /> : <Navigate to="/login" replace />}>
-        <Route index element={<Home />} />
+        <Route index element={<Chat />} />
         <Route path="*" element={<><h1>Page not found</h1><Link className="underline" to="/">Back home</Link></>} />
       </Route>
     </Routes>
