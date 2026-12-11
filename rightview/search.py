@@ -32,14 +32,20 @@ def allowed_files(username, query, personal, named):
     allowed = {}
     for row in store.ready_files():
         path = f"{row['folder']}/{row['name']}"
-        if access.may_read(username, path) and (not personal or access.personal_owner(path) in owners):
+        if access.may_read(username, path, row["override"]) and (not personal or access.personal_owner(path) in owners):
             allowed[row["id"]] = row
     return allowed
 
 
+def _has_read_grant(username):
+    overrides = ((f"{row['folder']}/{row['name']}", row["override"])
+                 for row in store.ready_files() if row["override"] is not None)
+    return access.has_read_grant(username, overrides)
+
+
 def search(username, query, embedder, limit=5, personal=False, named=()):
     # Skip embedding for unknown users. File permissions are decided under the lock.
-    if not access.has_read_grant(username):
+    if not _has_read_grant(username):
         return []
     vector = embedder.embed_query(query)
     hits, _ = retrieve(username, query, vector, limit, personal, named)
@@ -84,7 +90,7 @@ def retrieve_with_counts(username, query, vector, limit, personal, named, floor)
 
 def _search_with_counts(username, query, embedder, personal, floor):
     with shared_lock:
-        if not access.has_read_grant(username):
+        if not _has_read_grant(username):
             return [], _retrieval_counts([], {}, floor)
     vector = embedder.embed_query(query)
     hits, _, counts = retrieve_with_counts(username, query, vector, 5, personal, None, floor)

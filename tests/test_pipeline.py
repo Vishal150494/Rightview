@@ -20,7 +20,7 @@ def test_add_and_delete(root):
     assert row["status"] == "ready"
     assert row["chunk_count"] == index.count(file_id) == 2
     assert [dict(r) for r in store.ready_files()] == [
-        {key: row[key] for key in ("id", "folder", "name", "fingerprint")}
+        {**{key: row[key] for key in ("id", "folder", "name", "fingerprint")}, "override": None}
     ]
     pipeline.delete("meera", file_id)
     assert index.count(file_id) == 0
