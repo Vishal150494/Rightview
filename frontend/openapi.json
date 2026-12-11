@@ -1,6 +1,191 @@
 {
   "components": {
     "schemas": {
+      "AccessFile": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "override": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override"
+          },
+          "readers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Readers",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "folder",
+          "name",
+          "status",
+          "override",
+          "readers"
+        ],
+        "title": "AccessFile",
+        "type": "object"
+      },
+      "AccessFolder": {
+        "properties": {
+          "add_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Add From"
+          },
+          "add_grants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Add Grants",
+            "type": "array"
+          },
+          "adders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Adders",
+            "type": "array"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "read_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read From"
+          },
+          "read_grants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Read Grants",
+            "type": "array"
+          },
+          "readers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Readers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "read_from",
+          "read_grants",
+          "readers",
+          "add_from",
+          "add_grants",
+          "adders"
+        ],
+        "title": "AccessFolder",
+        "type": "object"
+      },
+      "AccessMap": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/AccessFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/AccessFolder"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/AccessUser"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "users",
+          "folders",
+          "files"
+        ],
+        "title": "AccessMap",
+        "type": "object"
+      },
+      "AccessUser": {
+        "properties": {
+          "employee_folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Folder"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "roles",
+          "employee_folder"
+        ],
+        "title": "AccessUser",
+        "type": "object"
+      },
       "AdminStatus": {
         "properties": {
           "files": {
@@ -142,6 +327,23 @@
           "csrf_token"
         ],
         "title": "Identity",
+        "type": "object"
+      },
+      "OverrideBody": {
+        "additionalProperties": false,
+        "properties": {
+          "grants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "title": "OverrideBody",
         "type": "object"
       },
       "SearchHit": {
@@ -300,6 +502,153 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/admin/access-map": {
+      "get": {
+        "operationId": "access_map_api_admin_access_map_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessMap"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Access Map"
+      }
+    },
+    "/api/admin/files/{file_id}": {
+      "delete": {
+        "operationId": "remove_file_api_admin_files__file_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Remove File Api Admin Files  File Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove File"
+      }
+    },
+    "/api/admin/files/{file_id}/override": {
+      "delete": {
+        "operationId": "clear_file_override_api_admin_files__file_id__override_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear File Override"
+      },
+      "put": {
+        "operationId": "set_file_override_api_admin_files__file_id__override_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverrideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set File Override"
+      }
+    },
     "/api/admin/status": {
       "get": {
         "operationId": "status_api_admin_status_get",

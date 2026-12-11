@@ -121,6 +121,26 @@ def is_admin(username):
     return "Admin" in _users.get(username, {}).get("roles", ())
 
 
+def users_snapshot():
+    return [{"username": name, "roles": list(_users[name]["roles"]),
+             "employee_folder": _users[name]["employee_folder"]}
+            for name in sorted(_users)]
+
+
+def rule_folders():
+    return ["/".join(folder) for folder in _rules]
+
+
+def rule_for(folder, permission):
+    parts = _parts(folder)
+    while parts:
+        if permission in _rules.get(parts, {}):
+            return ("/".join(parts), list(_grant_rules[parts][permission]),
+                    sorted(_rules[parts][permission]))
+        parts = parts[:-1]
+    return None, [], []
+
+
 def validate_override(grants, path):
     if not isinstance(grants, list) or len(grants) > 50:
         raise OverrideGrantError("Expected a grant list with at most 50 entries")

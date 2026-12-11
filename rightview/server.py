@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import access, accounts, answer_stream, answers, index, search, store
+from . import access, accounts, answer_stream, answers, index, pipeline, search, store
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
@@ -179,6 +179,70 @@ class AdminStatus:
     problems: list[FileProblem]
 
 
+@dataclass
+class AccessUser:
+    username: str
+    roles: list[str]
+    employee_folder: str | None
+
+
+@dataclass
+class AccessFolder:
+    folder: str
+    read_from: str | None
+    read_grants: list[str]
+    readers: list[str]
+    add_from: str | None
+    add_grants: list[str]
+    adders: list[str]
+
+
+@dataclass
+class AccessFile:
+    file_id: int
+    folder: str
+    name: str
+    status: str
+    override: list[str] | None
+    readers: list[str]
+
+
+@dataclass
+class AccessMap:
+    users: list[AccessUser]
+    folders: list[AccessFolder]
+    files: list[AccessFile]
+
+
+@dataclass
+class OverrideBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    grants: list[str]
+
+
+def _access_file(row, usernames):
+    path = f"{row['folder']}/{row['name']}"
+    return AccessFile(row["file_id"], row["folder"], row["name"], row["status"],
+                      row["override"],
+                      [name for name in usernames if access.may_read(name, path, row["override"])])
+
+
+def _admin_store_error(error):
+    if isinstance(error, store.FileMissing):
+        return HTTPException(404, "File not found")
+    if isinstance(error, store.OverrideMissing):
+        return HTTPException(404, "No override")
+    return HTTPException(503, "Catalog unavailable")
+
+
+def _current_access_file(file_id):
+    row = next((row for row in store.access_files() if row["file_id"] == file_id), None)
+    if row is None:
+        raise store.FileMissing("File operation refused")
+    usernames = [user["username"] for user in access.users_snapshot()]
+    return _access_file(row, usernames)
+
+
 def current_user(request: Request) -> Identity:
     session = accounts.get_session(request.cookies.get("rv_session"))
     if session is None:
@@ -187,6 +251,12 @@ def current_user(request: Request) -> Identity:
     if user is None:
         raise HTTPException(401, "Login required")
     return Identity(session["username"], user["roles"], session["csrf_token"])
+
+
+def require_admin(user: Identity = Depends(current_user)) -> Identity:
+    if "Admin" not in user.roles:
+        raise HTTPException(403, "Admin role required")
+    return user
 
 
 def protect_changes(request: Request):
@@ -334,6 +404,58 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         with shared_lock:
             files, problems = _file_status()
             return AdminStatus(app.state.reconcile_report["counts"], files, problems)
+
+    @app.get("/api/admin/access-map")
+    def access_map(user: Identity = Depends(require_admin)) -> AccessMap:
+        with shared_lock:
+            try:
+                users = access.users_snapshot()
+                names = [item["username"] for item in users]
+                files = store.access_files()
+                folders = set()
+                for path in access.rule_folders() + [row["folder"] for row in files]:
+                    parts = path.split("/")
+                    folders.update("/".join(parts[:n]) for n in range(1, len(parts) + 1))
+                entries = []
+                for folder in sorted(folders):
+                    read_from, read_grants, readers = access.rule_for(folder, "read")
+                    add_from, add_grants, adders = access.rule_for(folder, "add")
+                    entries.append(AccessFolder(folder, read_from, read_grants, readers,
+                                                add_from, add_grants, adders))
+                return AccessMap([AccessUser(**item) for item in users], entries,
+                                 [_access_file(row, names) for row in files])
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
+
+    @app.put("/api/admin/files/{file_id}/override")
+    def set_file_override(file_id: int, body: OverrideBody,
+                          user: Identity = Depends(require_admin)) -> AccessFile:
+        with shared_lock:
+            try:
+                store.set_override(user.username, file_id, body.grants)
+                return _current_access_file(file_id)
+            except access.OverrideGrantError as error:
+                raise HTTPException(422, str(error)) from None
+            except store.StoreError as error:
+                raise _admin_store_error(error) from None
+
+    @app.delete("/api/admin/files/{file_id}/override")
+    def clear_file_override(file_id: int, user: Identity = Depends(require_admin)) -> AccessFile:
+        with shared_lock:
+            try:
+                store.remove_override(user.username, file_id)
+                return _current_access_file(file_id)
+            except store.StoreError as error:
+                raise _admin_store_error(error) from None
+
+    @app.delete("/api/admin/files/{file_id}")
+    def remove_file(file_id: int, user: Identity = Depends(require_admin)) -> dict[str, str]:
+        with shared_lock:
+            try:
+                pipeline.remove(user.username, file_id)
+            except store.StoreError as error:
+                raise _admin_store_error(error) from None
+            return {"status": "ok"}
 
     @app.get("/api/health")
     def health():

@@ -70,6 +70,14 @@ class StoreError(ValueError):
     pass
 
 
+class FileMissing(StoreError):
+    pass
+
+
+class OverrideMissing(StoreError):
+    pass
+
+
 AUDIT_FAILURE = "Audit log unavailable"
 
 
@@ -130,6 +138,15 @@ def _upgrade_catalog(db):
     db.execute("PRAGMA user_version = 2")
 
 
+def _create_v2(db):
+    db.execute("BEGIN IMMEDIATE")
+    db.execute(_FILES_SCHEMA)
+    db.execute(_AUDIT_SCHEMA)
+    db.execute(_OVERRIDES_SCHEMA)
+    db.execute("PRAGMA user_version = 2")
+    db.commit()
+
+
 @contextmanager
 def _catalog(create=False, upgrade=False):
     catalog = _catalog_path()
@@ -145,14 +162,13 @@ def _catalog(create=False, upgrade=False):
             db.execute("PRAGMA secure_delete = ON")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if create and new:
-                db.execute("BEGIN IMMEDIATE")
-                db.execute(_FILES_SCHEMA)
-                db.execute(_AUDIT_SCHEMA)
-                db.execute(_OVERRIDES_SCHEMA)
-                db.execute("PRAGMA user_version = 2")
+                _create_v2(db)
             elif upgrade and version == 0:
-                db.execute("BEGIN IMMEDIATE")
-                _upgrade_catalog(db)
+                if db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
+                    _create_v2(db)
+                else:
+                    db.execute("BEGIN IMMEDIATE")
+                    _upgrade_catalog(db)
             elif version != 2 or not _schema_matches(db, "audit", _AUDIT_SCHEMA) or not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA):
                 raise StoreError("Invalid Rightview catalog")
             yield db, files
@@ -174,9 +190,11 @@ def ensure_catalog():
 
 
 def _file(db, file_id):
-    _require(type(file_id) is int and 0 < file_id < 2**63)
+    if type(file_id) is not int or not 0 < file_id < 2**63:
+        raise FileMissing("File operation refused")
     row = db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
-    _require(row is not None)
+    if row is None:
+        raise FileMissing("File operation refused")
     return row
 
 
@@ -292,7 +310,8 @@ def remove_override(username, file_id):
     with _catalog() as (db, _):
         row = _file(db, file_id)
         previous = db.execute("SELECT grants FROM overrides WHERE file_id=?", (file_id,)).fetchone()
-        _require(previous is not None)
+        if previous is None:
+            raise OverrideMissing("File operation refused")
         db.execute("DELETE FROM overrides WHERE file_id=?", (file_id,))
         _audit_file(db, username, "override_remove", file_id, row["folder"], row["name"],
                     row["fingerprint"], details={"before": json.loads(previous[0])})
@@ -394,6 +413,16 @@ def file_statuses():
         return []
     with _catalog() as (db, _):
         return db.execute("SELECT id AS file_id, folder, name, status FROM files ORDER BY id").fetchall()
+
+
+def access_files():
+    with _catalog() as (db, _):
+        rows = db.execute(
+            """SELECT files.id AS file_id, folder, name, status, overrides.grants AS override
+               FROM files LEFT JOIN overrides ON overrides.file_id = files.id ORDER BY files.id"""
+        ).fetchall()
+        return [dict(row) | {"override": json.loads(row["override"]) if row["override"] is not None else None}
+                for row in rows]
 
 
 def _finish(file_id, fingerprint, status, chunk_count, error):
