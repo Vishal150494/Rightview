@@ -48,7 +48,7 @@ test('renders audit action details', async () => {
   const rows = [
     { action: 'override_set', details: { before: null, after: ['role:HR'] } },
     { action: 'override_remove', details: { before: ['role:HR'] } },
-    { action: 'rules_reload', details: { ok: true, folders: 2, files: 3 } },
+    { action: 'rules_reload', details: { ok: true, folders: [{ folder: 'HR', readers_before: [], readers_after: [], adders_before: [], adders_after: [] }, { folder: 'Finance', readers_before: [], readers_after: [], adders_before: [], adders_after: [] }], files: [{ file_id: 1, folder: 'HR', name: 'a', readers_before: [], readers_after: [] }, { file_id: 2, folder: 'HR', name: 'b', readers_before: [], readers_after: [] }, { file_id: 3, folder: 'HR', name: 'c', readers_before: [], readers_after: [] }] } },
     { action: 'rules_reload', details: { ok: false } },
     { action: 'audit_clear', details: { deleted: 3, up_to_id: 7 } },
     { action: 'remove', details: { override: ['everyone'] } },
@@ -65,6 +65,20 @@ test('renders audit action details', async () => {
   for (const text of ['folder rule → role:HR', 'removed role:HR', 'ok, 2 folders and 3 files changed', 'failed', 'deleted 3 entries up to #7', 'override was everyone', 'override was Nobody', 'HR/a.pdf → Finance', '{"custom":"value"}']) {
     expect((await screen.findAllByText(text)).length).toBeGreaterThan(0)
   }
+})
+
+test('audit remains usable when access map is unavailable', async () => {
+  history.replaceState(null, '', '/admin/audit')
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/me') return Response.json(identity)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/access-map') return Response.json({ detail: 'invalid' }, { status: 409 })
+    return Response.json({ entries: [entry], next_before: null })
+  })
+  render(<App />)
+  expect((await screen.findAllByText('<img src=x>')).length).toBeGreaterThan(0)
+  await waitFor(() => expect(screen.getByRole('option', { name: 'admin' })).toBeTruthy())
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 test('audit 503 displays the unavailable message', async () => {

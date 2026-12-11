@@ -163,7 +163,7 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
       className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left hover:bg-neutral-100 focus-visible:outline-2">
       <span aria-hidden="true">{open ? '▾' : '▸'}</span>
       <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.name}</span>
-      <span className="text-xs text-neutral-600">{descendants.length} files</span>
+      <span className="text-xs text-neutral-600">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</span>
       {hasOverride && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
     </button>
     {open && <div className="min-w-0 space-y-2 pl-3 sm:pl-5">

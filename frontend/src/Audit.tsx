@@ -17,7 +17,7 @@ function details(entry: Entry) {
   if (!d) return ''
   if (entry.action === 'override_set') return `${list(d.before)} → ${list(d.after)}`
   if (entry.action === 'override_remove') return `removed ${list(d.before)}`
-  if (entry.action === 'rules_reload') return d.ok ? `ok, ${d.folders} folders and ${d.files} files changed` : 'failed'
+  if (entry.action === 'rules_reload') return d.ok ? `ok, ${Array.isArray(d.folders) ? d.folders.length : 0} folders and ${Array.isArray(d.files) ? d.files.length : 0} files changed` : 'failed'
   if (entry.action === 'audit_clear') return `deleted ${d.deleted} entries up to #${d.up_to_id}`
   if ((entry.action === 'remove' || entry.action === 'delete') && 'override' in d) return `override was ${list(d.override)}`
   return JSON.stringify(d)
@@ -45,6 +45,7 @@ export default function Audit() {
   const page = useQuery({ queryKey: ['audit', action, username], retry: false,
     queryFn: () => api(cache, '/api/admin/audit', 'GET', { limit: 50, action: action || null, username: username || null }) })
   const entries = [...(page.data?.entries ?? []), ...older]
+  const usernames = map.data ? map.data.users.map(user => user.username) : [...new Set(entries.map(entry => entry.username))]
   const newest = page.data?.entries[0]?.id
   const cursor = next === undefined ? page.data?.next_before : next
 
@@ -74,9 +75,9 @@ export default function Audit() {
     <h1 className="text-2xl font-semibold">Audit log</h1>
     <div className="flex flex-wrap gap-4">
       <label>Action <select aria-label="Action" value={action} onChange={e => filter(setAction, e.target.value)} className="rounded border p-2"><option value="">All</option>{actions.map(item => <option key={item}>{item}</option>)}</select></label>
-      <label>User <select aria-label="User" value={username} onChange={e => filter(setUsername, e.target.value)} className="rounded border p-2"><option value="">All</option>{map.data?.users.map(user => <option key={user.username}>{user.username}</option>)}</select></label>
+      <label>User <select aria-label="User" value={username} onChange={e => filter(setUsername, e.target.value)} className="rounded border p-2"><option value="">All</option>{usernames.map(user => <option key={user}>{user}</option>)}</select></label>
     </div>
-    {(page.isError || error || map.isError) && <Alert variant="destructive"><AlertDescription>{error || (page.isError ? queryError : 'Audit log unavailable')}</AlertDescription></Alert>}
+    {(page.isError || error) && <Alert variant="destructive"><AlertDescription>{error || queryError}</AlertDescription></Alert>}
     {notice && <p role="status">{notice}</p>}
     {newest != null && <div className="space-y-2"><Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log up to #{newest}</Button>
       {confirm && <div className="space-y-2"><p>Delete all entries up to #{newest}, except questions still being answered? This can't be undone.</p><div className="flex gap-2"><Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => void clear()}>Confirm clear</Button></div></div>}</div>}
