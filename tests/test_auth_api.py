@@ -111,10 +111,15 @@ def test_identity_schema(client):
             return [expand(v) for v in node]
         return node
 
+    # D32: only login takes a username. The admin audit filter is the one exception:
+    # it narrows which entries are listed and never identifies the caller.
+    filters = {("/api/admin/audit", "get", "username")}
     for path, methods in schema["paths"].items():
-        for operation in methods.values():
-            inputs = expand([operation.get("parameters"), operation.get("requestBody")])
-            assert ("username" in json.dumps(inputs).lower()) == (path == "/api/login")
+        for method, operation in methods.items():
+            parameters = [p for p in operation.get("parameters") or []
+                          if (path, method, p["name"]) not in filters or p["in"] != "query"]
+            inputs = expand([parameters, operation.get("requestBody")])
+            assert ("username" in json.dumps(inputs).lower()) == (path == "/api/login"), (path, method)
 
 
 @pytest.mark.parametrize("missing", [True, False])
