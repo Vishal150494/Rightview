@@ -1,0 +1,117 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import App from './App'
+
+const identity = { username: 'demo', roles: [], csrf_token: crypto.randomUUID() }
+const denied = () => Response.json({}, { status: 401 })
+const ok = () => Response.json({ status: 'ok' })
+
+function start(me: Response, path = '/') {
+  history.replaceState(null, '', path)
+  const request = vi.fn().mockResolvedValueOnce(me)
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  return request
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+async function submit() {
+  fireEvent.change(await screen.findByLabelText('Username'), { target: { value: identity.username } })
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
+  const button = screen.getByRole('button', { name: 'Log in' })
+  fireEvent.click(button)
+  return button
+}
+
+test('redirects to login, disables pending submit and keeps the session in memory', async () => {
+  const request = start(denied(), '/private')
+  let finish!: (response: Response) => void
+  request.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve })).mockResolvedValueOnce(ok())
+  const button = await submit()
+  expect(location.pathname).toBe('/login')
+  expect(button.hasAttribute('disabled')).toBe(true)
+  finish(Response.json(identity))
+  await screen.findByText(identity.username)
+  expect(location.pathname).toBe('/')
+  expect(localStorage.length + sessionStorage.length).toBe(0)
+  const [url, options] = request.mock.calls[1]
+  expect(url).toBe('/api/login')
+  expect(options.method).toBe('POST')
+  expect(new Headers(options.headers).get('content-type')).toBe('application/json')
+  expect(new Headers(options.headers).has('X-CSRF-Token')).toBe(false)
+  expect(JSON.parse(options.body).username).toBe(identity.username)
+})
+
+test.each([
+  [401, 'Wrong username or password'],
+  [429, 'Too many attempts. Try again in a minute.'],
+  [0, "Can't reach Rightview right now"],
+] as const)('handles login failure %i', async (status, message) => {
+  const request = start(denied())
+  if (status) request.mockResolvedValueOnce(new Response('unexpected body', { status }))
+  else request.mockRejectedValueOnce(new Error('offline'))
+  await submit()
+  expect((await screen.findByRole('alert')).textContent).toContain(message)
+})
+
+test('disables keyboard corrections and trims the username before login', async () => {
+  const request = start(denied()).mockResolvedValueOnce(denied())
+  const username = await screen.findByLabelText('Username')
+  expect(username.getAttribute('autocapitalize')).toBe('none')
+  expect(username.getAttribute('autocorrect')).toBe('off')
+
+  fireEvent.change(username, { target: { value: ' ananya ' } })
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByRole('alert')
+
+  const [url, options] = request.mock.calls[1]
+  expect(url).toBe('/api/login')
+  expect(JSON.parse(options.body).username).toBe('ananya')
+})
+
+test('restores the session and redirects from login to the healthy home page', async () => {
+  const request = start(Response.json(identity), '/login').mockResolvedValueOnce(ok())
+  await screen.findByText('Server status: ok')
+  expect(location.pathname).toBe('/')
+  expect(request.mock.calls[0][0]).toBe('/api/me')
+  for (const [, options] of request.mock.calls) {
+    expect(options.credentials).toBe('same-origin')
+    expect(new Headers(options.headers).has('X-CSRF-Token')).toBe(false)
+  }
+})
+
+test('shows unavailable when health fails', async () => {
+  start(Response.json(identity)).mockRejectedValueOnce(new Error('offline'))
+  await screen.findByText('Server status: unavailable')
+})
+
+test.each([true, false])('logout clears the layout even on failure (success %s)', async success => {
+  const request = start(Response.json(identity)).mockResolvedValueOnce(ok())
+  if (success) request.mockResolvedValueOnce(ok())
+  else request.mockRejectedValueOnce(new Error('offline'))
+  await screen.findByText('Server status: ok')
+  fireEvent.click(screen.getByRole('button', { name: 'Logout' }))
+  await screen.findByLabelText('Username')
+  expect(location.pathname).toBe('/login')
+  const [url, options] = request.mock.calls[2]
+  expect(url).toBe('/api/logout')
+  expect(options.method).toBe('POST')
+  expect(new Headers(options.headers).get('X-CSRF-Token') === identity.csrf_token).toBe(true)
+})
+
+test('a later 401 returns to login', async () => {
+  start(Response.json(identity)).mockResolvedValueOnce(denied())
+  await screen.findByLabelText('Username')
+  await waitFor(() => expect(location.pathname).toBe('/login'))
+})
+
+test('unknown protected page links home', async () => {
+  start(Response.json(identity), '/missing').mockResolvedValueOnce(ok())
+  await screen.findByText('Page not found')
+  expect(screen.getByRole('link', { name: 'Back home' }).getAttribute('href')).toBe('/')
+})

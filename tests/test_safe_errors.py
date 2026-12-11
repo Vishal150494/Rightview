@@ -11,6 +11,11 @@ from test_my import loaded
 from test_search_api import sign_in
 
 
+def before_frontend_fallback(app):
+    # create_app ends with the SPA catch-all route; test routes added later must come first.
+    app.router.routes.insert(0, app.router.routes.pop())
+
+
 def assert_safe_error(caplog, route, marker):
     errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert [record.getMessage() for record in errors] == [f"ValueError {route}"]
@@ -26,6 +31,7 @@ def test_asgi_error_before_response(loaded, caplog):
     def fail(item: str):
         raise ValueError(marker)
 
+    before_frontend_fallback(app)
     with TestClient(app, raise_server_exceptions=True) as client, caplog.at_level(logging.DEBUG):
         response = client.get("/test/failure/specific-item?private=query")
     assert response.status_code == 500
@@ -53,6 +59,7 @@ def test_asgi_error_after_first_event(loaded, caplog, async_stream):
         events = async_events() if async_stream else sync_events()
         return StreamingResponse(events, media_type="text/event-stream")
 
+    before_frontend_fallback(app)
     with TestClient(app, raise_server_exceptions=True) as client, caplog.at_level(logging.DEBUG):
         response = client.get("/test/stream/specific-item?private=query")
     assert response.status_code == 200 and response.text == event

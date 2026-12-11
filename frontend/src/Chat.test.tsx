@@ -1,0 +1,102 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import App from './App'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const source = { folder: 'Policies', name: 'Leave.pdf', page: 2, file_id: 1 }
+const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+async function start(failure?: Response) {
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start(c) { stream = c } })
+  const identity = { username: 'demo', roles: [], csrf_token: crypto.randomUUID() }
+  const request = vi.fn().mockResolvedValueOnce(Response.json(identity))
+    .mockResolvedValueOnce(Response.json({ status: 'ok' }))
+    .mockResolvedValueOnce(failure ?? new Response(body))
+  vi.stubGlobal('fetch', request)
+  history.replaceState(null, '', '/')
+  const view = render(<App />)
+  await screen.findByText('Server status: ok')
+  const input = screen.getByRole('textbox')
+  const type = (value: string) => fireEvent.change(input, { target: { value } })
+  const emit = (name: string, data: unknown) => stream.enqueue(
+    new TextEncoder().encode('event: ' + name + '\ndata: ' + JSON.stringify(data) + '\n\n'))
+  type('Leave?')
+  return { input, type, emit, request, identity, view }
+}
+
+test('Enter sends only the question with CSRF and final replaces the draft as plain text', async () => {
+  const { input, type, emit, request, identity } = await start()
+  type('x'.repeat(501))
+  expect(button('Send').disabled).toBe(true)
+  type('Leave?')
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+  expect(request).toHaveBeenCalledTimes(2)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  const [path, options] = request.mock.calls[2]
+  expect(path).toBe('/api/ask/stream')
+  expect(options.method).toBe('POST')
+  expect(JSON.parse(options.body)).toEqual({ question: 'Leave?' })
+  expect(options.headers.get('X-CSRF-Token') === identity.csrf_token).toBe(true)
+  emit('delta', { text: 'First ' })
+  emit('delta', { text: 'draft' })
+  await screen.findByText('First draft')
+  expect(screen.getByText('Checking access…')).toBeDefined()
+  type('Next')
+  expect(button('Send').disabled).toBe(true)
+  const answer = '<script>bad()</script> <b>x</b>'
+  emit('final', { answer, refused: false, sources: [source] })
+  expect((await screen.findByText(answer)).children.length).toBe(0)
+  expect(screen.queryByText('First draft')).toBeNull()
+  expect(screen.getByText('Policies / Leave.pdf, page 2')).toBeDefined()
+  expect(document.activeElement).toBe(input)
+})
+
+test('refusal replaces provisional text and hides sources', async () => {
+  const { emit } = await start()
+  fireEvent.click(button('Send'))
+  emit('delta', { text: 'Draft' })
+  await screen.findByText('Draft')
+  emit('final', { answer: 'Refused', refused: true, sources: [source] })
+  await screen.findByText('Refused')
+  expect(screen.queryByText('Draft')).toBeNull()
+  expect(screen.queryByText(/Leave.pdf/)).toBeNull()
+})
+
+test('stream errors discard drafts and allow another question', async () => {
+  const { emit, type } = await start()
+  fireEvent.click(button('Send'))
+  emit('delta', { text: 'Draft' })
+  emit('error', { detail: 'Unavailable' })
+  expect((await screen.findByRole('alert')).textContent).toContain('Unavailable')
+  expect(screen.queryByText('Draft')).toBeNull()
+  type('Again')
+  expect(button('Send').disabled).toBe(false)
+})
+
+test('shows the audit failure detail', async () => {
+  await start(Response.json({ detail: 'Audit log unavailable' }, { status: 503 }))
+  fireEvent.click(button('Send'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Audit log unavailable')
+})
+
+test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async action => {
+  const { emit, request, view } = await start()
+  fireEvent.click(button('Send'))
+  emit('delta', { text: 'Draft' })
+  await screen.findByText('Draft')
+  if (action === 'unmount') view.unmount()
+  else fireEvent.click(button(action))
+  expect(request.mock.calls[2][1].signal.aborted).toBe(true)
+  if (action === 'Stop') {
+    expect(screen.getByText('Stopped (not a final answer)')).toBeDefined()
+    expect(screen.getByText('Draft')).toBeDefined()
+  } else {
+    expect(screen.queryByText('Leave?')).toBeNull()
+    expect(screen.queryByText('Draft')).toBeNull()
+  }
+})
