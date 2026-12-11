@@ -68,7 +68,7 @@ test('admin home redirects to access, has admin navigation and never renders cha
   expect(screen.getByRole('link', { name: 'Access' }).getAttribute('href')).toBe('/admin')
   expect(screen.getByRole('link', { name: 'Users' }).getAttribute('href')).toBe('/admin/users')
   expect(screen.queryByText('Ask your documents')).toBeNull()
-  expect(calls(request, '/api/admin/status')).toHaveLength(1)
+  await waitFor(() => expect(calls(request, '/api/admin/status')).toHaveLength(1))
   await waitFor(() => expect(calls(request, '/api/admin/access-map')).toHaveLength(1))
   expect(await screen.findByText('Server status: ok')).toBeTruthy()
 })
