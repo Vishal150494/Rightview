@@ -12,15 +12,15 @@ const employee = { username: 'rohan', roles: ['Employee'], csrf_token: crypto.ra
 function fixtures() {
   const map: AccessMap = {
     folders: [
-      { folder: 'Policies/', read_from: 'Policies/', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies/', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'HR/', read_from: 'HR/', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR/', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'HR/Payslips/', read_from: 'HR/', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR/', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'Unmapped/', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [] },
+      { folder: 'Policies', read_from: 'Policies', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies', add_grants: ['role:HR'], adders: ['meera'] },
+      { folder: 'HR', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
+      { folder: 'HRPayslips', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
+      { folder: 'Unmapped', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [] },
     ],
     files: [
-      { file_id: 1, folder: 'Policies/', name: 'handbook.pdf', status: 'ready', override: null, readers: ['rohan', 'meera'] },
-      { file_id: 2, folder: 'HR/Payslips/', name: 'slip.pdf', status: 'ready', override: ['role:HR'], readers: ['meera'] },
-      { file_id: 3, folder: 'Unmapped/', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing', override: null, readers: [] },
+      { file_id: 1, folder: 'Policies', name: 'handbook.pdf', status: 'ready', override: null, readers: ['rohan', 'meera'] },
+      { file_id: 2, folder: 'HRPayslips', name: 'slip.pdf', status: 'ready', override: ['role:HR'], readers: ['meera'] },
+      { file_id: 3, folder: 'Unmapped', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing', override: null, readers: [] },
     ],
     users: [
       { username: 'admin', roles: ['Admin'], employee_folder: null },
@@ -30,7 +30,7 @@ function fixtures() {
   }
   const status: AdminStatus = {
     rules_valid: true, rules_error: null, files: {}, startup: {},
-    problems: [{ file_id: 3, folder: 'Unmapped/', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing' }],
+    problems: [{ file_id: 3, folder: 'Unmapped', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing' }],
   }
   return { map, status }
 }
@@ -115,14 +115,14 @@ test('nested tree expands folders and top-level file readers take exactly two cl
   expect(screen.queryByRole('button', { name: 'handbook.pdf' })).toBeNull()
   fireEvent.click(policies)
   expect(policies.getAttribute('aria-expanded')).toBe('true')
-  expect(screen.getByText('Read: everyone (from Policies/)')).toBeTruthy()
-  expect(screen.getByText('Add: role:HR (from Policies/)')).toBeTruthy()
+  expect(screen.getByText('Read: everyone (from Policies)')).toBeTruthy()
+  expect(screen.getByText('Add: role:HR (from Policies)')).toBeTruthy()
   const handbook = screen.getByRole('button', { name: 'handbook.pdf' })
   expect(handbook.textContent).not.toContain('Override')
   expect(handbook.textContent).not.toContain('ready')
   fireEvent.click(handbook)
   expect(screen.getByText('rohan, meera')).toBeTruthy()
-  expect(screen.getByText('Folder rule: Policies/')).toBeTruthy()
+  expect(screen.getByText('Folder rule: Policies')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: /HR$/ }))
   fireEvent.click(screen.getByRole('button', { name: /Payslips/ }))
   expect(screen.getByRole('button', { name: /slip.pdf/ })).toBeTruthy()
@@ -260,13 +260,13 @@ test('file removal confirms, cancels, then deletes and clears detail', async () 
   fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
   const detail = screen.getByRole('region', { name: 'File detail' })
   fireEvent.click(within(detail).getByRole('button', { name: 'Remove file' }))
-  expect(screen.getByText("Remove handbook.pdf from Policies/? This deletes the stored file and its search index. It can't be undone.")).toBeTruthy()
+  expect(screen.getByText("Remove handbook.pdf from Policies? This deletes the stored file and its search index. It can't be undone.")).toBeTruthy()
   fireEvent.click(within(detail).getByRole('button', { name: 'Cancel' }))
   expect(calls(request, '/api/admin/files/1')).toHaveLength(0)
   fireEvent.click(within(detail).getByRole('button', { name: 'Remove file' }))
   fireEvent.click(within(detail).getByRole('button', { name: 'Confirm remove file' }))
   await waitFor(() => expect(calls(request, '/api/admin/files/1')).toHaveLength(1))
-  await waitFor(() => expect(screen.queryByText('Folder rule: Policies/')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('Folder rule: Policies')).toBeNull())
   expect(calls(request, '/api/admin/files/1')[0][1].method).toBe('DELETE')
   expect(new Headers(calls(request, '/api/admin/files/1')[0][1].headers).get('X-CSRF-Token')).toBe(admin.csrf_token)
 })

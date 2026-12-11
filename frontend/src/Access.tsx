@@ -18,7 +18,7 @@ function folderTree(folders: AccessFolder[]) {
     let parent: FolderNode | undefined
     let path = ''
     for (const name of folder.folder.split('/').filter(Boolean)) {
-      path += `${name}/`
+      path = path ? `${path}/${name}` : name
       let node = byPath.get(path)
       if (!node) {
         node = { path, name, children: [] }
@@ -62,7 +62,7 @@ function RemoveAction({ file, onRemoved, refresh }: {
   }
 
   return <div className="space-y-2">
-    {!confirm ? <Button variant="outline" disabled={busy} onClick={() => setConfirm(true)}>Remove file</Button> : <>
+    {!confirm ? <Button variant="destructive" disabled={busy} onClick={() => setConfirm(true)}>Remove file</Button> : <>
       <p className="text-sm text-red-700 [overflow-wrap:anywhere]">
         Remove {file.name} from {file.folder}? This deletes the stored file and its search index. It can't be undone.
       </p>
@@ -118,7 +118,7 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
   }
 
   return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-xl border bg-white p-4 [overflow-wrap:anywhere]">
-    <h2 className="text-lg font-semibold">{file.folder}{file.name}</h2>
+    <h2 className="text-lg font-semibold">{file.folder}/{file.name}</h2>
     <p className="text-sm">Status: {file.status}</p>
     <p className="text-sm">Readers: <span>{file.readers.length ? file.readers.join(', ') : 'Nobody'}</span></p>
     <p className="text-sm">{file.override === null
@@ -155,14 +155,15 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
 }) {
   const open = expanded.includes(node.path)
   const files = map.files.filter(file => file.folder === node.path)
-  const hasOverride = map.files.some(file => file.folder.startsWith(node.path) && file.override !== null)
+  const descendants = map.files.filter(file => file.folder === node.path || file.folder.startsWith(`${node.path}/`))
+  const hasOverride = descendants.some(file => file.override !== null)
 
   return <li className="min-w-0 space-y-2">
     <button type="button" aria-label={`Folder ${node.name}`} aria-expanded={open} onClick={() => toggle(node.path)}
       className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left hover:bg-neutral-100 focus-visible:outline-2">
       <span aria-hidden="true">{open ? '▾' : '▸'}</span>
       <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.name}</span>
-      <span className="text-xs text-neutral-600">{files.length} files</span>
+      <span className="text-xs text-neutral-600">{descendants.length} files</span>
       {hasOverride && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
     </button>
     {open && <div className="min-w-0 space-y-2 pl-3 sm:pl-5">
@@ -213,7 +214,7 @@ export default function Access() {
 
   function selectProblem(file: FileRef) {
     const parts = file.folder.split('/').filter(Boolean)
-    setExpanded(current => [...new Set([...current, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)])])
+    setExpanded(current => [...new Set([...current, ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))])])
     setSelectedId(file.file_id)
   }
 
