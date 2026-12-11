@@ -20,7 +20,8 @@ export default function Login() {
     setError('')
     try {
       const identity = await api(cache, '/api/login', 'POST', {
-        username: String(form.get('username')), password: String(form.get('password')),
+        username: String(form.get('username')).trim(),
+        password: String(form.get('password')),
       })
       cache.setQueryData(sessionKey, identity)
     } catch (failure) {
@@ -44,11 +45,29 @@ export default function Login() {
           <form onSubmit={submit} className="grid gap-5">
             <div className="grid gap-2">
               <Label htmlFor="username">Username</Label>
-              <Input id="username" name="username" autoComplete="username" required />
+              <Input
+                id="username"
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                inputMode="text"
+                required
+              />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" name="password" type="password" autoComplete="current-password" required />
+              <Input
+                id="password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                required
+              />
             </div>
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
             <Button type="submit" disabled={pending} className="h-11">Log in</Button>

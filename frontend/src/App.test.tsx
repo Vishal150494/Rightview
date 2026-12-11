@@ -58,6 +58,22 @@ test.each([
   expect((await screen.findByRole('alert')).textContent).toContain(message)
 })
 
+test('disables keyboard corrections and trims the username before login', async () => {
+  const request = start(denied()).mockResolvedValueOnce(denied())
+  const username = await screen.findByLabelText('Username')
+  expect(username.getAttribute('autocapitalize')).toBe('none')
+  expect(username.getAttribute('autocorrect')).toBe('off')
+
+  fireEvent.change(username, { target: { value: ' ananya ' } })
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByRole('alert')
+
+  const [url, options] = request.mock.calls[1]
+  expect(url).toBe('/api/login')
+  expect(JSON.parse(options.body).username).toBe('ananya')
+})
+
 test('restores the session and redirects from login to the healthy home page', async () => {
   const request = start(Response.json(identity), '/login').mockResolvedValueOnce(ok())
   await screen.findByText('Server status: ok')
