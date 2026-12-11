@@ -1,7 +1,7 @@
 import hmac
 import logging
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -9,13 +9,13 @@ from typing import Annotated
 from urllib.parse import unquote
 
 from anyio import to_thread
-from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import access, accounts, answer_stream, answers, index, search, store
+from . import access, accounts, answer_stream, answers, index, pipeline, search, store
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
@@ -42,6 +42,8 @@ class SecurityHeadersMiddleware:
         async def add_headers(message: Message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear"):
+                    headers["Cache-Control"] = "no-store"
                 for name, value in (
                     ("X-Content-Type-Options", "nosniff"),
                     ("Referrer-Policy", "no-referrer"),
@@ -126,6 +128,14 @@ class Identity:
     csrf_token: str
 
 
+ADMIN_QUESTION_REFUSAL = "Admin accounts cannot ask questions. Use your own employee account."
+
+
+def can_ask(user: Identity):
+    if "Admin" in user.roles:
+        raise HTTPException(403, ADMIN_QUESTION_REFUSAL)
+
+
 @dataclass
 class SearchQuestion:
     __pydantic_config__ = {"extra": "forbid"}
@@ -177,6 +187,184 @@ class AdminStatus:
     startup: dict[str, int]
     files: dict[str, int]
     problems: list[FileProblem]
+    rules_valid: bool
+    rules_error: str | None
+
+
+@dataclass
+class AccessUser:
+    username: str
+    roles: list[str]
+    employee_folder: str | None
+
+
+@dataclass
+class AccessFolder:
+    folder: str
+    read_from: str | None
+    read_grants: list[str]
+    readers: list[str]
+    add_from: str | None
+    add_grants: list[str]
+    adders: list[str]
+
+
+@dataclass
+class AccessFile:
+    file_id: int
+    folder: str
+    name: str
+    status: str
+    override: list[str] | None
+    readers: list[str]
+
+
+@dataclass
+class AccessMap:
+    users: list[AccessUser]
+    folders: list[AccessFolder]
+    files: list[AccessFile]
+
+
+@dataclass
+class OverrideBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    grants: list[str]
+
+
+@dataclass
+class FolderChange:
+    folder: str
+    readers_before: list[str]
+    readers_after: list[str]
+    adders_before: list[str]
+    adders_after: list[str]
+
+
+@dataclass
+class FileChange:
+    file_id: int
+    folder: str
+    name: str
+    readers_before: list[str]
+    readers_after: list[str]
+
+
+@dataclass
+class RulesReport:
+    ok: bool
+    error: str | None
+    folders: list[FolderChange]
+    files: list[FileChange]
+
+
+@dataclass
+class AuditFile:
+    file_id: int
+    folder: str
+    name: str
+
+
+@dataclass
+class AuditEntry:
+    id: int
+    occurred_at: str
+    username: str
+    action: str
+    file_id: int | None
+    folder: str | None
+    name: str | None
+    new_folder: str | None
+    question: str | None
+    personal: bool | None
+    sent_files: list[AuditFile] | None
+    cited_files: list[AuditFile] | None
+    scope_file_count: int | None
+    excluded_chunk_count: int | None
+    below_floor_count: int | None
+    outcome: str | None
+    details: dict[str, object] | None
+
+
+@dataclass
+class AuditPage:
+    entries: list[AuditEntry]
+    next_before: int | None
+
+
+@dataclass
+class AuditClearBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    up_to_id: Annotated[int, Body(ge=1)]
+
+
+@dataclass
+class AuditClearResult:
+    deleted: int
+
+
+def _access_file(row, usernames):
+    path = f"{row['folder']}/{row['name']}"
+    return AccessFile(row["file_id"], row["folder"], row["name"], row["status"],
+                      row["override"],
+                      [name for name in usernames if access.may_read(name, path, row["override"])])
+
+
+def _access_map():
+    users = access.users_snapshot()
+    names = [item["username"] for item in users]
+    files = store.access_files()
+    folders = set()
+    for path in access.rule_folders() + [row["folder"] for row in files]:
+        parts = path.split("/")
+        folders.update("/".join(parts[:n]) for n in range(1, len(parts) + 1))
+    entries = []
+    for folder in sorted(folders):
+        read_from, read_grants, readers = access.rule_for(folder, "read")
+        add_from, add_grants, adders = access.rule_for(folder, "add")
+        entries.append(AccessFolder(folder, read_from, read_grants, readers,
+                                    add_from, add_grants, adders))
+    return AccessMap([AccessUser(**item) for item in users], entries,
+                     [_access_file(row, names) for row in files])
+
+
+def _rules_report(before, after):
+    old_folders = {row.folder: row for row in before.folders}
+    new_folders = {row.folder: row for row in after.folders}
+    folders = []
+    for folder in sorted(old_folders.keys() | new_folders.keys()):
+        old, new = old_folders.get(folder), new_folders.get(folder)
+        readers_before, readers_after = old.readers if old else [], new.readers if new else []
+        adders_before, adders_after = old.adders if old else [], new.adders if new else []
+        if readers_before != readers_after or adders_before != adders_after:
+            folders.append(FolderChange(folder, readers_before, readers_after,
+                                        adders_before, adders_after))
+    old_files = {row.file_id: row for row in before.files}
+    files = [FileChange(row.file_id, row.folder, row.name, old_files[row.file_id].readers,
+                        row.readers) for row in after.files
+             if old_files[row.file_id].readers != row.readers]
+    return RulesReport(True, None, folders, files)
+
+
+def _valid_rules(state):
+    if not state.rules_valid:
+        raise HTTPException(409, "Folder rules are invalid. Reload a valid file first.")
+
+
+def _admin_store_error(error):
+    if isinstance(error, store.FileMissing):
+        return HTTPException(404, "File not found")
+    if isinstance(error, store.OverrideMissing):
+        return HTTPException(404, "No override")
+    return HTTPException(503, "Catalog unavailable")
+
+
+def _current_access_file(file_id):
+    row = next((row for row in store.access_files() if row["file_id"] == file_id), None)
+    if row is None:
+        raise store.FileMissing("File operation refused")
+    usernames = [user["username"] for user in access.users_snapshot()]
+    return _access_file(row, usernames)
 
 
 def current_user(request: Request) -> Identity:
@@ -187,6 +375,12 @@ def current_user(request: Request) -> Identity:
     if user is None:
         raise HTTPException(401, "Login required")
     return Identity(session["username"], user["roles"], session["csrf_token"])
+
+
+def require_admin(user: Identity = Depends(current_user)) -> Identity:
+    if "Admin" not in user.roles:
+        raise HTTPException(403, "Admin role required")
+    return user
 
 
 def protect_changes(request: Request):
@@ -248,6 +442,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 if not users:
                     raise access.SettingsError("No user accounts. For the demo, run python -m scripts.setup_demo first.")
                 access.load_rules(rules_path, users)
+                app.state.rules_valid = True
+                app.state.rules_error = None
                 store.ensure_catalog()
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
@@ -294,6 +490,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
 
     @app.post("/api/search")
     def find(body: SearchQuestion, user: Identity = Depends(current_user)) -> SearchResults:
+        can_ask(user)
         personal = search.is_personal(body.question)
         try:
             hits = search.audited_search(user.username, body.question, embedder,
@@ -306,6 +503,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
 
     @app.post("/api/ask")
     def ask(body: SearchQuestion, user: Identity = Depends(current_user)) -> Answer:
+        can_ask(user)
         try:
             return answers.answer(user.username, body.question, embedder, model,
                                   search.is_personal(body.question))
@@ -319,6 +517,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.post("/api/ask/stream", response_class=StreamingResponse,
               responses={200: {"content": {"text/event-stream": {}}}})
     async def ask_stream(body: SearchQuestion, user: Identity = Depends(current_user)):
+        can_ask(user)
         question = body.question
         personal = search.is_personal(question)
         try:
@@ -333,7 +532,115 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             raise HTTPException(403, "Admin role required")
         with shared_lock:
             files, problems = _file_status()
-            return AdminStatus(app.state.reconcile_report["counts"], files, problems)
+            return AdminStatus(app.state.reconcile_report["counts"], files, problems,
+                               app.state.rules_valid, app.state.rules_error)
+
+    @app.get("/api/admin/access-map")
+    def access_map(user: Identity = Depends(require_admin)) -> AccessMap:
+        with shared_lock:
+            _valid_rules(app.state)
+            try:
+                return _access_map()
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
+
+    @app.put("/api/admin/files/{file_id}/override")
+    def set_file_override(file_id: int, body: OverrideBody,
+                          user: Identity = Depends(require_admin)) -> AccessFile:
+        with shared_lock:
+            _valid_rules(app.state)
+            try:
+                store.set_override(user.username, file_id, body.grants)
+                return _current_access_file(file_id)
+            except access.OverrideGrantError as error:
+                raise HTTPException(422, str(error)) from None
+            except store.StoreError as error:
+                raise _admin_store_error(error) from None
+
+    @app.delete("/api/admin/files/{file_id}/override")
+    def clear_file_override(file_id: int, user: Identity = Depends(require_admin)) -> AccessFile:
+        with shared_lock:
+            _valid_rules(app.state)
+            try:
+                store.remove_override(user.username, file_id)
+                return _current_access_file(file_id)
+            except store.StoreError as error:
+                raise _admin_store_error(error) from None
+
+    @app.delete("/api/admin/files/{file_id}")
+    def remove_file(file_id: int, user: Identity = Depends(require_admin)) -> dict[str, str]:
+        with shared_lock:
+            _valid_rules(app.state)
+            try:
+                pipeline.remove(user.username, file_id)
+            except store.StoreError as error:
+                raise _admin_store_error(error) from None
+            return {"status": "ok"}
+
+    @app.post("/api/admin/rules/reload")
+    def reload_rules(user: Identity = Depends(require_admin)) -> RulesReport:
+        with shared_lock:
+            try:
+                before = _access_map()
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
+            try:
+                access.load_rules(rules_path, accounts.all_users())
+            except access.SettingsError as error:
+                report = RulesReport(False, str(error), [], [])
+            else:
+                try:
+                    report = _rules_report(before, _access_map())
+                except store.StoreError:
+                    access.invalidate_rules()
+                    app.state.rules_valid = False
+                    app.state.rules_error = "Catalog unavailable"
+                    raise HTTPException(503, "Catalog unavailable") from None
+            try:
+                store.record_rules_reload(user.username, report.ok,
+                                          [asdict(row) for row in report.folders],
+                                          [asdict(row) for row in report.files])
+            except store.AuditError:
+                access.invalidate_rules()
+                app.state.rules_valid = False
+                app.state.rules_error = store.AUDIT_FAILURE
+                raise HTTPException(503, store.AUDIT_FAILURE) from None
+            app.state.rules_valid = report.ok
+            app.state.rules_error = report.error
+            return report
+
+    @app.get("/api/admin/audit")
+    def audit_log(response: Response, before: int | None = Query(default=None, ge=1),
+                  limit: int = Query(default=100, ge=1, le=200), action: str | None = None,
+                  username: str | None = None,
+                  user: Identity = Depends(require_admin)) -> AuditPage:
+        response.headers["Cache-Control"] = "no-store"
+        if action is not None and action not in store.AUDIT_ACTIONS:
+            raise HTTPException(422, "Invalid action", headers={"Cache-Control": "no-store"})
+        try:
+            entries, next_before = store.read_audit(before, limit, action, username)
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE,
+                                headers={"Cache-Control": "no-store"}) from None
+        try:
+            for entry in entries:
+                for field in ("sent_files", "cited_files"):
+                    if entry[field] is not None:
+                        entry[field] = [AuditFile(**file) for file in entry[field]]
+            return AuditPage([AuditEntry(**entry) for entry in entries], next_before)
+        except (TypeError, ValueError, KeyError):
+            raise HTTPException(503, store.AUDIT_FAILURE,
+                                headers={"Cache-Control": "no-store"}) from None
+
+    @app.post("/api/admin/audit/clear")
+    def clear_audit(body: AuditClearBody, response: Response,
+                    user: Identity = Depends(require_admin)) -> AuditClearResult:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return AuditClearResult(store.clear_audit(user.username, body.up_to_id))
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE,
+                                headers={"Cache-Control": "no-store"}) from None
 
     @app.get("/api/health")
     def health():

@@ -50,6 +50,13 @@ Source of truth for scope. If a task conflicts with a line here, stop and say wh
 | D44 | Conversation | Every question is answered on its own; earlier questions appear on the page only; New chat clears the page; the restricted audit log stores each question under S6/D41 but no answer or conversation history. The chat screen says so | No server-side conversation history |
 | D45 | API types | Generate a committed schema file from /openapi.json with openapi-typescript; CI fails on regeneration drift. The stream final payload uses the generated Answer type; delta {text} and error {detail} are handwritten in one file with a D40 comment | Keep the frontend contract tied to the backend while typing the SSE events absent from OpenAPI |
 | D46 | Chat stream | POST with fetch and AbortController; deltas are provisional and final replaces them, including refusals; Stop closes the connection and the audit records stopped | Users can stop generation and final access checks determine the displayed answer |
+| D47 | Sprint 5 split | 5a: per-file overrides, admin remove, rules reload with report, reading and clearing the audit log, and admin-action audit entries. 5b: admin screens | As D39, the backend contract settles before the UI |
+| D48 | Per-file overrides | An override is a read-grant list for one file in folder syntax and replaces its folder read rule. It does not change add rights. An empty list hides the file from everyone. Store it by file ID in catalog.sqlite3 through moves and replaces; delete it with the file. Only Admin changes overrides without opening the file. Overrides work in unmapped folders. D30 personal scope still applies. See D54 | An empty override stops a leak fast |
+| D49 | Catalog v2 | Audit actions add remove, override_set, override_remove, rules_reload and audit_clear; admin actions have JSON details with grant lists and folder names, never document text. Upgrade existing catalogs once at startup under the instance lock in one transaction, preserving rows, IDs and the AUTOINCREMENT counter. PRAGMA user_version is 2 | SQLite cannot alter a CHECK constraint |
+| D50 | Admin remove | Admin removes any file by ID in any status without the folder add right or reading its bytes. Remove catalog row, override, stored bytes and chunks; audit action remove | Stops a leak fast |
+| D51 | Rules reload | POST /api/admin/rules/reload reads and validates the whole settings file. Success replaces the rules. On any failure nobody may read or add until a valid file loads; the report shows the error and every attempt is audited. Startup still stops on invalid rules | The intent of an invalid file is unknown, so guessing could expose a file |
+| D52 | User accounts | Sprint 5 shows a read-only list of usernames, roles and employee folders. Admin creation and editing, users changing their own passwords, and admin password reset are required before the first customer pilot. Until then setup_demo creates users | The demo does not need account management yet, but a real company does |
+| D53 | Audit read and clear | Only Admin reads the audit log, newest first, in pages. Clearing deletes entries up to an ID the admin has seen, never unfinished questions, and writes an audit_clear entry with the count in the same transaction. Fingerprints stay in the table but are not returned. Responses have Cache-Control: no-store | S6 keeps entries until Admin clears them; clearing stays traceable while questions in flight keep their rows |
 
 Each D40 event carries JSON. Append the `text` from each `delta` provisionally.
 The terminal `final` replaces it with the complete D35 result (`answer`, `refused`,
@@ -76,7 +83,7 @@ The restricted audit log in S6 is separate and comes in Sprint 4.
 - S1: a file in an unmapped folder is visible to nobody until mapped.
 - S2: an override stays with the file when it moves.
 - S4: "my" questions use permitted shared documents, the asker's own personal folder and readable personal folders of employees named in the question. Even HR cannot use any other personal folder.
-- S5: the Admin role gets answers under the same rules; admin is not automatically HR.
+- S5: see D54.
 - S6: the audit log keeps questions and file names, not answer text.
 - S6: log entries stay until the admin clears them.
 - S7: folder rules are edited in a settings file for the MVP.
@@ -87,3 +94,6 @@ The restricted audit log in S6 is separate and comes in Sprint 4.
 
 - Many people asking at once on a CPU-only machine (D21).
 - IT staff with access to the server's disk can open stored files. Encrypting stored files comes after the contest.
+- Anyone who can edit the rules file on the server, or create accounts, can give themselves access. Rule reloads, overrides and file actions are audited. Someone other than the admin should review the audit log.
+
+| D54 | Admin accounts read nothing | Admin accounts cannot read files, add to folders, search or ask. Admin stands alone as a role. Everyone excludes Admin. Rules and overrides cannot grant access to Admin. Use a separate employee account for personal documents | D15 and the admin must never see document contents |

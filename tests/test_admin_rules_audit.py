@@ -1,0 +1,291 @@
+import json
+import sqlite3
+from contextlib import closing
+
+import pytest
+from anyio import to_thread
+from fastapi.testclient import TestClient
+
+from rightview import access, accounts, answers, search, store
+from rightview.embeddings import FakeEmbedder
+from rightview.models import FakeModel, quote_first
+from rightview.server import create_app
+from test_access import SETTINGS, USERS
+from test_ask_stream import events
+from test_my import loaded
+from test_search_api import sign_in
+from test_store import audit_rows
+
+
+RELOAD = "/api/admin/rules/reload"
+AUDIT = "/api/admin/audit"
+CLEAR = "/api/admin/audit/clear"
+REFUSAL = {"answer": answers.REFUSAL, "refused": True, "sources": []}
+
+
+@pytest.fixture
+def client(loaded, tmp_path):
+    rules = tmp_path / "rules.yaml"
+    rules.write_bytes(SETTINGS.read_bytes())
+    with TestClient(create_app(loaded, rules)) as client:
+        yield client, rules
+
+
+def reload_rows():
+    return [row for row in audit_rows(store.data_dir()) if row["action"] == "rules_reload"]
+
+
+def test_new_routes_require_admin_and_csrf(client):
+    client, _ = client
+    routes = [("post", RELOAD, None), ("get", AUDIT, None),
+              ("post", CLEAR, {"up_to_id": 1})]
+    for method, path, body in routes:
+        response = client.request(method.upper(), path, json=body)
+        assert response.status_code == 401
+        if path.startswith(AUDIT):
+            assert response.headers["Cache-Control"] == "no-store"
+    before = audit_rows(store.data_dir())
+    for username in ("rohan", "ananya", "meera", "finance_user"):
+        sign_in(client, username)
+        for method, path, body in routes:
+            response = client.request(method.upper(), path, json=body)
+            assert response.status_code == 403 and response.json() == {"detail": "Admin role required"}
+    sign_in(client, "admin")
+    for path, body in ((RELOAD, None), (CLEAR, {"up_to_id": 1})):
+        assert client.post(path, json=body, headers={"X-CSRF-Token": ""}).status_code == 403
+    assert audit_rows(store.data_dir()) == before
+
+
+def test_admin_question_routes_refuse_before_work(loaded, monkeypatch):
+    from unittest.mock import Mock
+
+    from rightview import search
+
+    embed = Mock(side_effect=AssertionError)
+    model = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(loaded, "embed_query", embed)
+    monkeypatch.setattr(search, "audited_search", Mock(side_effect=AssertionError))
+    with TestClient(create_app(loaded, SETTINGS, model)) as client:
+        sign_in(client, "admin")
+        before = len(audit_rows(store.data_dir()))
+        detail = "Admin accounts cannot ask questions. Use your own employee account."
+        for path in ("/api/search", "/api/ask", "/api/ask/stream"):
+            response = client.post(path, json={"question": "private question"})
+            assert (response.status_code, response.json()) == (403, {"detail": detail})
+        assert len(audit_rows(store.data_dir())) == before
+        embed.assert_not_called()
+        model.assert_not_called()
+
+
+def test_reload_no_change_and_changed_policy(client):
+    client, rules = client
+    sign_in(client, "admin")
+    response = client.post(RELOAD)
+    assert (response.status_code, response.json()) == (200, {
+        "ok": True, "error": None, "folders": [], "files": []})
+    assert json.loads(reload_rows()[-1]["details"]) == {"ok": True, "folders": [], "files": []}
+    assert all(reload_rows()[-1][key] is None for key in ("file_id", "folder", "name",
+                                                        "fingerprint", "new_folder"))
+    status = client.get("/api/admin/status").json()
+    assert status["rules_valid"] is True and status["rules_error"] is None
+
+    rules.write_text(SETTINGS.read_text(encoding="utf-8").replace(
+        "read: [everyone]", "read: [role:HR]"), encoding="utf-8")
+    response = client.post(RELOAD)
+    assert response.status_code == 200
+    report = response.json()
+    assert report["ok"] is True and report["error"] is None
+    assert report["folders"] == [{
+        "folder": "Policies", "readers_before": sorted(set(USERS) - {"admin"}), "readers_after": ["meera"],
+        "adders_before": ["meera"], "adders_after": ["meera"],
+    }]
+    assert len(report["files"]) == 3
+    assert {row["name"][:2] for row in report["files"]} == {"01", "02", "03"}
+    assert all(row["readers_before"] == sorted(set(USERS) - {"admin"}) and row["readers_after"] == ["meera"]
+               for row in report["files"])
+    assert json.loads(reload_rows()[-1]["details"]) == {"ok": True,
+                                                        "folders": report["folders"],
+                                                        "files": report["files"]}
+    sign_in(client, "rohan")
+    hits = client.post("/api/search", json={"question": "How many earned leave days do I get per year?"}).json()
+    assert all(not hit["name"].startswith(("01", "02", "03")) for hit in hits["results"])
+
+
+@pytest.mark.parametrize("bad_rules", ["Policies: [", "Policies: {read: [role:Unknown]}"])
+def test_invalid_reload_fails_closed_and_recovers(client, bad_rules, caplog):
+    client, rules = client
+    sign_in(client, "admin")
+    rules.write_text(bad_rules, encoding="utf-8")
+    with caplog.at_level("DEBUG"):
+        response = client.post(RELOAD)
+    assert response.status_code == 200
+    report = response.json()
+    assert report["ok"] is False and report["error"] and report["folders"] == report["files"] == []
+    assert report["error"] not in caplog.text
+    assert json.loads(reload_rows()[-1]["details"]) == {"ok": False}
+    assert report["error"] not in reload_rows()[-1]["details"]
+    status = client.get("/api/admin/status").json()
+    assert status["rules_valid"] is False and status["rules_error"] == report["error"]
+    for method, path, body in (("get", "/api/admin/access-map", None),
+                               ("put", "/api/admin/files/1/override", {"grants": []}),
+                               ("delete", "/api/admin/files/1/override", None),
+                               ("delete", "/api/admin/files/1", None)):
+        response = client.request(method.upper(), path, json=body)
+        assert (response.status_code, response.json()) == (409, {
+            "detail": "Folder rules are invalid. Reload a valid file first."})
+    sign_in(client, "meera")
+    assert client.post("/api/search", json={"question": "What is Ananya Rao's net pay for October?"}).json()[
+        "results"] == []
+    sign_in(client, "admin")
+    rules.write_bytes(SETTINGS.read_bytes())
+    restored = client.post(RELOAD).json()
+    assert restored["ok"] is True and restored["error"] is None
+    assert restored["folders"] and restored["files"]
+    assert client.get("/api/admin/status").json()["rules_valid"] is True
+    assert client.get("/api/admin/access-map").status_code == 200
+
+
+def test_reload_revokes_streamed_answer(loaded, tmp_path, monkeypatch):
+    monkeypatch.setattr(answers, "RELEVANCE_FLOOR", -10)
+    rules = tmp_path / "rules.yaml"
+    original = SETTINGS.read_text(encoding="utf-8")
+    rules.write_text(original, encoding="utf-8")
+    model = FakeModel(quote_first, fragment_size=1)
+    app = create_app(loaded, rules, model)
+    with TestClient(app) as asker:
+        admin = TestClient(app)
+        try:
+            sign_in(asker, "rohan")
+            sign_in(admin, "admin")
+            slip = next(row["id"] for row in store.ready_files() if row["name"].startswith("05"))
+            assert slip in {hit["file_id"] for hit in search.search(
+                "rohan", "my net pay", loaded, personal=True)}
+            changed = []
+
+            async def revoke():
+                if not changed:
+                    rules.write_text(original.replace("read: [role:HR, user:rohan]",
+                                                      "read: [role:HR]"), encoding="utf-8")
+                    response = await to_thread.run_sync(admin.post, RELOAD)
+                    assert response.status_code == 200 and response.json()["ok"] is True
+                    changed.append(True)
+
+            model.before_fragment = revoke
+            assert events(asker.post("/api/ask/stream", json={"question": "my net pay"}))[-1] == (
+                "final", REFUSAL)
+            assert changed
+            questions = [row for row in audit_rows(store.data_dir()) if row["action"] == "question"]
+            assert questions[-1]["outcome"] == "revoked"
+        finally:
+            admin.close()
+
+
+def test_audit_page_filters_parses_and_hides_fingerprint(client):
+    client, _ = client
+    sign_in(client, "admin")
+    question_id = store.begin_question("rohan", "private test question", False)
+    sent = [{"file_id": 1, "folder": "Policies", "name": "x.pdf"}]
+    store.finish_question(question_id, "answered", sent_files=sent, cited_files=sent,
+                          scope_file_count=1, excluded_chunk_count=0, below_floor_count=0)
+    policy = next(row["id"] for row in store.ready_files() if row["name"].startswith("01"))
+    store.set_override("admin", policy, ["role:HR"])
+    expected_ids = [row["id"] for row in reversed(audit_rows(store.data_dir()))]
+    ids = []
+    before = None
+    while True:
+        response = client.get(AUDIT, params={"limit": 3, **({"before": before} if before else {})})
+        assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+        page = response.json()
+        assert set(page) == {"entries", "next_before"}
+        ids.extend(row["id"] for row in page["entries"])
+        assert all("fingerprint" not in row for row in page["entries"])
+        before = page["next_before"]
+        if before is None:
+            break
+    assert ids == expected_ids
+    response = client.get(AUDIT, params={"action": "question", "username": "rohan"})
+    entry, = response.json()["entries"]
+    assert entry["id"] == question_id and entry["personal"] is False
+    assert entry["sent_files"] == entry["cited_files"] == sent
+    assert set(entry) == {"id", "occurred_at", "username", "action", "file_id", "folder",
+                          "name", "new_folder", "question", "personal", "sent_files", "cited_files",
+                          "scope_file_count", "excluded_chunk_count", "below_floor_count", "outcome",
+                          "details"}
+    response = client.get(AUDIT, params={"action": "override_set"})
+    entry, = response.json()["entries"]
+    assert entry["details"] == {"before": None, "after": ["role:HR"]}
+    for params in ({"action": "unknown"}, {"limit": 0}, {"limit": 201}, {"before": 0}):
+        response = client.get(AUDIT, params=params)
+        assert response.status_code == 422 and response.headers["Cache-Control"] == "no-store"
+
+
+def test_audit_clear_preserves_unfinished_and_newer_rows(client):
+    client, _ = client
+    sign_in(client, "admin")
+    pending = store.begin_question("rohan", "pending question", False)
+    finished = store.begin_question("rohan", "finished question", False)
+    store.finish_question(finished, "refused", sent_files=[], cited_files=[],
+                          scope_file_count=0, excluded_chunk_count=0, below_floor_count=0)
+    newer = store.begin_question("rohan", "newer question", False)
+    response = client.post(CLEAR, json={"up_to_id": finished})
+    assert (response.status_code, response.json()) == (200, {"deleted": 9})
+    assert response.headers["Cache-Control"] == "no-store"
+    remaining = {row["id"]: row for row in audit_rows(store.data_dir())}
+    assert pending in remaining and newer in remaining
+    clear = next(row for row in remaining.values() if row["action"] == "audit_clear")
+    assert clear["id"] > finished
+    assert json.loads(clear["details"]) == {"up_to_id": finished, "deleted": 9}
+    store.finish_question(pending, "refused", sent_files=[], cited_files=[],
+                          scope_file_count=0, excluded_chunk_count=0, below_floor_count=0)
+    assert client.post(CLEAR, json={"up_to_id": finished}).json() == {"deleted": 1}
+    assert newer in {row["id"] for row in audit_rows(store.data_dir())}
+    assert len([row for row in audit_rows(store.data_dir()) if row["action"] == "audit_clear"]) == 2
+    for body in ({"up_to_id": 0}, {"up_to_id": finished, "extra": True}):
+        assert client.post(CLEAR, json=body).status_code == 422
+
+
+def test_reload_audit_failure_fails_closed(client):
+    client, rules = client
+    sign_in(client, "admin")
+    rules.write_text("Policies: {read: [role:HR]}\n", encoding="utf-8")
+    with closing(sqlite3.connect(store.data_dir() / "catalog.sqlite3")) as db, db:
+        db.execute("""CREATE TRIGGER reject_reload BEFORE INSERT ON audit
+                      WHEN NEW.action = 'rules_reload'
+                      BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END""")
+    response = client.post(RELOAD)
+    assert (response.status_code, response.json()) == (503, {"detail": "Audit log unavailable"})
+    assert client.get("/api/admin/status").json()["rules_valid"] is False
+    assert client.get("/api/admin/access-map").status_code == 409
+    assert not access.users_snapshot()
+
+
+def test_audit_failures_are_safe_and_clear_rolls_back(client, monkeypatch):
+    client, _ = client
+    sign_in(client, "admin")
+    before = audit_rows(store.data_dir())
+    with closing(sqlite3.connect(store.data_dir() / "catalog.sqlite3")) as db, db:
+        db.execute("""CREATE TRIGGER reject_clear BEFORE INSERT ON audit
+                      WHEN NEW.action = 'audit_clear'
+                      BEGIN SELECT RAISE(ABORT, 'private audit failure'); END""")
+    response = client.post(CLEAR, json={"up_to_id": before[-1]["id"]})
+    assert (response.status_code, response.json()) == (503, {"detail": "Audit log unavailable"})
+    assert audit_rows(store.data_dir()) == before
+
+    def unavailable(*args):
+        raise store.AuditError("private audit failure")
+
+    monkeypatch.setattr(store, "read_audit", unavailable)
+    response = client.get(AUDIT)
+    assert (response.status_code, response.json()) == (503, {"detail": "Audit log unavailable"})
+    assert "private audit failure" not in response.text
+
+
+def test_malformed_audit_file_list_returns_503(client):
+    client, _ = client
+    sign_in(client, "admin")
+    row_id = store.begin_question("rohan", "private question", False)
+    with closing(sqlite3.connect(store.data_dir() / "catalog.sqlite3")) as db, db:
+        db.execute("UPDATE audit SET sent_files = '[1]' WHERE id = ?", (row_id,))
+    response = client.get(AUDIT, params={"action": "question"})
+    assert (response.status_code, response.json()) == (503, {"detail": "Audit log unavailable"})
+    assert response.headers["Cache-Control"] == "no-store"

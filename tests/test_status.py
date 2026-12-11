@@ -35,6 +35,8 @@ def test_status_permissions_and_clean_counts(loaded):
             "startup": counts,
             "files": dict(ready=8, pending=0, unreadable=0, missing=0, changed=0),
             "problems": [],
+            "rules_valid": True,
+            "rules_error": None,
         }
 
 

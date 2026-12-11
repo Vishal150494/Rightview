@@ -55,6 +55,8 @@ def create_user(username, password, roles, employee_folder, *, update=False):
         raise ValueError("Invalid username")
     if not isinstance(roles, list) or not roles or not set(roles) <= access.ROLES:
         raise ValueError("Invalid roles")
+    if "Admin" in roles and len(roles) > 1:
+        raise ValueError("Admin must be the only role")
     hashed = bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt())
     sql = """INSERT INTO users (username, password_hash, roles, employee_folder, created)
              VALUES (?, ?, ?, ?, ?)"""

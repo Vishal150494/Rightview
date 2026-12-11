@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import access
+from .lock import locked
 
 
 _FILES_SCHEMA = """
@@ -28,7 +29,7 @@ _FILES_SCHEMA = """
 """
 
 
-_AUDIT_SCHEMA = """
+_AUDIT_SCHEMA_V1 = """
     CREATE TABLE IF NOT EXISTS audit (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         occurred_at TEXT NOT NULL,
@@ -52,8 +53,31 @@ _AUDIT_SCHEMA = """
     )
 """
 
+_AUDIT_SCHEMA = (_AUDIT_SCHEMA_V1
+    .replace("'delete', 'move', 'question'", "'delete', 'move', 'question', 'remove', "
+             "'override_set', 'override_remove', 'rules_reload', 'audit_clear'")
+    .replace("        question TEXT,", "        details TEXT,\n        question TEXT,"))
+
+_OVERRIDES_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS overrides (
+        file_id INTEGER PRIMARY KEY,
+        grants TEXT NOT NULL
+    )
+"""
+
+AUDIT_ACTIONS = ("add", "replace", "delete", "move", "question", "remove",
+                 "override_set", "override_remove", "rules_reload", "audit_clear")
+
 
 class StoreError(ValueError):
+    pass
+
+
+class FileMissing(StoreError):
+    pass
+
+
+class OverrideMissing(StoreError):
     pass
 
 
@@ -88,9 +112,48 @@ def _catalog_path():
     return catalog
 
 
+def _schema_matches(db, name, expected):
+    row = db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", (name,)).fetchone()
+    return row is not None and row[0].split() == expected.replace("IF NOT EXISTS ", "").split()
+
+
+def _upgrade_catalog(db):
+    _checked_files(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] != 0:
+        raise StoreError("Invalid Rightview catalog")
+    audit = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='audit'").fetchone()
+    if audit:
+        if not _schema_matches(db, "audit", _AUDIT_SCHEMA_V1):
+            raise StoreError("Invalid Rightview catalog")
+        old_sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name='audit'").fetchone()
+        db.execute("ALTER TABLE audit RENAME TO audit_old")
+        db.execute(_AUDIT_SCHEMA)
+        columns = ("id, occurred_at, username, action, file_id, folder, name, fingerprint, "
+                   "new_folder, question, personal, sent_files, scope_file_count, "
+                   "excluded_chunk_count, below_floor_count, cited_files, outcome")
+        db.execute(f"INSERT INTO audit ({columns}) SELECT {columns} FROM audit_old")
+        db.execute("DROP TABLE audit_old")
+        if old_sequence:
+            db.execute("UPDATE sqlite_sequence SET seq=? WHERE name='audit'", (old_sequence[0],))
+    else:
+        db.execute(_AUDIT_SCHEMA)
+    db.execute(_OVERRIDES_SCHEMA)
+    db.execute("PRAGMA user_version = 2")
+
+
+def _create_v2(db):
+    db.execute("BEGIN IMMEDIATE")
+    db.execute(_FILES_SCHEMA)
+    db.execute(_AUDIT_SCHEMA)
+    db.execute(_OVERRIDES_SCHEMA)
+    db.execute("PRAGMA user_version = 2")
+    db.commit()
+
+
 @contextmanager
-def _catalog(create=False):
+def _catalog(create=False, upgrade=False):
     catalog = _catalog_path()
+    new = not catalog.exists()
     files = catalog.parent / "files"
     if create:
         files.mkdir(parents=True, exist_ok=True)
@@ -100,12 +163,17 @@ def _catalog(create=False):
         with closing(sqlite3.connect(catalog)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA secure_delete = ON")
-            if create:
-                db.execute(_FILES_SCHEMA)
-            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='audit'").fetchone() is None:
-                # Validate a legacy catalog before making any upgrade persistent.
-                _checked_files(db)
-                db.execute(_AUDIT_SCHEMA)
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if create and new:
+                _create_v2(db)
+            elif upgrade and version == 0:
+                if db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
+                    _create_v2(db)
+                else:
+                    db.execute("BEGIN IMMEDIATE")
+                    _upgrade_catalog(db)
+            elif version != 2 or not _schema_matches(db, "audit", _AUDIT_SCHEMA) or not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA):
+                raise StoreError("Invalid Rightview catalog")
             yield db, files
     except sqlite3.IntegrityError:
         raise
@@ -119,12 +187,17 @@ def ensure_catalog():
     if not _catalog_path().exists():
         with _catalog(create=True):
             pass
+    else:
+        with _catalog(upgrade=True):
+            pass
 
 
 def _file(db, file_id):
-    _require(type(file_id) is int and 0 < file_id < 2**63)
+    if type(file_id) is not int or not 0 < file_id < 2**63:
+        raise FileMissing("File operation refused")
     row = db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
-    _require(row is not None)
+    if row is None:
+        raise FileMissing("File operation refused")
     return row
 
 
@@ -151,12 +224,14 @@ def _store_bytes(files, data):
     return target.name, fingerprint
 
 
-def _audit_file(db, username, action, file_id, folder, name, fingerprint, new_folder=None):
+def _audit_file(db, username, action, file_id, folder, name, fingerprint, new_folder=None,
+                details=None):
     db.execute(
         """INSERT INTO audit
-           (occurred_at, username, action, file_id, folder, name, fingerprint, new_folder)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (datetime.now(UTC).isoformat(), username, action, file_id, folder, name, fingerprint, new_folder),
+           (occurred_at, username, action, file_id, folder, name, fingerprint, new_folder, details)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (datetime.now(UTC).isoformat(), username, action, file_id, folder, name, fingerprint,
+         new_folder, json.dumps(details) if details is not None else None),
     )
 
 
@@ -194,13 +269,55 @@ def replace(username, file_id, data):
     (files / row["storage_name"]).unlink(missing_ok=True)
 
 
-def delete(username, file_id):
+def _delete(username, file_id, action):
+    if action == "remove":
+        _require(access.is_admin(username))
     with _catalog() as (db, files):
         row = _file(db, file_id)
-        _require(access.may_add(username, row["folder"]))
+        if action == "delete":
+            _require(access.may_add(username, row["folder"]))
+        override = db.execute("SELECT grants FROM overrides WHERE file_id=?", (file_id,)).fetchone()
         db.execute("DELETE FROM files WHERE id = ?", (file_id,))
-        _audit_file(db, username, "delete", file_id, row["folder"], row["name"], row["fingerprint"])
+        db.execute("DELETE FROM overrides WHERE file_id = ?", (file_id,))
+        details = {"override": json.loads(override[0])} if override else None
+        _audit_file(db, username, action, file_id, row["folder"], row["name"], row["fingerprint"],
+                    details=details)
     (files / row["storage_name"]).unlink(missing_ok=True)
+
+
+def delete(username, file_id):
+    _delete(username, file_id, "delete")
+
+
+def remove(username, file_id):
+    _delete(username, file_id, "remove")
+
+
+@locked
+def set_override(username, file_id, grants):
+    _require(access.is_admin(username))
+    with _catalog() as (db, _):
+        row = _file(db, file_id)
+        access.validate_override(grants, f"{row['folder']}/{row['name']}")
+        previous = db.execute("SELECT grants FROM overrides WHERE file_id=?", (file_id,)).fetchone()
+        before = json.loads(previous[0]) if previous else None
+        db.execute("INSERT OR REPLACE INTO overrides (file_id, grants) VALUES (?, ?)",
+                   (file_id, json.dumps(grants)))
+        _audit_file(db, username, "override_set", file_id, row["folder"], row["name"],
+                    row["fingerprint"], details={"before": before, "after": grants})
+
+
+@locked
+def remove_override(username, file_id):
+    _require(access.is_admin(username))
+    with _catalog() as (db, _):
+        row = _file(db, file_id)
+        previous = db.execute("SELECT grants FROM overrides WHERE file_id=?", (file_id,)).fetchone()
+        if previous is None:
+            raise OverrideMissing("File operation refused")
+        db.execute("DELETE FROM overrides WHERE file_id=?", (file_id,))
+        _audit_file(db, username, "override_remove", file_id, row["folder"], row["name"],
+                    row["fingerprint"], details={"before": json.loads(previous[0])})
 
 
 def move(username, file_id, new_folder):
@@ -219,7 +336,7 @@ def _audit_catalog():
     try:
         with _catalog() as (db, _):
             yield db
-    except (sqlite3.Error, StoreError):
+    except (sqlite3.Error, StoreError, ValueError):
         raise AuditError(AUDIT_FAILURE) from None
 
 
@@ -266,6 +383,55 @@ def stop_question(row_id):
                       WHERE id = ? AND action = 'question' AND outcome IS NULL""", (row_id,))
 
 
+def record_rules_reload(username, ok, folders, files):
+    details = {"ok": True, "folders": folders, "files": files} if ok else {"ok": False}
+    with _audit_catalog() as db:
+        db.execute("""INSERT INTO audit (occurred_at, username, action, details)
+                      VALUES (?, ?, 'rules_reload', ?)""",
+                   (datetime.now(UTC).isoformat(), username, json.dumps(details)))
+
+
+def read_audit(before=None, limit=100, action=None, username=None):
+    where, values = [], []
+    for clause, value in (("id < ?", before), ("action = ?", action), ("username = ?", username)):
+        if value is not None:
+            where.append(clause)
+            values.append(value)
+    predicate = " WHERE " + " AND ".join(where) if where else ""
+    with _audit_catalog() as db:
+        rows = db.execute(
+            """SELECT id, occurred_at, username, action, file_id, folder, name, new_folder,
+                      question, personal, sent_files, cited_files, scope_file_count,
+                      excluded_chunk_count, below_floor_count, outcome, details
+               FROM audit""" + predicate + " ORDER BY id DESC LIMIT ?", (*values, limit + 1)
+        ).fetchall()
+        entries = []
+        for row in rows[:limit]:
+            entry = dict(row)
+            if entry["personal"] is not None:
+                entry["personal"] = bool(entry["personal"])
+            for field in ("sent_files", "cited_files", "details"):
+                if entry[field] is not None:
+                    entry[field] = json.loads(entry[field])
+            if entry["details"] is not None and not isinstance(entry["details"], dict):
+                raise AuditError(AUDIT_FAILURE)
+            entries.append(entry)
+        return entries, entries[-1]["id"] if len(rows) > limit else None
+
+
+def clear_audit(username, up_to_id):
+    with _audit_catalog() as db:
+        deleted = db.execute(
+            """DELETE FROM audit WHERE id <= ?
+               AND NOT (action = 'question' AND outcome IS NULL)""", (up_to_id,)
+        ).rowcount
+        db.execute("""INSERT INTO audit (occurred_at, username, action, details)
+                      VALUES (?, ?, 'audit_clear', ?)""",
+                   (datetime.now(UTC).isoformat(), username,
+                    json.dumps({"up_to_id": up_to_id, "deleted": deleted})))
+        return deleted
+
+
 def ready_chunk_counts():
     with _catalog() as (db, _):
         return db.execute("SELECT id, chunk_count FROM files WHERE status = 'ready'").fetchall()
@@ -285,9 +451,13 @@ def ready_files():
     if not (data_dir() / "catalog.sqlite3").exists():
         return []
     with _catalog() as (db, _):
-        return db.execute(
-            "SELECT id, folder, name, fingerprint FROM files WHERE status = 'ready'"
+        rows = db.execute(
+            """SELECT files.id, folder, name, fingerprint, overrides.grants AS override
+               FROM files LEFT JOIN overrides ON overrides.file_id = files.id
+               WHERE status = 'ready'"""
         ).fetchall()
+        return [dict(row) | {"override": json.loads(row["override"]) if row["override"] is not None else None}
+                for row in rows]
 
 
 def file_statuses():
@@ -295,6 +465,16 @@ def file_statuses():
         return []
     with _catalog() as (db, _):
         return db.execute("SELECT id AS file_id, folder, name, status FROM files ORDER BY id").fetchall()
+
+
+def access_files():
+    with _catalog() as (db, _):
+        rows = db.execute(
+            """SELECT files.id AS file_id, folder, name, status, overrides.grants AS override
+               FROM files LEFT JOIN overrides ON overrides.file_id = files.id ORDER BY files.id"""
+        ).fetchall()
+        return [dict(row) | {"override": json.loads(row["override"]) if row["override"] is not None else None}
+                for row in rows]
 
 
 def _finish(file_id, fingerprint, status, chunk_count, error):

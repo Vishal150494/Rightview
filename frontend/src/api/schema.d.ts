@@ -4,6 +4,109 @@
  */
 
 export interface paths {
+    "/api/admin/access-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Access Map */
+        get: operations["access_map_api_admin_access_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit Log */
+        get: operations["audit_log_api_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear Audit */
+        post: operations["clear_audit_api_admin_audit_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove File */
+        delete: operations["remove_file_api_admin_files__file_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/files/{file_id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set File Override */
+        put: operations["set_file_override_api_admin_files__file_id__override_put"];
+        post?: never;
+        /** Clear File Override */
+        delete: operations["clear_file_override_api_admin_files__file_id__override_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/rules/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reload Rules */
+        post: operations["reload_rules_api_admin_rules_reload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/status": {
         parameters: {
             query?: never;
@@ -144,6 +247,56 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessFile */
+        AccessFile: {
+            /** File Id */
+            file_id: number;
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+            /** Override */
+            override: string[] | null;
+            /** Readers */
+            readers: string[];
+            /** Status */
+            status: string;
+        };
+        /** AccessFolder */
+        AccessFolder: {
+            /** Add From */
+            add_from: string | null;
+            /** Add Grants */
+            add_grants: string[];
+            /** Adders */
+            adders: string[];
+            /** Folder */
+            folder: string;
+            /** Read From */
+            read_from: string | null;
+            /** Read Grants */
+            read_grants: string[];
+            /** Readers */
+            readers: string[];
+        };
+        /** AccessMap */
+        AccessMap: {
+            /** Files */
+            files: components["schemas"]["AccessFile"][];
+            /** Folders */
+            folders: components["schemas"]["AccessFolder"][];
+            /** Users */
+            users: components["schemas"]["AccessUser"][];
+        };
+        /** AccessUser */
+        AccessUser: {
+            /** Employee Folder */
+            employee_folder: string | null;
+            /** Roles */
+            roles: string[];
+            /** Username */
+            username: string;
+        };
         /** AdminStatus */
         AdminStatus: {
             /** Files */
@@ -152,6 +305,10 @@ export interface components {
             };
             /** Problems */
             problems: components["schemas"]["FileProblem"][];
+            /** Rules Error */
+            rules_error: string | null;
+            /** Rules Valid */
+            rules_valid: boolean;
             /** Startup */
             startup: {
                 [key: string]: number;
@@ -166,12 +323,90 @@ export interface components {
             /** Sources */
             sources: components["schemas"]["Source"][];
         };
+        /** AuditClearBody */
+        AuditClearBody: {
+            /** Up To Id */
+            up_to_id: number;
+        };
+        /** AuditClearResult */
+        AuditClearResult: {
+            /** Deleted */
+            deleted: number;
+        };
+        /** AuditEntry */
+        AuditEntry: {
+            /** Action */
+            action: string;
+            /** Below Floor Count */
+            below_floor_count: number | null;
+            /** Cited Files */
+            cited_files: components["schemas"]["AuditFile"][] | null;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            } | null;
+            /** Excluded Chunk Count */
+            excluded_chunk_count: number | null;
+            /** File Id */
+            file_id: number | null;
+            /** Folder */
+            folder: string | null;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+            /** New Folder */
+            new_folder: string | null;
+            /** Occurred At */
+            occurred_at: string;
+            /** Outcome */
+            outcome: string | null;
+            /** Personal */
+            personal: boolean | null;
+            /** Question */
+            question: string | null;
+            /** Scope File Count */
+            scope_file_count: number | null;
+            /** Sent Files */
+            sent_files: components["schemas"]["AuditFile"][] | null;
+            /** Username */
+            username: string;
+        };
+        /** AuditFile */
+        AuditFile: {
+            /** File Id */
+            file_id: number;
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /** Entries */
+            entries: components["schemas"]["AuditEntry"][];
+            /** Next Before */
+            next_before: number | null;
+        };
         /** Body_login_api_login_post */
         Body_login_api_login_post: {
             /** Password */
             password: string;
             /** Username */
             username: string;
+        };
+        /** FileChange */
+        FileChange: {
+            /** File Id */
+            file_id: number;
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+            /** Readers After */
+            readers_after: string[];
+            /** Readers Before */
+            readers_before: string[];
         };
         /** FileProblem */
         FileProblem: {
@@ -183,6 +418,19 @@ export interface components {
             name: string;
             /** Status */
             status: string;
+        };
+        /** FolderChange */
+        FolderChange: {
+            /** Adders After */
+            adders_after: string[];
+            /** Adders Before */
+            adders_before: string[];
+            /** Folder */
+            folder: string;
+            /** Readers After */
+            readers_after: string[];
+            /** Readers Before */
+            readers_before: string[];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -197,6 +445,22 @@ export interface components {
             roles: string[];
             /** Username */
             username: string;
+        };
+        /** OverrideBody */
+        OverrideBody: {
+            /** Grants */
+            grants: string[];
+        };
+        /** RulesReport */
+        RulesReport: {
+            /** Error */
+            error: string | null;
+            /** Files */
+            files: components["schemas"]["FileChange"][];
+            /** Folders */
+            folders: components["schemas"]["FolderChange"][];
+            /** Ok */
+            ok: boolean;
         };
         /** SearchHit */
         SearchHit: {
@@ -260,6 +524,212 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    access_map_api_admin_access_map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessMap"];
+                };
+            };
+        };
+    };
+    audit_log_api_admin_audit_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+                limit?: number;
+                action?: string | null;
+                username?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_audit_api_admin_audit_clear_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditClearBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditClearResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_file_api_admin_files__file_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_file_override_api_admin_files__file_id__override_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverrideBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessFile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_file_override_api_admin_files__file_id__override_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessFile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reload_rules_api_admin_rules_reload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesReport"];
+                };
+            };
+        };
+    };
     status_api_admin_status_get: {
         parameters: {
             query?: never;

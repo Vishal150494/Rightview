@@ -47,11 +47,14 @@ def test_fresh_audit_accepts_pending_and_all_question_outcomes(root):
             db.execute(insert, ("unknown",))
 
 
-def test_upgrade_on_read_preserves_existing_catalog(root):
+def test_upgrade_pre_audit_preserves_existing_catalog(root):
     file_id = store.add("meera", "HR", "x.pdf", b"one")
     before = snapshot(root)
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
         db.execute("DROP TABLE IF EXISTS audit")
+        db.execute("DROP TABLE overrides")
+        db.execute("PRAGMA user_version = 0")
+    store.ensure_catalog()
     assert store.file_record(file_id)["name"] == "x.pdf"
     assert audit_rows(root) == []
     assert snapshot(root) == before

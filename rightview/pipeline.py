@@ -25,6 +25,12 @@ def delete(username, file_id):
 
 
 @locked
+def remove(username, file_id):
+    store.remove(username, file_id)
+    index.delete_file(file_id)
+
+
+@locked
 def move(username, file_id, new_folder):
     store.move(username, file_id, new_folder)
 

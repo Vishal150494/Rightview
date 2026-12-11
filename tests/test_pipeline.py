@@ -20,7 +20,7 @@ def test_add_and_delete(root):
     assert row["status"] == "ready"
     assert row["chunk_count"] == index.count(file_id) == 2
     assert [dict(r) for r in store.ready_files()] == [
-        {key: row[key] for key in ("id", "folder", "name", "fingerprint")}
+        {**{key: row[key] for key in ("id", "folder", "name", "fingerprint")}, "override": None}
     ]
     pipeline.delete("meera", file_id)
     assert index.count(file_id) == 0
@@ -95,7 +95,8 @@ def test_replace_and_move(root, monkeypatch):
     pipeline.replace("meera", file_id, text_pdf(["newcanary"]), embedder)
     for user in USERS:
         for query in ("oldcanary", "newcanary"):
-            assert [hit["text"] for hit in search(user, query, embedder)] == ["newcanary"]
+            expected = [] if user == "admin" else ["newcanary"]
+            assert [hit["text"] for hit in search(user, query, embedder)] == expected
     vector = embedder.embed_query("newcanary")
     before = index.search(vector, [file_id], 10)
     with monkeypatch.context() as patch:

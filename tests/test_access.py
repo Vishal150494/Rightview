@@ -15,9 +15,9 @@ USERS = {
 
 # Each row lists all allowed usernames. Every other demo user must be denied.
 READ = {
-    "Policies/01_Leave_Policy_2026.pdf": set(USERS),
-    "Policies/02_Travel_and_Expense_Policy.pdf": set(USERS),
-    "Policies/03_Employee_Directory.pdf": set(USERS),
+    "Policies/01_Leave_Policy_2026.pdf": set(USERS) - {"admin"},
+    "Policies/02_Travel_and_Expense_Policy.pdf": set(USERS) - {"admin"},
+    "Policies/03_Employee_Directory.pdf": set(USERS) - {"admin"},
     "HR/Payslips/Ananya/04_Salary_Slip_Oct2026_Ananya_Rao.pdf": {"ananya", "meera"},
     "HR/Payslips/Rohan/05_Salary_Slip_Oct2026_Rohan_Mehta.pdf": {"rohan", "meera"},
     "HR/Reviews/06_Performance_Review_2026_Rohan_Mehta.pdf": {"meera"},
@@ -102,13 +102,23 @@ def test_same_filename_different_folders():
     assert access.may_read("finance_user", invoice)
 
 
-def test_admin_plus_hr_has_exactly_hr_rights():
+def test_admin_plus_hr_is_invalid():
     users = {**USERS, "admin": {"roles": ["Admin", "HR"], "employee_folder": None}}
-    access.load_rules(SETTINGS, users)
-    for file, readers in READ.items():
-        assert access.may_read("admin", file) is ("meera" in readers)
-    for folder, writers in ADD.items():
-        assert access.may_add("admin", folder) is ("meera" in writers)
+    with pytest.raises(access.SettingsError, match="Admin must be the only role"):
+        access.load_rules(SETTINGS, users)
+    assert not access.may_read("meera", "Policies/x.pdf")
+
+
+def test_everyone_excludes_admin(tmp_path):
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("Policies: {read: [everyone], add: [everyone]}\n")
+    access.load_rules(rules, USERS)
+    path = "Policies/01_Leave_Policy_2026.pdf"
+    assert not access.has_read_grant("admin", [(path, ["everyone"])])
+    assert not access.may_read("admin", path, ["everyone"])
+    assert access.may_read("rohan", path, ["everyone"])
+    assert not access.may_add("admin", "Policies")
+    assert not access.may_move("admin", "Policies", "Policies/Sub")
 
 
 def test_management_only_gets_everyone_grants():
@@ -157,6 +167,8 @@ def test_edit_takes_effect_on_explicit_reload(tmp_path):
 @pytest.mark.parametrize(("invalid_rule", "error"), [
     ("HR: [", "YAML|parse|syntax"),
     ("HR: {add: [role:UnknownRole]}", "UnknownRole"),
+    ("HR: {add: [role:Admin]}", "role:Admin"),
+    ("HR: {add: [user:admin]}", "user:admin"),
     ("HR: {read: [user:unknown_user]}", "unknown_user"),
     ("Policies: {read: []}", "duplicate"),
     ("HR/Payslips/Rohan: {read: [user:ananya]}", "Rohan|ananya"),

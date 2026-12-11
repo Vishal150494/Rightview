@@ -1,13 +1,16 @@
-from contextlib import contextmanager
+import os
+import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from rightview import index, pipeline, store
+from rightview import accounts, index, pipeline, server, store
 from rightview.embeddings import FakeEmbedder
 from rightview.reconcile import reconcile
 from rightview.search import search
-from test_access import USERS
+from test_access import SETTINGS, USERS
 from test_documents import text_pdf
 from test_reconcile import assert_complete, assert_stable
 from test_store import root
@@ -87,7 +90,7 @@ def inject(patch, point, embedder):
 
 def assert_audience(folder, pages):
     for username in USERS:
-        visible = folder == PUBLIC or username == "meera"
+        visible = (folder == PUBLIC and username != "admin") or username == "meera"
         expected = sorted((folder, text) for text in pages) if visible else []
         for query in ["oldcanary", "newcanary", *OLD, *NEW]:
             hits = search(username, query, FakeEmbedder(), limit=100)
@@ -112,6 +115,33 @@ def test_add_crash(root, monkeypatch, point):
         pipeline.add("meera", HR, "a.pdf", text_pdf(NEW), embedder)
     assert_audience(HR, NEW if point == "ready" else [])
     recover(root, HR, [] if point in ("partial", "rename", "before_commit") else NEW)
+
+
+@pytest.mark.parametrize("point", ["partial", "rename", "before_commit"])
+def test_first_add_crash_keeps_empty_catalog_for_startup(root, credentials, monkeypatch, tmp_path, point):
+    accounts.create_user("meera", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["HR"], None)
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("HR: {read: [role:HR], add: [role:HR]}\n", encoding="utf-8")
+    embedder = FakeEmbedder()
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        inject(patch, point, embedder)
+        pipeline.add("meera", HR, "a.pdf", text_pdf(NEW), embedder)
+    with TestClient(server.create_app(embedder, rules)):
+        assert store.all_files() == []
+        with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_empty_catalog_file_recovers_at_startup(root, credentials, tmp_path):
+    accounts.create_user("meera", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["HR"], None)
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("HR: {read: [role:HR], add: [role:HR]}\n", encoding="utf-8")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "catalog.sqlite3").write_bytes(b"")
+    with TestClient(server.create_app(FakeEmbedder(), rules)):
+        assert store.all_files() == []
+        with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 @pytest.mark.parametrize("point", [

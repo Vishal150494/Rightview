@@ -32,6 +32,7 @@ def _load_demo(embedder):
     password = os.environ.get("RIGHTVIEW_DEMO_PASSWORD")
     if not password or not 8 <= len(password.encode("utf-8")) <= 72:
         raise access.SettingsError("RIGHTVIEW_DEMO_PASSWORD must be set to 8 to 72 UTF-8 bytes")
+    store.ensure_catalog()
     index.check_dimension(embedder.dimension)
     for name, roles, folder in DEMO_USERS:
         profile = {"roles": roles, "employee_folder": folder}
@@ -69,7 +70,8 @@ def _load_demo(embedder):
     print("Visible ready files")
     ready = store.ready_files()
     for username, _, _ in DEMO_USERS:
-        visible = sum(access.may_read(username, f"{r['folder']}/{r['name']}") for r in ready)
+        visible = sum(access.may_read(username, f"{r['folder']}/{r['name']}", r["override"])
+                      for r in ready)
         print(username, visible)
 
 
