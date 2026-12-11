@@ -127,6 +127,14 @@ def users_snapshot():
             for name in sorted(_users)]
 
 
+@locked
+def invalidate_rules():
+    global _rules, _grant_rules, _users
+    _rules = {}
+    _grant_rules = {}
+    _users = {}
+
+
 def rule_folders():
     return ["/".join(folder) for folder in _rules]
 

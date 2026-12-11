@@ -65,6 +65,9 @@ _OVERRIDES_SCHEMA = """
     )
 """
 
+AUDIT_ACTIONS = ("add", "replace", "delete", "move", "question", "remove",
+                 "override_set", "override_remove", "rules_reload", "audit_clear")
+
 
 class StoreError(ValueError):
     pass
@@ -333,7 +336,7 @@ def _audit_catalog():
     try:
         with _catalog() as (db, _):
             yield db
-    except (sqlite3.Error, StoreError):
+    except (sqlite3.Error, StoreError, ValueError):
         raise AuditError(AUDIT_FAILURE) from None
 
 
@@ -378,6 +381,55 @@ def stop_question(row_id):
     with _audit_catalog() as db:
         db.execute("""UPDATE audit SET outcome = 'stopped'
                       WHERE id = ? AND action = 'question' AND outcome IS NULL""", (row_id,))
+
+
+def record_rules_reload(username, ok, folders, files):
+    details = {"ok": True, "folders": folders, "files": files} if ok else {"ok": False}
+    with _audit_catalog() as db:
+        db.execute("""INSERT INTO audit (occurred_at, username, action, details)
+                      VALUES (?, ?, 'rules_reload', ?)""",
+                   (datetime.now(UTC).isoformat(), username, json.dumps(details)))
+
+
+def read_audit(before=None, limit=100, action=None, username=None):
+    where, values = [], []
+    for clause, value in (("id < ?", before), ("action = ?", action), ("username = ?", username)):
+        if value is not None:
+            where.append(clause)
+            values.append(value)
+    predicate = " WHERE " + " AND ".join(where) if where else ""
+    with _audit_catalog() as db:
+        rows = db.execute(
+            """SELECT id, occurred_at, username, action, file_id, folder, name, new_folder,
+                      question, personal, sent_files, cited_files, scope_file_count,
+                      excluded_chunk_count, below_floor_count, outcome, details
+               FROM audit""" + predicate + " ORDER BY id DESC LIMIT ?", (*values, limit + 1)
+        ).fetchall()
+        entries = []
+        for row in rows[:limit]:
+            entry = dict(row)
+            if entry["personal"] is not None:
+                entry["personal"] = bool(entry["personal"])
+            for field in ("sent_files", "cited_files", "details"):
+                if entry[field] is not None:
+                    entry[field] = json.loads(entry[field])
+            if entry["details"] is not None and not isinstance(entry["details"], dict):
+                raise AuditError(AUDIT_FAILURE)
+            entries.append(entry)
+        return entries, entries[-1]["id"] if len(rows) > limit else None
+
+
+def clear_audit(username, up_to_id):
+    with _audit_catalog() as db:
+        deleted = db.execute(
+            """DELETE FROM audit WHERE id <= ?
+               AND NOT (action = 'question' AND outcome IS NULL)""", (up_to_id,)
+        ).rowcount
+        db.execute("""INSERT INTO audit (occurred_at, username, action, details)
+                      VALUES (?, ?, 'audit_clear', ?)""",
+                   (datetime.now(UTC).isoformat(), username,
+                    json.dumps({"up_to_id": up_to_id, "deleted": deleted})))
+        return deleted
 
 
 def ready_chunk_counts():

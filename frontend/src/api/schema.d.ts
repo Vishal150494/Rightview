@@ -21,6 +21,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit Log */
+        get: operations["audit_log_api_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear Audit */
+        post: operations["clear_audit_api_admin_audit_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/files/{file_id}": {
         parameters: {
             query?: never;
@@ -51,6 +85,23 @@ export interface paths {
         post?: never;
         /** Clear File Override */
         delete: operations["clear_file_override_api_admin_files__file_id__override_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/rules/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reload Rules */
+        post: operations["reload_rules_api_admin_rules_reload_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -254,6 +305,10 @@ export interface components {
             };
             /** Problems */
             problems: components["schemas"]["FileProblem"][];
+            /** Rules Error */
+            rules_error: string | null;
+            /** Rules Valid */
+            rules_valid: boolean;
             /** Startup */
             startup: {
                 [key: string]: number;
@@ -268,12 +323,90 @@ export interface components {
             /** Sources */
             sources: components["schemas"]["Source"][];
         };
+        /** AuditClearBody */
+        AuditClearBody: {
+            /** Up To Id */
+            up_to_id: number;
+        };
+        /** AuditClearResult */
+        AuditClearResult: {
+            /** Deleted */
+            deleted: number;
+        };
+        /** AuditEntry */
+        AuditEntry: {
+            /** Action */
+            action: string;
+            /** Below Floor Count */
+            below_floor_count: number | null;
+            /** Cited Files */
+            cited_files: components["schemas"]["AuditFile"][] | null;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            } | null;
+            /** Excluded Chunk Count */
+            excluded_chunk_count: number | null;
+            /** File Id */
+            file_id: number | null;
+            /** Folder */
+            folder: string | null;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+            /** New Folder */
+            new_folder: string | null;
+            /** Occurred At */
+            occurred_at: string;
+            /** Outcome */
+            outcome: string | null;
+            /** Personal */
+            personal: boolean | null;
+            /** Question */
+            question: string | null;
+            /** Scope File Count */
+            scope_file_count: number | null;
+            /** Sent Files */
+            sent_files: components["schemas"]["AuditFile"][] | null;
+            /** Username */
+            username: string;
+        };
+        /** AuditFile */
+        AuditFile: {
+            /** File Id */
+            file_id: number;
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /** Entries */
+            entries: components["schemas"]["AuditEntry"][];
+            /** Next Before */
+            next_before: number | null;
+        };
         /** Body_login_api_login_post */
         Body_login_api_login_post: {
             /** Password */
             password: string;
             /** Username */
             username: string;
+        };
+        /** FileChange */
+        FileChange: {
+            /** File Id */
+            file_id: number;
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+            /** Readers After */
+            readers_after: string[];
+            /** Readers Before */
+            readers_before: string[];
         };
         /** FileProblem */
         FileProblem: {
@@ -285,6 +418,19 @@ export interface components {
             name: string;
             /** Status */
             status: string;
+        };
+        /** FolderChange */
+        FolderChange: {
+            /** Adders After */
+            adders_after: string[];
+            /** Adders Before */
+            adders_before: string[];
+            /** Folder */
+            folder: string;
+            /** Readers After */
+            readers_after: string[];
+            /** Readers Before */
+            readers_before: string[];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -304,6 +450,17 @@ export interface components {
         OverrideBody: {
             /** Grants */
             grants: string[];
+        };
+        /** RulesReport */
+        RulesReport: {
+            /** Error */
+            error: string | null;
+            /** Files */
+            files: components["schemas"]["FileChange"][];
+            /** Folders */
+            folders: components["schemas"]["FolderChange"][];
+            /** Ok */
+            ok: boolean;
         };
         /** SearchHit */
         SearchHit: {
@@ -383,6 +540,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessMap"];
+                };
+            };
+        };
+    };
+    audit_log_api_admin_audit_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+                limit?: number;
+                action?: string | null;
+                username?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_audit_api_admin_audit_clear_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditClearBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditClearResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -482,6 +706,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reload_rules_api_admin_rules_reload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesReport"];
                 };
             };
         };
