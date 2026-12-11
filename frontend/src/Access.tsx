@@ -1,0 +1,254 @@
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { components } from './api/schema'
+import { api, ApiError } from './api/client'
+import { Alert, AlertDescription } from './components/ui/alert'
+import { Button } from './components/ui/button'
+
+type AccessMap = components['schemas']['AccessMap']
+type AccessFile = components['schemas']['AccessFile']
+type AccessFolder = components['schemas']['AccessFolder']
+type FileRef = Pick<AccessFile, 'file_id' | 'folder' | 'name'>
+type FolderNode = { path: string, name: string, folder?: AccessFolder, children: FolderNode[] }
+
+function folderTree(folders: AccessFolder[]) {
+  const roots: FolderNode[] = []
+  const byPath = new Map<string, FolderNode>()
+  for (const folder of folders) {
+    let parent: FolderNode | undefined
+    let path = ''
+    for (const name of folder.folder.split('/').filter(Boolean)) {
+      path += `${name}/`
+      let node = byPath.get(path)
+      if (!node) {
+        node = { path, name, children: [] }
+        byPath.set(path, node)
+        if (parent) parent.children.push(node)
+        else roots.push(node)
+      }
+      parent = node
+    }
+    if (parent) parent.folder = folder
+  }
+  return roots
+}
+
+function message(error: unknown) {
+  return error instanceof ApiError ? error.detail : 'Request failed'
+}
+
+function RemoveAction({ file, onRemoved, refresh }: {
+  file: FileRef, onRemoved: (id: number) => void, refresh: () => Promise<void>
+}) {
+  const cache = useQueryClient()
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function remove() {
+    setBusy(true)
+    setError('')
+    try {
+      await api(cache, '/api/admin/files/{file_id}', 'DELETE', { file_id: file.file_id })
+      onRemoved(file.file_id)
+      setConfirm(false)
+      await refresh()
+    } catch (failure) {
+      setError(failure instanceof ApiError && failure.status === 404 ? 'File not found' : message(failure))
+      if (failure instanceof ApiError && failure.status === 404) await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="space-y-2">
+    {!confirm ? <Button variant="outline" disabled={busy} onClick={() => setConfirm(true)}>Remove file</Button> : <>
+      <p className="text-sm text-red-700 [overflow-wrap:anywhere]">
+        Remove {file.name} from {file.folder}? This deletes the stored file and its search index. It can't be undone.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
+        <Button disabled={busy} onClick={() => void remove()}>Confirm remove file</Button>
+      </div>
+    </>}
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+  </div>
+}
+
+function FileDetail({ file, folder, users, refresh, onRemoved }: {
+  file: AccessFile, folder: AccessFolder | undefined, users: AccessMap['users'],
+  refresh: () => Promise<void>, onRemoved: (id: number) => void,
+}) {
+  const cache = useQueryClient()
+  const [ticks, setTicks] = useState<string[]>(file.override ?? [])
+  const [busy, setBusy] = useState(false)
+  const [confirmHide, setConfirmHide] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const choices = [
+    'everyone', 'role:Employee', 'role:HR', 'role:Finance', 'role:Management',
+    ...users.filter(user => !user.roles.includes('Admin')).map(user => `user:${user.username}`),
+  ]
+
+  function toggle(grant: string) {
+    setTicks(current => current.includes(grant) ? current.filter(item => item !== grant) : [...current, grant])
+  }
+
+  async function change(method: 'PUT' | 'DELETE', grants = ticks) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      if (method === 'PUT') {
+        await api(cache, '/api/admin/files/{file_id}/override', 'PUT', { file_id: file.file_id }, { grants })
+        setTicks(grants)
+        setNotice('Override saved')
+      } else {
+        await api(cache, '/api/admin/files/{file_id}/override', 'DELETE', { file_id: file.file_id })
+        setTicks([])
+        setNotice('Override removed')
+      }
+      setConfirmHide(false)
+      await refresh()
+    } catch (failure) {
+      setError(message(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-xl border bg-white p-4 [overflow-wrap:anywhere]">
+    <h2 className="text-lg font-semibold">{file.folder}{file.name}</h2>
+    <p className="text-sm">Status: {file.status}</p>
+    <p className="text-sm">Readers: <span>{file.readers.length ? file.readers.join(', ') : 'Nobody'}</span></p>
+    <p className="text-sm">{file.override === null
+      ? `Folder rule: ${folder?.read_from ?? 'none'}`
+      : `Override: ${file.override.length ? file.override.join(', ') : 'Nobody'}`}</p>
+    <fieldset disabled={busy} className="space-y-3">
+      <legend className="font-medium">Read override</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {choices.map(grant => <label key={grant} className="flex min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
+          <input type="checkbox" checked={ticks.includes(grant)} onChange={() => toggle(grant)} />{grant}
+        </label>)}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => void change('PUT')}>Save override</Button>
+        <Button variant="outline" disabled={busy} onClick={() => setConfirmHide(true)}>Hide from everyone</Button>
+        {file.override !== null && <Button variant="outline" disabled={busy} onClick={() => void change('DELETE')}>Remove override</Button>}
+      </div>
+      {confirmHide && <div className="space-y-2 rounded-lg border border-red-300 p-3 text-sm">
+        <p>Nobody will be able to read this file, including its owner.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => setConfirmHide(false)}>Cancel</Button>
+          <Button disabled={busy} onClick={() => void change('PUT', [])}>Confirm hide</Button>
+        </div>
+      </div>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {notice && <p role="status" className="text-sm text-green-700">{notice}</p>}
+    </fieldset>
+    <RemoveAction file={file} onRemoved={onRemoved} refresh={refresh} />
+  </section>
+}
+
+function FolderBranch({ node, map, expanded, toggle, select }: {
+  node: FolderNode, map: AccessMap, expanded: string[], toggle: (path: string) => void, select: (id: number) => void,
+}) {
+  const open = expanded.includes(node.path)
+  const files = map.files.filter(file => file.folder === node.path)
+  const hasOverride = map.files.some(file => file.folder.startsWith(node.path) && file.override !== null)
+
+  return <li className="min-w-0 space-y-2">
+    <button type="button" aria-label={`Folder ${node.name}`} aria-expanded={open} onClick={() => toggle(node.path)}
+      className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left hover:bg-neutral-100 focus-visible:outline-2">
+      <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+      <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.name}</span>
+      <span className="text-xs text-neutral-600">{files.length} files</span>
+      {hasOverride && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
+    </button>
+    {open && <div className="min-w-0 space-y-2 pl-3 sm:pl-5">
+      {node.folder?.read_from === null || !node.folder
+        ? <p className="text-xs text-neutral-600">No rule: nobody can read or add</p>
+        : <div className="space-y-1 text-xs text-neutral-600 [overflow-wrap:anywhere]">
+          <p>Read: {node.folder.read_grants.join(', ') || 'Nobody'} (from {node.folder.read_from})</p>
+          <p>Add: {node.folder.add_grants.join(', ') || 'Nobody'} (from {node.folder.add_from ?? 'none'})</p>
+        </div>}
+      {files.map(file => <button key={file.file_id} type="button" aria-label={file.name}
+        onClick={() => select(file.file_id)}
+        className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100 focus-visible:outline-2">
+        <span className="min-w-0 [overflow-wrap:anywhere]">{file.name}</span>
+        {file.status !== 'ready' && <span className="rounded bg-red-100 px-2 py-0.5 text-xs">{file.status}</span>}
+        {file.override !== null && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
+      </button>)}
+      {!!node.children.length && <ul className="space-y-2">
+        {node.children.map(child => <FolderBranch key={child.path} node={child} map={map}
+          expanded={expanded} toggle={toggle} select={select} />)}
+      </ul>}
+    </div>}
+  </li>
+}
+
+export default function Access() {
+  const cache = useQueryClient()
+  const status = useQuery({
+    queryKey: ['admin', 'status'], queryFn: () => api(cache, '/api/admin/status'), retry: false,
+  })
+  const map = useQuery({
+    queryKey: ['admin', 'map'], queryFn: () => api(cache, '/api/admin/access-map'),
+    enabled: status.data?.rules_valid === true, retry: false,
+  })
+  const [expanded, setExpanded] = useState<string[]>([])
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const selected = map.data?.files.find(file => file.file_id === selectedId)
+
+  async function refresh() {
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ['admin', 'map'] }),
+      cache.invalidateQueries({ queryKey: ['admin', 'status'] }),
+    ])
+  }
+
+  function toggle(path: string) {
+    setExpanded(current => current.includes(path) ? current.filter(item => item !== path) : [...current, path])
+  }
+
+  function selectProblem(file: FileRef) {
+    const parts = file.folder.split('/').filter(Boolean)
+    setExpanded(current => [...new Set([...current, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)])])
+    setSelectedId(file.file_id)
+  }
+
+  function onRemoved(id: number) {
+    if (id === selectedId) setSelectedId(null)
+  }
+
+  return <section className="min-w-0 space-y-6">
+    <h1 className="text-2xl font-semibold">Access map</h1>
+    {status.isError && <Alert variant="destructive"><AlertDescription>{message(status.error)}</AlertDescription></Alert>}
+    {status.data && !status.data.rules_valid && <Alert variant="destructive"><AlertDescription>
+      <p>Folder rules are invalid. Nobody can read or add files until a valid file loads.</p>
+      {status.data.rules_error && <p>{status.data.rules_error}</p>}
+    </AlertDescription></Alert>}
+    {map.isError && <Alert variant="destructive"><AlertDescription>{message(map.error)}</AlertDescription></Alert>}
+    {map.data && status.data?.rules_valid && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+      <section aria-label="Folders" className="min-w-0 space-y-3">
+        <h2 className="text-lg font-semibold">Folders</h2>
+        <ul className="space-y-2">{folderTree(map.data.folders).map(node =>
+          <FolderBranch key={node.path} node={node} map={map.data} expanded={expanded}
+            toggle={toggle} select={setSelectedId} />)}</ul>
+      </section>
+      <div className="min-w-0">{selected && <FileDetail key={selected.file_id} file={selected}
+        folder={map.data.folders.find(folder => folder.folder === selected.folder)} users={map.data.users}
+        refresh={refresh} onRemoved={onRemoved} />}</div>
+    </div>}
+    {status.data && <section role="region" aria-label="Problems" className="min-w-0 space-y-3">
+      <h2 className="text-lg font-semibold">Problems</h2>
+      {!status.data.problems.length && <p className="text-sm text-neutral-600">No problems</p>}
+      <ul className="space-y-3">{status.data.problems.map(problem => <li key={problem.file_id}
+        className="min-w-0 space-y-2 rounded-lg border bg-white p-3 text-sm [overflow-wrap:anywhere]">
+        <p>#{problem.file_id} · {problem.folder} · {problem.status}</p>
+        <button type="button" className="text-left underline" onClick={() => selectProblem(problem)}>{problem.name}</button>
+        <RemoveAction file={problem} onRemoved={onRemoved} refresh={refresh} />
+      </li>)}</ul>
+    </section>}
+  </section>
+}

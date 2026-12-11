@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-router'
 import { api, ApiError, getHealth, sessionKey } from './api/client'
+import Access from './Access'
+import Users from './Users'
 import { Button } from './components/ui/button'
 import Chat from './Chat'
 import Login from './Login'
 
-function Layout({ username }: { username: string }) {
+function Layout({ username, admin }: { username: string, admin: boolean }) {
   const cache = useQueryClient()
   const logout = useMutation({
     networkMode: 'always',
@@ -15,20 +17,25 @@ function Layout({ username }: { username: string }) {
   })
   const health = useQuery({ queryKey: ['health'], queryFn: () => getHealth(cache), retry: false, networkMode: 'always' })
   const status = health.isPending ? 'checking' : health.isError ? 'unavailable' : health.data
+  const width = admin ? 'max-w-6xl' : 'max-w-4xl'
 
   return (
     <div className="flex min-h-svh flex-col bg-neutral-50">
       <header className="border-b bg-white">
-        <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-3 sm:px-8">
-          <Link to="/" className="text-xl font-semibold tracking-tight">Rightview</Link>
+        <div className={`mx-auto flex ${width} flex-wrap items-center gap-3 px-4 py-3 sm:px-8`}>
+          <Link to={admin ? '/admin' : '/'} className="text-xl font-semibold tracking-tight">Rightview</Link>
+          {admin && <nav aria-label="Admin" className="flex gap-3 text-sm">
+            <Link to="/admin" className="underline">Access</Link>
+            <Link to="/admin/users" className="underline">Users</Link>
+          </nav>}
           <span className="ml-auto truncate text-sm">{username}</span>
           <Button variant="outline" disabled={logout.isPending} onClick={() => logout.mutate()}>
             Logout
           </Button>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:p-8"><Outlet /></main>
-      <footer role="status" className="mx-auto w-full max-w-4xl px-4 py-5 text-xs text-neutral-600 sm:px-8">
+      <main className={`mx-auto w-full min-w-0 ${width} flex-1 px-4 py-8 sm:p-8`}><Outlet /></main>
+      <footer role="status" className={`mx-auto w-full ${width} px-4 py-5 text-xs text-neutral-600 sm:px-8`}>
         Server status: {status}
       </footer>
     </div>
@@ -53,13 +60,18 @@ function SessionRoutes() {
   })
   if (session.isPending) return <p role="status">Loading Rightview…</p>
   const identity = session.data
+  const admin = identity?.roles.includes('Admin') ?? false
+  const home = admin ? '/admin' : '/'
+  const notFound = <><h1>Page not found</h1><Link className="underline" to={home}>Back home</Link></>
 
   return (
     <Routes>
-      <Route path="/login" element={identity ? <Navigate to="/" replace /> : <Login />} />
-      <Route element={identity ? <Layout username={identity.username} /> : <Navigate to="/login" replace />}>
-        <Route index element={<Chat />} />
-        <Route path="*" element={<><h1>Page not found</h1><Link className="underline" to="/">Back home</Link></>} />
+      <Route path="/login" element={identity ? <Navigate to={home} replace /> : <Login />} />
+      <Route element={identity ? <Layout username={identity.username} admin={admin} /> : <Navigate to="/login" replace />}>
+        <Route index element={admin ? <Navigate to="/admin" replace /> : <Chat />} />
+        {admin && <Route path="admin" element={<Access />} />}
+        {admin && <Route path="admin/users" element={<Users />} />}
+        <Route path="*" element={notFound} />
       </Route>
     </Routes>
   )

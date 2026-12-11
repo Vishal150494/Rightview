@@ -1,0 +1,323 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { components } from './api/schema'
+import App from './App'
+
+type AccessMap = components['schemas']['AccessMap']
+type AdminStatus = components['schemas']['AdminStatus']
+
+const admin = { username: 'admin', roles: ['Admin'], csrf_token: crypto.randomUUID() }
+const employee = { username: 'rohan', roles: ['Employee'], csrf_token: crypto.randomUUID() }
+
+function fixtures() {
+  const map: AccessMap = {
+    folders: [
+      { folder: 'Policies/', read_from: 'Policies/', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies/', add_grants: ['role:HR'], adders: ['meera'] },
+      { folder: 'HR/', read_from: 'HR/', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR/', add_grants: ['role:HR'], adders: ['meera'] },
+      { folder: 'HR/Payslips/', read_from: 'HR/', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR/', add_grants: ['role:HR'], adders: ['meera'] },
+      { folder: 'Unmapped/', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [] },
+    ],
+    files: [
+      { file_id: 1, folder: 'Policies/', name: 'handbook.pdf', status: 'ready', override: null, readers: ['rohan', 'meera'] },
+      { file_id: 2, folder: 'HR/Payslips/', name: 'slip.pdf', status: 'ready', override: ['role:HR'], readers: ['meera'] },
+      { file_id: 3, folder: 'Unmapped/', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing', override: null, readers: [] },
+    ],
+    users: [
+      { username: 'admin', roles: ['Admin'], employee_folder: null },
+      { username: 'rohan', roles: ['Employee'], employee_folder: 'Rohan' },
+      { username: 'meera', roles: ['HR'], employee_folder: null },
+    ],
+  }
+  const status: AdminStatus = {
+    rules_valid: true, rules_error: null, files: {}, startup: {},
+    problems: [{ file_id: 3, folder: 'Unmapped/', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing' }],
+  }
+  return { map, status }
+}
+
+function start(path = '/admin', identity = admin, data = fixtures(), onRequest?: (url: string, init: RequestInit) => Response | Promise<Response> | undefined) {
+  history.replaceState(null, '', path)
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    const handled = onRequest?.(url, init)
+    if (handled) return handled
+    if (url === '/api/me') return Response.json(identity)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/status') return Response.json(data.status)
+    if (url === '/api/admin/access-map') return Response.json(data.map)
+    if (url.startsWith('/api/admin/files/')) return Response.json(data.map.files[0])
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  return { request, ...data }
+}
+
+function calls(request: ReturnType<typeof vi.fn>, url: string) {
+  return request.mock.calls.filter((call: [string, RequestInit]) => call[0] === url)
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+test('admin home redirects to access, has admin navigation and never renders chat', async () => {
+  const { request } = start('/', admin)
+  await screen.findByRole('heading', { name: 'Access map' })
+  expect(location.pathname).toBe('/admin')
+  expect(screen.getByRole('link', { name: 'Access' }).getAttribute('href')).toBe('/admin')
+  expect(screen.getByRole('link', { name: 'Users' }).getAttribute('href')).toBe('/admin/users')
+  expect(screen.queryByText('Ask your documents')).toBeNull()
+  expect(calls(request, '/api/admin/status')).toHaveLength(1)
+  await waitFor(() => expect(calls(request, '/api/admin/access-map')).toHaveLength(1))
+  expect(await screen.findByText('Server status: ok')).toBeTruthy()
+})
+
+test('admin login opens the access area', async () => {
+  history.replaceState(null, '', '/login')
+  const request = vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({}, { status: 401 })
+    if (url === '/api/login') return Response.json(admin)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/status') return Response.json(fixtures().status)
+    if (url === '/api/admin/access-map') return Response.json(fixtures().map)
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Username'), { target: { value: admin.username } })
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
+  fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+  await screen.findByRole('heading', { name: 'Access map' })
+  expect(location.pathname).toBe('/admin')
+  expect(screen.queryByText('Ask your documents')).toBeNull()
+})
+
+test.each(['/admin', '/admin/users', '/admin/other'])('non-admin sees 404 at %s with no admin requests', async path => {
+  const { request } = start(path, employee)
+  await screen.findByText('Page not found')
+  expect(screen.getByRole('link', { name: 'Back home' }).getAttribute('href')).toBe('/')
+  expect(request.mock.calls.some(([url]: [string, RequestInit]) => url.startsWith('/api/admin/'))).toBe(false)
+  expect(screen.queryByRole('link', { name: 'Access' })).toBeNull()
+})
+
+test('non-admin home remains chat', async () => {
+  start('/', employee)
+  await screen.findByText('Ask your documents')
+  expect(screen.queryByRole('link', { name: 'Users' })).toBeNull()
+})
+
+test('nested tree expands folders and top-level file readers take exactly two clicks', async () => {
+  start()
+  const policies = await screen.findByRole('button', { name: /Policies/ })
+  expect(policies.getAttribute('aria-expanded')).toBe('false')
+  expect(policies.textContent).toContain('1 files')
+  expect(screen.queryByRole('button', { name: 'handbook.pdf' })).toBeNull()
+  fireEvent.click(policies)
+  expect(policies.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('Read: everyone (from Policies/)')).toBeTruthy()
+  expect(screen.getByText('Add: role:HR (from Policies/)')).toBeTruthy()
+  const handbook = screen.getByRole('button', { name: 'handbook.pdf' })
+  expect(handbook.textContent).not.toContain('Override')
+  expect(handbook.textContent).not.toContain('ready')
+  fireEvent.click(handbook)
+  expect(screen.getByText('rohan, meera')).toBeTruthy()
+  expect(screen.getByText('Folder rule: Policies/')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /HR$/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Payslips/ }))
+  expect(screen.getByRole('button', { name: /slip.pdf/ })).toBeTruthy()
+  expect(screen.getAllByText('Override').length).toBeGreaterThan(0)
+  fireEvent.click(screen.getByRole('button', { name: /Unmapped/ }))
+  expect(screen.getByText('No rule: nobody can read or add')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: 'Folders' }))
+    .getByRole('button', { name: '<img src=x onerror=alert(1)>.pdf' }).textContent).toContain('missing')
+})
+
+test('file detail shows override and checked choices, but no Admin user choice', async () => {
+  start()
+  fireEvent.click(await screen.findByRole('button', { name: /HR$/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Payslips/ }))
+  fireEvent.click(screen.getByRole('button', { name: /slip.pdf/ }))
+  expect(screen.getByText('Override: role:HR')).toBeTruthy()
+  expect((screen.getByRole('checkbox', { name: 'role:HR' }) as HTMLInputElement).checked).toBe(true)
+  expect(screen.getByRole('checkbox', { name: 'everyone' })).toBeTruthy()
+  expect(screen.getByRole('checkbox', { name: 'role:Employee' })).toBeTruthy()
+  expect(screen.getByRole('checkbox', { name: 'role:Finance' })).toBeTruthy()
+  expect(screen.getByRole('checkbox', { name: 'role:Management' })).toBeTruthy()
+  expect(screen.getByRole('checkbox', { name: 'user:rohan' })).toBeTruthy()
+  expect(screen.queryByRole('checkbox', { name: 'user:admin' })).toBeNull()
+})
+
+test('override save sends exact checked grants and CSRF, then refreshes readers', async () => {
+  const data = fixtures()
+  const { request } = start('/admin', admin, data, (url, init) => {
+    if (url === '/api/admin/files/1/override' && init.method === 'PUT') {
+      data.map.files[0] = { ...data.map.files[0], override: ['role:Finance', 'user:rohan'], readers: ['rohan'] }
+      return Response.json(data.map.files[0])
+    }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'role:Finance' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'user:rohan' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save override' }))
+  await screen.findByText('Override saved')
+  const [[, init]] = calls(request, '/api/admin/files/1/override')
+  expect(init.method).toBe('PUT')
+  expect(new Headers(init.headers).get('X-CSRF-Token')).toBe(admin.csrf_token)
+  expect(JSON.parse(init.body as string)).toEqual({ grants: ['role:Finance', 'user:rohan'] })
+  await waitFor(() => expect(screen.getByText('rohan')).toBeTruthy())
+  expect(calls(request, '/api/admin/access-map').length).toBeGreaterThan(1)
+  expect(calls(request, '/api/admin/status').length).toBeGreaterThan(1)
+})
+
+test('hide needs inline confirmation and sends empty grants', async () => {
+  const { request } = start()
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Hide from everyone' }))
+  expect(screen.getByText('Nobody will be able to read this file, including its owner.')).toBeTruthy()
+  expect(calls(request, '/api/admin/files/1/override')).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm hide' }))
+  await waitFor(() => expect(calls(request, '/api/admin/files/1/override')).toHaveLength(1))
+  expect(JSON.parse(calls(request, '/api/admin/files/1/override')[0][1].body)).toEqual({ grants: [] })
+})
+
+test('override buttons stay disabled while a save is pending', async () => {
+  let finish!: (response: Response) => void
+  start('/admin', admin, fixtures(), (url, init) => {
+    if (url === '/api/admin/files/1/override' && init.method === 'PUT') {
+      return new Promise<Response>(resolve => { finish = resolve })
+    }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  const save = screen.getByRole('button', { name: 'Save override' }) as HTMLButtonElement
+  fireEvent.click(save)
+  expect(save.disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Hide from everyone' }) as HTMLButtonElement).disabled).toBe(true)
+  finish(Response.json(fixtures().map.files[0]))
+  await screen.findByText('Override saved')
+})
+
+test('remove override sends DELETE only for an overridden file', async () => {
+  const { request } = start()
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  expect(screen.queryByRole('button', { name: 'Remove override' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /HR$/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Payslips/ }))
+  fireEvent.click(screen.getByRole('button', { name: /slip.pdf/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Remove override' }))
+  await screen.findByText('Override removed')
+  expect(calls(request, '/api/admin/files/2/override')[0][1].method).toBe('DELETE')
+  expect(new Headers(calls(request, '/api/admin/files/2/override')[0][1].headers).get('X-CSRF-Token')).toBe(admin.csrf_token)
+})
+
+test('422 beside editor preserves checked choices', async () => {
+  const { request } = start('/admin', admin, fixtures(), (url, init) => {
+    if (url === '/api/admin/files/1/override' && init.method === 'PUT') return Response.json({ detail: 'Invalid grant choice' }, { status: 422 })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'role:Finance' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save override' }))
+  expect(await screen.findByText('Invalid grant choice')).toBeTruthy()
+  expect((screen.getByRole('checkbox', { name: 'role:Finance' }) as HTMLInputElement).checked).toBe(true)
+  expect(calls(request, '/api/admin/files/1/override')).toHaveLength(1)
+})
+
+test('409 on status, map, or override displays the server message', async () => {
+  const status = start('/admin', admin, fixtures(), url =>
+    url === '/api/admin/status' ? Response.json({ detail: 'Rules are changing' }, { status: 409 }) : undefined)
+  expect(await screen.findByText('Rules are changing')).toBeTruthy()
+  expect(calls(status.request, '/api/admin/access-map')).toHaveLength(0)
+  cleanup()
+
+  start('/admin', admin, fixtures(), url =>
+    url === '/api/admin/access-map' ? Response.json({ detail: 'Map is unavailable' }, { status: 409 }) : undefined)
+  expect(await screen.findByText('Map is unavailable')).toBeTruthy()
+  cleanup()
+
+  start('/admin', admin, fixtures(), (url, init) =>
+    url === '/api/admin/files/1/override' && init.method === 'PUT'
+      ? Response.json({ detail: 'Rules changed' }, { status: 409 }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save override' }))
+  expect(await screen.findByText('Rules changed')).toBeTruthy()
+})
+
+test('file removal confirms, cancels, then deletes and clears detail', async () => {
+  const data = fixtures()
+  const { request } = start('/admin', admin, data, (url, init) => {
+    if (url === '/api/admin/files/1' && init.method === 'DELETE') {
+      data.map.files = data.map.files.filter(file => file.file_id !== 1)
+      return Response.json({ status: 'removed' })
+    }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  const detail = screen.getByRole('region', { name: 'File detail' })
+  fireEvent.click(within(detail).getByRole('button', { name: 'Remove file' }))
+  expect(screen.getByText("Remove handbook.pdf from Policies/? This deletes the stored file and its search index. It can't be undone.")).toBeTruthy()
+  fireEvent.click(within(detail).getByRole('button', { name: 'Cancel' }))
+  expect(calls(request, '/api/admin/files/1')).toHaveLength(0)
+  fireEvent.click(within(detail).getByRole('button', { name: 'Remove file' }))
+  fireEvent.click(within(detail).getByRole('button', { name: 'Confirm remove file' }))
+  await waitFor(() => expect(calls(request, '/api/admin/files/1')).toHaveLength(1))
+  await waitFor(() => expect(screen.queryByText('Folder rule: Policies/')).toBeNull())
+  expect(calls(request, '/api/admin/files/1')[0][1].method).toBe('DELETE')
+  expect(new Headers(calls(request, '/api/admin/files/1')[0][1].headers).get('X-CSRF-Token')).toBe(admin.csrf_token)
+})
+
+test('404 removal shows File not found and refreshes map', async () => {
+  const { request } = start('/admin', admin, fixtures(), (url, init) =>
+    url === '/api/admin/files/1' && init.method === 'DELETE' ? Response.json({ detail: 'gone' }, { status: 404 }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: /Policies/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'handbook.pdf' }))
+  const detail = screen.getByRole('region', { name: 'File detail' })
+  fireEvent.click(within(detail).getByRole('button', { name: 'Remove file' }))
+  fireEvent.click(within(detail).getByRole('button', { name: 'Confirm remove file' }))
+  expect(await screen.findByText('File not found')).toBeTruthy()
+  await waitFor(() => expect(calls(request, '/api/admin/access-map').length).toBeGreaterThan(1))
+})
+
+test('invalid rules show banner and error without a tree or repeated map request', async () => {
+  const data = fixtures()
+  data.status.rules_valid = false
+  data.status.rules_error = 'Bad folder rule'
+  const { request } = start('/admin', admin, data)
+  expect(await screen.findByText('Folder rules are invalid. Nobody can read or add files until a valid file loads.')).toBeTruthy()
+  expect(screen.getByText('Bad folder rule')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Policies/ })).toBeNull()
+  expect(calls(request, '/api/admin/access-map')).toHaveLength(0)
+})
+
+test('problem list renders hostile name literally and selects the file in the tree', async () => {
+  start()
+  const problems = await screen.findByRole('region', { name: 'Problems' })
+  const name = '<img src=x onerror=alert(1)>.pdf'
+  expect(within(problems).getByText(/missing/)).toBeTruthy()
+  expect(document.querySelector('img')).toBeNull()
+  fireEvent.click(within(problems).getByRole('button', { name: name }))
+  expect(screen.getByText('Nobody')).toBeTruthy()
+  expect(screen.getByRole('button', { name: /Unmapped/ }).getAttribute('aria-expanded')).toBe('true')
+})
+
+test('empty problem report says No problems', async () => {
+  const data = fixtures()
+  data.status.problems = []
+  start('/admin', admin, data)
+  expect(await screen.findByText('No problems')).toBeTruthy()
+})
+
+test('users page shows read-only user data and setup note', async () => {
+  const { request } = start('/admin/users')
+  await screen.findByRole('heading', { name: 'Users' })
+  const row = (await screen.findByRole('cell', { name: /rohan/ })).parentElement!
+  expect(within(row).getByRole('cell', { name: 'Roles:Employee' })).toBeTruthy()
+  expect(within(row).getByRole('cell', { name: 'Employee folder:Rohan' })).toBeTruthy()
+  expect(screen.getByText('Accounts are created by the setup script for now.')).toBeTruthy()
+  expect(calls(request, '/api/admin/access-map')).toHaveLength(1)
+})
