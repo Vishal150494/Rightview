@@ -95,7 +95,8 @@ def test_replace_and_move(root, monkeypatch):
     pipeline.replace("meera", file_id, text_pdf(["newcanary"]), embedder)
     for user in USERS:
         for query in ("oldcanary", "newcanary"):
-            assert [hit["text"] for hit in search(user, query, embedder)] == ["newcanary"]
+            expected = [] if user == "admin" else ["newcanary"]
+            assert [hit["text"] for hit in search(user, query, embedder)] == expected
     vector = embedder.embed_query("newcanary")
     before = index.search(vector, [file_id], 10)
     with monkeypatch.context() as patch:

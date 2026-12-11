@@ -90,7 +90,7 @@ def inject(patch, point, embedder):
 
 def assert_audience(folder, pages):
     for username in USERS:
-        visible = folder == PUBLIC or username == "meera"
+        visible = (folder == PUBLIC and username != "admin") or username == "meera"
         expected = sorted((folder, text) for text in pages) if visible else []
         for query in ["oldcanary", "newcanary", *OLD, *NEW]:
             hits = search(username, query, FakeEmbedder(), limit=100)

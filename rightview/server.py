@@ -128,6 +128,14 @@ class Identity:
     csrf_token: str
 
 
+ADMIN_QUESTION_REFUSAL = "Admin accounts cannot ask questions. Use your own employee account."
+
+
+def can_ask(user: Identity):
+    if "Admin" in user.roles:
+        raise HTTPException(403, ADMIN_QUESTION_REFUSAL)
+
+
 @dataclass
 class SearchQuestion:
     __pydantic_config__ = {"extra": "forbid"}
@@ -482,6 +490,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
 
     @app.post("/api/search")
     def find(body: SearchQuestion, user: Identity = Depends(current_user)) -> SearchResults:
+        can_ask(user)
         personal = search.is_personal(body.question)
         try:
             hits = search.audited_search(user.username, body.question, embedder,
@@ -494,6 +503,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
 
     @app.post("/api/ask")
     def ask(body: SearchQuestion, user: Identity = Depends(current_user)) -> Answer:
+        can_ask(user)
         try:
             return answers.answer(user.username, body.question, embedder, model,
                                   search.is_personal(body.question))
@@ -507,6 +517,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.post("/api/ask/stream", response_class=StreamingResponse,
               responses={200: {"content": {"text/event-stream": {}}}})
     async def ask_stream(body: SearchQuestion, user: Identity = Depends(current_user)):
+        can_ask(user)
         question = body.question
         personal = search.is_personal(question)
         try:

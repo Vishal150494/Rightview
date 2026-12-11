@@ -56,6 +56,27 @@ def test_new_routes_require_admin_and_csrf(client):
     assert audit_rows(store.data_dir()) == before
 
 
+def test_admin_question_routes_refuse_before_work(loaded, monkeypatch):
+    from unittest.mock import Mock
+
+    from rightview import search
+
+    embed = Mock(side_effect=AssertionError)
+    model = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(loaded, "embed_query", embed)
+    monkeypatch.setattr(search, "audited_search", Mock(side_effect=AssertionError))
+    with TestClient(create_app(loaded, SETTINGS, model)) as client:
+        sign_in(client, "admin")
+        before = len(audit_rows(store.data_dir()))
+        detail = "Admin accounts cannot ask questions. Use your own employee account."
+        for path in ("/api/search", "/api/ask", "/api/ask/stream"):
+            response = client.post(path, json={"question": "private question"})
+            assert (response.status_code, response.json()) == (403, {"detail": detail})
+        assert len(audit_rows(store.data_dir())) == before
+        embed.assert_not_called()
+        model.assert_not_called()
+
+
 def test_reload_no_change_and_changed_policy(client):
     client, rules = client
     sign_in(client, "admin")
@@ -75,12 +96,12 @@ def test_reload_no_change_and_changed_policy(client):
     report = response.json()
     assert report["ok"] is True and report["error"] is None
     assert report["folders"] == [{
-        "folder": "Policies", "readers_before": sorted(USERS), "readers_after": ["meera"],
+        "folder": "Policies", "readers_before": sorted(set(USERS) - {"admin"}), "readers_after": ["meera"],
         "adders_before": ["meera"], "adders_after": ["meera"],
     }]
     assert len(report["files"]) == 3
     assert {row["name"][:2] for row in report["files"]} == {"01", "02", "03"}
-    assert all(row["readers_before"] == sorted(USERS) and row["readers_after"] == ["meera"]
+    assert all(row["readers_before"] == sorted(set(USERS) - {"admin"}) and row["readers_after"] == ["meera"]
                for row in report["files"])
     assert json.loads(reload_rows()[-1]["details"]) == {"ok": True,
                                                         "folders": report["folders"],

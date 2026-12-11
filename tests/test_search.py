@@ -15,7 +15,7 @@ from test_store import root
 
 
 VISIBLE = {
-    "admin": {1, 2, 3},
+    "admin": set(),
     "rohan": {1, 2, 3, 5},
     "ananya": {1, 2, 3, 4},
     "meera": {1, 2, 3, 4, 5, 6},

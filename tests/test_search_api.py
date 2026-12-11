@@ -65,7 +65,7 @@ def test_reference_questions(client):
 
 
 def test_named_employee_still_requires_permission(client):
-    for user, expected in [("meera", {4}), ("rohan", {5}), ("admin", set())]:
+    for user, expected in [("meera", {4}), ("rohan", {5}), ("finance_user", set())]:
         sign_in(client, user)
         body = ask(client, "Can you show me Ananya Rao's net pay?")
         assert body["personal"]

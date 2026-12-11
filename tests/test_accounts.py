@@ -74,6 +74,8 @@ def test_validation(credentials, monkeypatch):
     for size in (7, 73):
         with pytest.raises(ValueError):
             accounts.create_user("rohan", secrets.token_hex(40)[:size], ["Employee"], None)
+    with pytest.raises(ValueError, match="Admin must be the only role"):
+        accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["HR", "Admin"], None)
     for name, roles in [("Upper", ["HR"]), ("a-b", ["HR"]), ("a", []), ("a", ["unknown"])]:
         with pytest.raises(ValueError):
             accounts.create_user(name, os.environ["RIGHTVIEW_DEMO_PASSWORD"], roles, None)

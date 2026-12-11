@@ -61,6 +61,8 @@ def test_access_map_contract_and_reference_readers(client):
         if folder + "/" in ADD:
             assert set(readers["adders"]) == ADD[folder + "/"]
     assert len(body["files"]) == 8
+    assert all("admin" not in row["readers"] for row in body["files"])
+    assert all("admin" not in row["readers"] and "admin" not in row["adders"] for row in body["folders"])
     for row in body["files"]:
         assert set(row) == {"file_id", "folder", "name", "status", "override", "readers"}
         assert row["status"] == "ready" and row["override"] is None
@@ -107,7 +109,7 @@ def test_override_routes_change_search_and_audit(client):
     response = client.delete(path)
     assert response.status_code == 200
     assert response.json()["override"] is None
-    assert set(response.json()["readers"]) == set(USERS)
+    assert set(response.json()["readers"]) == set(USERS) - {"admin"}
     sign_in(client, "rohan")
     assert policy in search_ids(client, QUESTION)
     actions = [row for row in audit_rows(store.data_dir()) if row["action"].startswith("override_")]

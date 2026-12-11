@@ -77,7 +77,7 @@ def test_scope_counts_for_all_demo_users(loaded):
     for username in VISIBLE:
         answers.answer(username, question, loaded, model, False)
     entries = rows()
-    assert [r["scope_file_count"] for r in entries] == [3, 4, 4, 6, 5]
+    assert [r["scope_file_count"] for r in entries] == [0, 4, 4, 6, 5]
     assert [r["excluded_chunk_count"] for r in entries] == [
         sum(count for number, count in chunk_counts.items() if number not in allowed)
         for allowed in VISIBLE.values()

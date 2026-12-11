@@ -47,7 +47,7 @@ Done when: HR uploads a new slip into `HR/Payslips/Rohan/` and Rohan and HR can 
 
 Goal: every question is tied to one known person.
 
-- The admin creates each user with a username, password, one or more roles (Employee, HR, Finance, Management, Admin) and the employee name used for their personal folder.
+- The admin creates each user with a username, password and role (Employee, HR, Finance, Management or standalone Admin) plus the employee name used for their personal folder.
 - Questions with "my", "me", "I", "mine" or "myself" use the asker's own personal folder and shared documents, plus the personal folders of employees the question names. Normal read permissions apply to every file. Even HR cannot use any other personal folder.
 - Passwords are stored hashed, never as plain text.
 
@@ -61,7 +61,7 @@ Goal: every answer is built only from documents the asker may see.
 - Before an answer is built, each file about to be used is re-checked against the current rules, as a second guard (D19).
 - Every answer lists the files it used, and only permitted files can appear there.
 - When nothing permitted matches, the reply is always "I can't find that in documents you can access", whether the document is forbidden or doesn't exist.
-- The Admin role gets answers under the same rules. Being admin does not make someone HR.
+- Admin accounts cannot read or add files and cannot search or ask. Use a separate employee account for personal documents (D54).
 
 Done when: all 13 test questions pass three runs in a row.
 
@@ -159,7 +159,7 @@ Done when: every folder and every test user gives the right "may add" answer, an
 
 | File | admin | rohan | ananya | meera (HR) | finance_user |
 | --- | --- | --- | --- | --- | --- |
-| 01, 02, 03 in Policies/ | yes | yes | yes | yes | yes |
+| 01, 02, 03 in Policies/ | no | yes | yes | yes | yes |
 | 04 in HR/Payslips/Ananya/ | no | no | yes | yes | no |
 | 05 in HR/Payslips/Rohan/ | no | yes | no | yes | no |
 | 06 in HR/Reviews/ | no | no | no | yes | no |

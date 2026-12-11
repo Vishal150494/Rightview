@@ -53,10 +53,14 @@ def _members(grants, folder, users):
             raise SettingsError("Each grant must be a string")
         kind, _, name = grant.partition(":")
         if grant == "everyone":
-            allowed.update(users)
+            allowed.update(user for user, info in users.items() if "Admin" not in info["roles"])
         elif kind == "role" and name in ROLES:
+            if name == "Admin":
+                raise SettingsError(f"Invalid grant: {grant}")
             allowed.update(user for user, info in users.items() if name in info["roles"])
         elif kind == "user" and name in users:
+            if "Admin" in users[name]["roles"]:
+                raise SettingsError(f"Invalid grant: {grant}")
             if folder[:2] == ("HR", "Payslips") and len(folder) >= 3:
                 if users[name].get("employee_folder") != folder[2]:
                     raise SettingsError(f"{name} does not match payslip folder {folder[2]}")
@@ -79,6 +83,8 @@ def load_rules(settings, users):
         raise SettingsError(f"Cannot load YAML settings: {error}") from error
     if not isinstance(document, dict):
         raise SettingsError("Expected a mapping of folders to permissions")
+    if any("Admin" in info["roles"] and len(info["roles"]) != 1 for info in users.values()):
+        raise SettingsError("Admin must be the only role")
 
     rules = {}
     raw = {}
@@ -160,6 +166,9 @@ def validate_override(grants, path):
         if grant in seen:
             raise OverrideGrantError(f"Duplicate grant: {grant}")
         seen.add(grant)
+        kind, _, name = grant.partition(":")
+        if kind == "role" and name == "Admin" or kind == "user" and is_admin(name):
+            raise OverrideGrantError(f"Invalid grant: {grant}")
         try:
             _members([grant], folder, _users)
         except SettingsError as error:
@@ -181,11 +190,15 @@ def _override_allows(username, path, grants):
 
 
 def has_read_grant(username, overrides=()):
+    if is_admin(username):
+        return False
     return (any(username in rule.get("read", ()) for rule in _rules.values())
             or any(may_read(username, path, grants) for path, grants in overrides))
 
 
 def may_read(username, file, override=None):
+    if is_admin(username):
+        return False
     folder_allowed = _allowed(_rules, username, file, "read")
     if override is None:
         return folder_allowed
@@ -193,10 +206,14 @@ def may_read(username, file, override=None):
 
 
 def may_add(username, folder):
+    if is_admin(username):
+        return False
     return _allowed(_rules, username, folder, "add")
 
 
 def may_move(username, source, destination):
+    if is_admin(username):
+        return False
     rules = _rules
     return all(
         _allowed(rules, username, folder, "add") for folder in (source, destination)

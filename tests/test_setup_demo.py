@@ -24,7 +24,7 @@ def test_setup_and_repeat(root, capsys, monkeypatch):
     lines = capsys.readouterr().out.splitlines()
     assert "Loaded 8, skipped 0, replaced 0" in lines
     assert "ready 8, pending 0, unreadable 0, missing 0, changed 0" in lines
-    assert lines[-5:] == ["admin 3", "rohan 4", "ananya 4", "meera 6", "finance_user 5"]
+    assert lines[-5:] == ["admin 0", "rohan 4", "ananya 4", "meera 6", "finance_user 5"]
     assert len(store.ready_files()) == 8
     assert sorted((row["action"], row["file_id"]) for row in audit_rows(root)) == sorted(
         ("add", row["id"]) for row in store.ready_files()
