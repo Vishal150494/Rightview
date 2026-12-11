@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-router'
 import { api, ApiError, getHealth, sessionKey } from './api/client'
 import Access from './Access'
+import Audit from './Audit'
 import Users from './Users'
 import { Button } from './components/ui/button'
 import Chat from './Chat'
@@ -27,6 +28,7 @@ function Layout({ username, admin }: { username: string, admin: boolean }) {
           {admin && <nav aria-label="Admin" className="flex gap-3 text-sm">
             <Link to="/admin" className="underline">Access</Link>
             <Link to="/admin/users" className="underline">Users</Link>
+            <Link to="/admin/audit" className="underline">Audit</Link>
           </nav>}
           <span className="ml-auto truncate text-sm">{username}</span>
           <Button variant="outline" disabled={logout.isPending} onClick={() => logout.mutate()}>
@@ -71,6 +73,7 @@ function SessionRoutes() {
         <Route index element={admin ? <Navigate to="/admin" replace /> : <Chat />} />
         {admin && <Route path="admin" element={<Access />} />}
         {admin && <Route path="admin/users" element={<Users />} />}
+        {admin && <Route path="admin/audit" element={<Audit />} />}
         <Route path="*" element={notFound} />
       </Route>
     </Routes>

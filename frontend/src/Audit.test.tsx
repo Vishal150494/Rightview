@@ -1,0 +1,80 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import App from './App'
+
+const identity = { username: 'admin', roles: ['Admin'], csrf_token: crypto.randomUUID() }
+const entry = { id: 12, occurred_at: '2026-12-11T00:00:00Z', username: 'admin', action: 'question', folder: null, name: null, new_folder: null, question: '<img src=x>', outcome: 'answered', sent_files: [], cited_files: [], details: null }
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+test('audit pages, filters and clears with confirmation', async () => {
+  history.replaceState(null, '', '/admin/audit')
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json(identity)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/access-map') return Response.json({ users: [{ username: 'admin', roles: ['Admin'], employee_folder: null }], folders: [], files: [] })
+    if (url === '/api/admin/audit/clear') return Response.json({ deleted: 2 })
+    if (url.startsWith('/api/admin/audit?')) {
+      const params = new URLSearchParams(url.split('?')[1])
+      return Response.json(params.has('before') ? { entries: [{ ...entry, id: 5, question: 'older' }], next_before: null } : { entries: [entry], next_before: 12 })
+    }
+    throw new Error(`Unexpected ${url} ${init.method}`)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  expect((await screen.findAllByText('<img src=x>')).length).toBeGreaterThan(0)
+  expect(document.querySelector('img')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+  expect((await screen.findAllByText('older')).length).toBeGreaterThan(0)
+  expect(request.mock.calls.some(([url]) => url.includes('before=12'))).toBe(true)
+  fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'question' } })
+  await waitFor(() => expect(request.mock.calls.some(([url]) => url.includes('action=question'))).toBe(true))
+  expect((await screen.findByRole('button', { name: 'Clear log up to #12' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('User'), { target: { value: 'admin' } })
+  await waitFor(() => expect(request.mock.calls.some(([url]) => url.includes('username=admin'))).toBe(true))
+  fireEvent.change(screen.getByLabelText('User'), { target: { value: '' } })
+  fireEvent.change(screen.getByLabelText('Action'), { target: { value: '' } })
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Clear log up to #12' }) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Clear log up to #12' }))
+  expect(screen.getByText("Delete all entries up to #12, except questions still being answered? This can't be undone.")).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm clear' }))
+  expect(await screen.findByText('Deleted 2 entries')).toBeTruthy()
+  const clear = request.mock.calls.find(([url]) => url === '/api/admin/audit/clear')!
+  expect(JSON.parse(clear[1].body as string)).toEqual({ up_to_id: 12 })
+})
+
+test('renders audit action details', async () => {
+  history.replaceState(null, '', '/admin/audit')
+  const rows = [
+    { action: 'override_set', details: { before: null, after: ['role:HR'] } },
+    { action: 'override_remove', details: { before: ['role:HR'] } },
+    { action: 'rules_reload', details: { ok: true, folders: 2, files: 3 } },
+    { action: 'rules_reload', details: { ok: false } },
+    { action: 'audit_clear', details: { deleted: 3, up_to_id: 7 } },
+    { action: 'remove', details: { override: ['everyone'] } },
+    { action: 'delete', details: { override: [] } },
+    { action: 'move', details: { custom: 'value' }, folder: 'HR', name: 'a.pdf', new_folder: 'Finance' },
+  ].map((row, index) => ({ ...entry, ...row, id: 20 - index, question: null }))
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/me') return Response.json(identity)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/access-map') return Response.json({ users: [], folders: [], files: [] })
+    return Response.json({ entries: rows, next_before: null })
+  })
+  render(<App />)
+  for (const text of ['folder rule → role:HR', 'removed role:HR', 'ok, 2 folders and 3 files changed', 'failed', 'deleted 3 entries up to #7', 'override was everyone', 'override was Nobody', 'HR/a.pdf → Finance', '{"custom":"value"}']) {
+    expect((await screen.findAllByText(text)).length).toBeGreaterThan(0)
+  }
+})
+
+test('audit 503 displays the unavailable message', async () => {
+  history.replaceState(null, '', '/admin/audit')
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/me') return Response.json(identity)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/access-map') return Response.json({ users: [], folders: [], files: [] })
+    return Response.json({ detail: 'unavailable' }, { status: 503 })
+  })
+  render(<App />)
+  expect(await screen.findByText('Audit log unavailable')).toBeTruthy()
+})

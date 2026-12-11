@@ -93,7 +93,7 @@ test('admin login opens the access area', async () => {
   expect(screen.queryByText('Ask your documents')).toBeNull()
 })
 
-test.each(['/admin', '/admin/users', '/admin/other'])('non-admin sees 404 at %s with no admin requests', async path => {
+test.each(['/admin', '/admin/users', '/admin/audit', '/admin/other'])('non-admin sees 404 at %s with no admin requests', async path => {
   const { request } = start(path, employee)
   await screen.findByText('Page not found')
   expect(screen.getByRole('link', { name: 'Back home' }).getAttribute('href')).toBe('/')
@@ -146,6 +146,29 @@ test('failed reload shows error and refreshes status', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Confirm reload' }))
   expect(await screen.findByText('Invalid rules')).toBeTruthy()
   await waitFor(() => expect(calls(request, '/api/admin/status').length).toBeGreaterThan(1))
+})
+
+test('reload shows a 503 server message', async () => {
+  start('/admin', admin, fixtures(), url => url === '/api/admin/rules/reload'
+    ? Response.json({ detail: 'Rules service unavailable' }, { status: 503 }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: 'Reload rules' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm reload' }))
+  expect(await screen.findByText('Rules service unavailable')).toBeTruthy()
+})
+
+test('invalid banner can reload and reports no access changes', async () => {
+  const data = fixtures()
+  data.status.rules_valid = false
+  start('/admin', admin, data, url => {
+    if (url === '/api/admin/rules/reload') {
+      data.status.rules_valid = true
+      return Response.json({ ok: true, error: null, folders: [], files: [] })
+    }
+  })
+  const banner = await screen.findByRole('alert')
+  fireEvent.click(within(banner).getByRole('button', { name: 'Reload rules' }))
+  fireEvent.click(within(banner).getByRole('button', { name: 'Confirm reload' }))
+  expect(await screen.findByText('No access changes.')).toBeTruthy()
 })
 
 test('nested tree expands folders and top-level file readers take exactly two clicks', async () => {

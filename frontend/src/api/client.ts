@@ -23,7 +23,7 @@ type BodyArgs<O> = O extends { requestBody: { content: { 'application/json': inf
   ? [body: Body, signal?: AbortSignal] : [body?: undefined, signal?: AbortSignal]
 type Options<P extends keyof paths> = {
   [M in Available<P>]: M extends 'get'
-    ? [method?: 'GET', body?: undefined, signal?: AbortSignal]
+    ? [method?: 'GET', query?: Operation<P, M> extends { parameters: { query?: infer Q } } ? Q : undefined, signal?: AbortSignal]
     : [method: Uppercase<M>, ...PathArgs<Operation<P, M>>, ...BodyArgs<Operation<P, M>>]
 }[Available<P>]
 type JsonResult<O> = O extends { responses: { 200: { content: { 'application/json': infer Data } } } } ? Data : Response
@@ -34,8 +34,13 @@ export async function api<P extends keyof paths>(
 ): Promise<Result<P>> {
   const [method = 'GET', first, second, third] = options
   const templated = path.includes('{file_id}')
-  const url = templated ? path.replace('{file_id}', String((first as { file_id: number }).file_id)) : path
-  const body = templated ? second : first
+  let url: string = templated ? path.replace('{file_id}', String((first as { file_id: number }).file_id)) : path
+  if (method === 'GET' && first) {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(first)) if (value != null) params.set(key, String(value))
+    url += `?${params}`
+  }
+  const body = method === 'GET' ? undefined : templated ? second : first
   const signal = (templated ? third : second) as AbortSignal | undefined
   const headers = new Headers()
   const identity = cache.getQueryData<Identity | null>(sessionKey)
