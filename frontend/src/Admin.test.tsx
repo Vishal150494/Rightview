@@ -14,12 +14,12 @@ function fixtures() {
     folders: [
       { folder: 'Policies', read_from: 'Policies', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies', add_grants: ['role:HR'], adders: ['meera'] },
       { folder: 'HR', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'HRPayslips', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
+      { folder: 'HR/Payslips', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
       { folder: 'Unmapped', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [] },
     ],
     files: [
       { file_id: 1, folder: 'Policies', name: 'handbook.pdf', status: 'ready', override: null, readers: ['rohan', 'meera'] },
-      { file_id: 2, folder: 'HRPayslips', name: 'slip.pdf', status: 'ready', override: ['role:HR'], readers: ['meera'] },
+      { file_id: 2, folder: 'HR/Payslips', name: 'slip.pdf', status: 'ready', override: ['role:HR'], readers: ['meera'] },
       { file_id: 3, folder: 'Unmapped', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing', override: null, readers: [] },
     ],
     users: [
@@ -105,6 +105,47 @@ test('non-admin home remains chat', async () => {
   start('/', employee)
   await screen.findByText('Ask your documents')
   expect(screen.queryByRole('link', { name: 'Users' })).toBeNull()
+})
+
+test('folder counts include descendants without matching sibling prefixes', async () => {
+  const data = fixtures()
+  data.map.files[0].name = '01_Leave_Policy_2026.pdf'
+  data.map.files.push({ ...data.map.files[0], file_id: 4, name: 'two.pdf' }, { ...data.map.files[0], file_id: 5, name: 'three.pdf' },
+    { ...data.map.files[0], file_id: 6, folder: 'HRX', name: 'other.pdf' })
+  data.map.folders.push({ ...data.map.folders[1], folder: 'HRX' })
+  start('/admin', admin, data)
+  const policies = await screen.findByRole('button', { name: 'Folder Policies' })
+  expect(policies.textContent).toContain('3 files')
+  const hr = screen.getByRole('button', { name: 'Folder HR' })
+  expect(hr.textContent).toContain('1 files')
+  expect(hr.textContent).toContain('Override')
+  fireEvent.click(policies)
+  fireEvent.click(screen.getByRole('button', { name: '01_Leave_Policy_2026.pdf' }))
+  expect(screen.getByRole('heading', { name: 'Policies/01_Leave_Policy_2026.pdf' })).toBeTruthy()
+})
+
+test('reload confirms, sends CSRF, and reports reader changes', async () => {
+  const data = fixtures()
+  const { request } = start('/admin', admin, data, url => url === '/api/admin/rules/reload'
+    ? Response.json({ ok: true, error: null, folders: [{ folder: 'Policies', readers_before: ['rohan'], readers_after: ['meera'], adders_before: [], adders_after: [] }], files: [{ file_id: 1, folder: 'Policies', name: 'handbook.pdf', readers_before: ['rohan'], readers_after: ['meera'] }] }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: 'Reload rules' }))
+  expect(screen.getByText("Reload the folder rules from the settings file? If the file has an error, nobody can read or add files until it's fixed.")).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel reload' }))
+  expect(calls(request, '/api/admin/rules/reload')).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Reload rules' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm reload' }))
+  expect(await screen.findByText('Rules reloaded.')).toBeTruthy()
+  expect(screen.getAllByText(/\+meera.*−rohan/).length).toBeGreaterThan(0)
+  expect(new Headers(calls(request, '/api/admin/rules/reload')[0][1].headers).get('X-CSRF-Token')).toBe(admin.csrf_token)
+})
+
+test('failed reload shows error and refreshes status', async () => {
+  const { request } = start('/admin', admin, fixtures(), url => url === '/api/admin/rules/reload'
+    ? Response.json({ ok: false, error: 'Invalid rules', folders: [], files: [] }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: 'Reload rules' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm reload' }))
+  expect(await screen.findByText('Invalid rules')).toBeTruthy()
+  await waitFor(() => expect(calls(request, '/api/admin/status').length).toBeGreaterThan(1))
 })
 
 test('nested tree expands folders and top-level file readers take exactly two clicks', async () => {

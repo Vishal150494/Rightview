@@ -199,6 +199,10 @@ export default function Access() {
   })
   const [expanded, setExpanded] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [reloadConfirm, setReloadConfirm] = useState(false)
+  const [reloadBusy, setReloadBusy] = useState(false)
+  const [report, setReport] = useState<components['schemas']['RulesReport'] | null>(null)
+  const [reloadError, setReloadError] = useState('')
   const selected = map.data?.files.find(file => file.file_id === selectedId)
 
   async function refresh() {
@@ -207,6 +211,35 @@ export default function Access() {
       cache.invalidateQueries({ queryKey: ['admin', 'status'] }),
     ])
   }
+
+  async function reload() {
+    setReloadBusy(true)
+    setReloadError('')
+    setReport(null)
+    try {
+      const result = await api(cache, '/api/admin/rules/reload', 'POST')
+      setReport(result)
+      setReloadConfirm(false)
+      await refresh()
+    } catch (error) {
+      setReloadError(message(error))
+    } finally {
+      setReloadBusy(false)
+    }
+  }
+
+  function diff(before: string[], after: string[]) {
+    return [...after.filter(name => !before.includes(name)).map(name => `+${name}`),
+      ...before.filter(name => !after.includes(name)).map(name => `−${name}`)].join(' ') || 'No changes'
+  }
+
+  const reloadControl = <div className="space-y-2">
+    {!reloadConfirm ? <Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(true)}>Reload rules</Button> : <>
+      <p>Reload the folder rules from the settings file? If the file has an error, nobody can read or add files until it's fixed.</p>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(false)}>Cancel reload</Button>
+        <Button disabled={reloadBusy} onClick={() => void reload()}>Confirm reload</Button></div>
+    </>}
+  </div>
 
   function toggle(path: string) {
     setExpanded(current => current.includes(path) ? current.filter(item => item !== path) : [...current, path])
@@ -224,10 +257,19 @@ export default function Access() {
 
   return <section className="min-w-0 space-y-6">
     <h1 className="text-2xl font-semibold">Access map</h1>
+    {status.data?.rules_valid !== false && reloadControl}
+    {reloadError && <Alert variant="destructive"><AlertDescription>{reloadError}</AlertDescription></Alert>}
+    {report && (report.ok ? <section className="space-y-2 text-sm [overflow-wrap:anywhere]">
+      <p>Rules reloaded.</p>
+      {!report.folders.length && !report.files.length && <p>No access changes.</p>}
+      {report.folders.map(folder => <p key={folder.folder}>{folder.folder}: Read {diff(folder.readers_before, folder.readers_after)}; Add {diff(folder.adders_before, folder.adders_after)}</p>)}
+      {report.files.map(file => <p key={file.file_id}>{file.folder}/{file.name}: {diff(file.readers_before, file.readers_after)}</p>)}
+    </section> : <Alert variant="destructive"><AlertDescription>{report.error}</AlertDescription></Alert>)}
     {status.isError && <Alert variant="destructive"><AlertDescription>{message(status.error)}</AlertDescription></Alert>}
     {status.data && !status.data.rules_valid && <Alert variant="destructive"><AlertDescription>
       <p>Folder rules are invalid. Nobody can read or add files until a valid file loads.</p>
       {status.data.rules_error && <p>{status.data.rules_error}</p>}
+      {reloadControl}
     </AlertDescription></Alert>}
     {map.isError && <Alert variant="destructive"><AlertDescription>{message(map.error)}</AlertDescription></Alert>}
     {map.data && status.data?.rules_valid && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
