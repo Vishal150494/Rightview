@@ -5,13 +5,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import unquote
 
 from anyio import to_thread
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import StrictBool
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -22,6 +23,7 @@ from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError, OllamaModel
 from .reconcile import reconcile
 from .settings import load_settings, session_secret
+from .upload_form import multipart_schema, read_pdf, upload_form, validate_folder
 
 
 logger = logging.getLogger(__name__)
@@ -227,6 +229,60 @@ class AccessMap:
 
 
 @dataclass
+class UploadFolder:
+    folder: str
+    everyone: bool
+    readers: list[str]
+
+
+@dataclass
+class UploadAudience:
+    can_add: bool
+    everyone: bool
+    readers: list[str]
+    rule_folder: str | None
+
+
+@dataclass
+class FileEntry:
+    file_id: int
+    folder: str
+    name: str
+    status: str
+    reason: str | None
+
+
+@dataclass
+class IndexedFile(FileEntry):
+    status: Literal["ready", "unreadable"]
+
+
+@dataclass
+class MoveFileBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    folder: str
+    confirm_everyone: StrictBool = False
+
+
+@dataclass
+class MovedFile(FileEntry):
+    audience: UploadAudience
+    has_override: bool
+
+
+@dataclass
+class ConflictDetail:
+    detail: str
+    code: Literal["exists", "confirm_everyone"] | None = None
+
+
+class UploadConflict(HTTPException):
+    def __init__(self, code, detail):
+        super().__init__(409, detail)
+        self.code = code
+
+
+@dataclass
 class OverrideBody:
     __pydantic_config__ = {"extra": "forbid"}
     grants: list[str]
@@ -351,6 +407,46 @@ def _valid_rules(state):
         raise HTTPException(409, "Folder rules are invalid. Reload a valid file first.")
 
 
+@contextmanager
+def _file_operation(request):
+    with shared_lock:
+        _valid_rules(request.app.state)
+        try:
+            yield
+        except store.FileNameExists:
+            raise UploadConflict("exists", "A file with that name already exists. Use Replace.") from None
+        except store.FileMissing:
+            raise HTTPException(404, "File not found") from None
+        except store.StoreError:
+            raise HTTPException(503, "Catalog unavailable") from None
+        except EmbeddingError:
+            raise HTTPException(503, "PDF indexing is unavailable") from None
+
+
+def _folder_audience(username, folder):
+    rule_folder, grants, readers = access.rule_for(folder, "read")
+    return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder)
+
+
+def _confirm_audience(audience, confirmed):
+    if audience.everyone and not confirmed:
+        raise UploadConflict("confirm_everyone", "Confirm that everyone can read this folder.")
+
+
+def _editable_file(file_id, username):
+    row = store.file_record(file_id)
+    if not access.may_add(username, row["folder"]):
+        raise HTTPException(404, "File not found")
+    return row
+
+
+def _indexed_file(file_id):
+    row = store.file_record(file_id)
+    if row["status"] not in {"ready", "unreadable"}:
+        raise HTTPException(503, "PDF indexing is unavailable")
+    return IndexedFile(file_id, row["folder"], row["name"], row["status"], row["error"])
+
+
 def _admin_store_error(error):
     if isinstance(error, store.FileMissing):
         return HTTPException(404, "File not found")
@@ -381,6 +477,20 @@ def require_admin(user: Identity = Depends(current_user)) -> Identity:
     if "Admin" not in user.roles:
         raise HTTPException(403, "Admin role required")
     return user
+
+
+def require_uploader(request: Request, user: Identity = Depends(current_user)) -> Identity:
+    if "Admin" in user.roles:
+        raise HTTPException(403, "Admin accounts cannot manage uploads")
+    with shared_lock:
+        _valid_rules(request.app.state)
+    return user
+
+
+def require_replace_target(file_id: int, request: Request, user: Identity = Depends(require_uploader)):
+    # Authorize before reading the upload, then recheck under the lock when saving.
+    with _file_operation(request):
+        _editable_file(file_id, user.username)
 
 
 def protect_changes(request: Request):
@@ -444,6 +554,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 access.load_rules(rules_path, users)
                 app.state.rules_valid = True
                 app.state.rules_error = None
+                app.state.max_upload_bytes = settings.max_upload_bytes
                 store.ensure_catalog()
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
@@ -475,6 +586,10 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     async def invalid_input(request, error):
         # FastAPI's default validation details can echo submitted credentials.
         return JSONResponse({"detail": "Invalid request"}, status_code=422)
+
+    @app.exception_handler(UploadConflict)
+    async def upload_conflict(request, error):
+        return JSONResponse({"code": error.code, "detail": error.detail}, status_code=409)
 
     app.post("/api/login")(login)
 
@@ -525,6 +640,86 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
         return answer_stream.response(row_id, user.username, question, personal, embedder, model)
+
+    @app.get("/api/upload/folders")
+    def upload_folders(request: Request, user: Identity = Depends(require_uploader)) -> list[UploadFolder]:
+        with _file_operation(request):
+            folders = []
+            for folder in sorted(access.rule_folders()):
+                audience = _folder_audience(user.username, folder)
+                if audience.can_add:
+                    folders.append(UploadFolder(folder, audience.everyone, audience.readers))
+            return folders
+
+    @app.get("/api/upload/audience")
+    def upload_audience(folder: str, request: Request, user: Identity = Depends(require_uploader)) -> UploadAudience:
+        with _file_operation(request):
+            validate_folder(folder)
+            return _folder_audience(user.username, folder)
+
+    def save_pdf(request, username, folder, name, confirmed, data):
+        with _file_operation(request):
+            audience = _folder_audience(username, folder)
+            if not audience.can_add:
+                raise HTTPException(403, "Adding files to this folder is not allowed")
+            _confirm_audience(audience, confirmed)
+            return _indexed_file(pipeline.add(username, folder, name, data, embedder))
+
+    @app.post("/api/files", status_code=201, openapi_extra=multipart_schema(adding=True),
+              responses={409: {"model": ConflictDetail}})
+    async def upload_file(request: Request, user: Identity = Depends(require_uploader)) -> IndexedFile:
+        async with upload_form(request, adding=True) as (fields, file):
+            folder = fields.get("folder")
+            confirmed = fields.get("confirm_everyone", "false")
+            if not isinstance(folder, str) or confirmed not in ("true", "false"):
+                raise HTTPException(422, "Invalid request")
+            validate_folder(folder)
+            data = await read_pdf(file)
+        return await to_thread.run_sync(save_pdf, request, user.username, folder, file.filename,
+                                        confirmed == "true", data)
+
+    @app.get("/api/files")
+    def list_files(request: Request, user: Identity = Depends(require_uploader)) -> list[FileEntry]:
+        with _file_operation(request):
+            return [FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"])
+                    for row in store.access_files() if access.may_add(user.username, row["folder"])]
+
+    def replace_pdf(request, file_id, username, data):
+        with _file_operation(request):
+            _editable_file(file_id, username)
+            pipeline.replace(username, file_id, data, embedder)
+            return _indexed_file(file_id)
+
+    @app.post("/api/files/{file_id}/replace", openapi_extra=multipart_schema(adding=False),
+              dependencies=[Depends(require_replace_target)])
+    async def replace_file(file_id: int, request: Request, user: Identity = Depends(require_uploader)) -> IndexedFile:
+        async with upload_form(request, adding=False) as (_, file):
+            data = await read_pdf(file)
+        return await to_thread.run_sync(replace_pdf, request, file_id, user.username, data)
+
+    @app.delete("/api/files/{file_id}")
+    def delete_file(file_id: int, request: Request, user: Identity = Depends(require_uploader)) -> dict[str, str]:
+        with _file_operation(request):
+            _editable_file(file_id, user.username)
+            pipeline.delete(user.username, file_id)
+            return {"status": "ok"}
+
+    @app.post("/api/files/{file_id}/move", responses={409: {"model": ConflictDetail}})
+    def move_file(file_id: int, body: MoveFileBody, request: Request,
+                  user: Identity = Depends(require_uploader)) -> MovedFile:
+        with _file_operation(request):
+            row = _editable_file(file_id, user.username)
+            validate_folder(body.folder)
+            if not access.may_move(user.username, row["folder"], body.folder):
+                raise HTTPException(403, "Moving files to this folder is not allowed")
+            audience = _folder_audience(user.username, body.folder)
+            _confirm_audience(audience, body.confirm_everyone)
+            pipeline.move(user.username, file_id, body.folder)
+            moved = _current_access_file(file_id)
+            has_override = moved.override is not None
+            if has_override:
+                audience = UploadAudience(True, "everyone" in moved.override, moved.readers, None)
+            return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], audience, has_override)
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:

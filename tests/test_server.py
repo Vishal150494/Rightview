@@ -44,6 +44,8 @@ def test_startup_and_routes(demo, root):
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
         paths = {"/api/health", "/api/login", "/api/logout", "/api/me", "/api/search", "/api/ask", "/api/ask/stream"}
+        paths.update({"/api/upload/folders", "/api/upload/audience", "/api/files",
+                      "/api/files/{file_id}/replace", "/api/files/{file_id}", "/api/files/{file_id}/move"})
         paths.update({"/api/admin/status", "/api/admin/access-map",
                       "/api/admin/files/{file_id}/override", "/api/admin/files/{file_id}",
                       "/api/admin/rules/reload", "/api/admin/audit", "/api/admin/audit/clear"})
@@ -137,13 +139,18 @@ def test_settings(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     os.environ.pop("RIGHTVIEW_DATA_DIR", None)
     os.environ.pop("RIGHTVIEW_EMBEDDER", None)
-    assert load_settings() == (Path("data"), "ollama")
+    os.environ.pop("RIGHTVIEW_MAX_UPLOAD_MB", None)
+    assert load_settings() == (Path("data"), "ollama", 25 * 1024 * 1024)
     (tmp_path / ".env").write_text(
-        "RIGHTVIEW_DATA_DIR=local\nRIGHTVIEW_EMBEDDER=fake\n", encoding="utf-8"
+        "RIGHTVIEW_DATA_DIR=local\nRIGHTVIEW_EMBEDDER=fake\nRIGHTVIEW_MAX_UPLOAD_MB=2\n", encoding="utf-8"
     )
     os.environ["RIGHTVIEW_DATA_DIR"] = "external"
-    assert load_settings() == (Path("external"), "fake")
+    assert load_settings() == (Path("external"), "fake", 2 * 1024 * 1024)
     assert store.data_dir() == Path("external")
+    for invalid in ("0", "1.5", "large"):
+        os.environ["RIGHTVIEW_MAX_UPLOAD_MB"] = invalid
+        with pytest.raises(ValueError, match="RIGHTVIEW_MAX_UPLOAD_MB"):
+            load_settings()
     os.environ["RIGHTVIEW_EMBEDDER"] = "unknown"
     with pytest.raises(ValueError, match="RIGHTVIEW_EMBEDDER"):
         load_settings()
