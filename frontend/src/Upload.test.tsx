@@ -94,22 +94,27 @@ test('shows the override audience before moving and excludes the current folder'
 })
 
 test('keeps folder structure and reports non-PDF files', async () => {
+  const set = vi.spyOn(FormData.prototype, 'set')
   Object.defineProperty(HTMLInputElement.prototype, 'webkitdirectory', { configurable: true, value: false })
   history.replaceState(null, '', '/upload')
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
     if (url === '/api/health') return Response.json({ status: 'ok' })
     if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files' && init.method === 'POST') return Response.json({ file_id: 9, folder: 'HR/Reviews2026/sub', name: 'b.pdf', status: 'ready', reason: null }, { status: 201 })
     if (url === '/api/files') return Response.json([])
     if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
-  const pdf = new File(['a'], 'a.pdf'); Object.defineProperty(pdf, 'webkitRelativePath', { value: 'Reviews/sub/a.pdf' })
+  const pdf = new File(['a'], 'b.pdf'); Object.defineProperty(pdf, 'webkitRelativePath', { value: 'Reviews2026/sub/b.pdf' })
   const text = new File(['b'], 'b.txt'); Object.defineProperty(text, 'webkitRelativePath', { value: 'Reviews/b.txt' })
   fireEvent.change(await screen.findByLabelText('Choose folder'), { target: { files: [pdf, text] } })
-  expect(await screen.findByText('Who will see files in HR/Reviews/sub: meera')).toBeTruthy()
-  expect(screen.getByText(/b.txt.*Not a PDF, not uploaded/)).toBeTruthy()
+  expect(await screen.findByText('Who will see files in HR/Reviews2026/sub: meera')).toBeTruthy()
+  expect(screen.getByText('b.txt').closest('li')?.textContent).toContain('Not a PDF, not uploaded')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(set).toHaveBeenCalledWith('file', pdf, 'b.pdf'))
+  set.mockRestore()
   delete (HTMLInputElement.prototype as Partial<HTMLInputElement>).webkitdirectory
 })
 
@@ -162,4 +167,27 @@ test('sends everyone confirmation only for files going to everyone-readable fold
   expect(sent[0].get('confirm_everyone')).toBeNull()
   expect(sent[1].get('confirm_everyone')).toBe('true')
   delete (HTMLInputElement.prototype as Partial<HTMLInputElement>).webkitdirectory
+})
+
+
+test('sends the replacement using its filename', async () => {
+  const set = vi.spyOn(FormData.prototype, 'set')
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files') return Response.json([{ file_id: 9, folder: 'HR', name: 'slip.pdf', status: 'ready', reason: null, has_override: false }])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    if (url === '/api/files/9/replace' && init.method === 'POST') return Response.json({ file_id: 9, folder: 'HR', name: 'slip.pdf', status: 'ready', reason: null })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }))
+  const replacement = new File(['pdf'], 'replacement.pdf')
+  fireEvent.change(screen.getByLabelText('Replacement PDF'), { target: { files: [replacement] } })
+  await screen.findByText('Who can see it: meera')
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm replace' }))
+  await waitFor(() => expect(set).toHaveBeenCalledWith('file', replacement, 'replacement.pdf'))
+  set.mockRestore()
 })
