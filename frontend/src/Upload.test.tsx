@@ -1,0 +1,165 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import App from './App'
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+test('shows the audience before uploading', async () => {
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  const picker = await screen.findByLabelText('Choose files')
+  fireEvent.change(picker, { target: { files: [new File(['pdf'], 'a.pdf', { type: 'application/pdf' })] } })
+  expect(await screen.findByText('Who will see files in HR: meera')).toBeTruthy()
+})
+
+
+test('shows recovery instructions and asks before deleting', async () => {
+  history.replaceState(null, '', '/upload')
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files') return Response.json([{ file_id: 9, folder: 'HR', name: 'slip.pdf', status: 'missing', reason: null, has_override: true }])
+    if (url === '/api/files/9' && init.method === 'DELETE') return Response.json({ status: 'ok' })
+    throw new Error(`Unexpected request ${url}`)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  expect(await screen.findByText(/Missing from the store. Replace it to restore it/)).toBeTruthy()
+  expect(screen.getByText('Access set by admin')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(screen.getByText('Delete slip.pdf?')).toBeTruthy()
+  expect(request.mock.calls.some(([url]) => url === '/api/files/9')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+  await screen.findByText('My files')
+})
+
+test('requires confirmation and uploads one file at a time', async () => {
+  history.replaceState(null, '', '/upload')
+  let finish!: (value: Response) => void
+  const requests: FormData[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'Policies', everyone: true, readers: ['meera'] }])
+    if (url === '/api/files' && init.method === 'GET') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: true, readers: ['meera'], rule_folder: 'Policies', override: false })
+    if (url === '/api/files' && init.method === 'POST') {
+      requests.push(init.body as FormData)
+      if (requests.length === 1) return new Promise<Response>(resolve => { finish = resolve })
+      return Response.json({ file_id: 2, folder: 'Policies', name: 'b.pdf', status: 'unreadable', reason: 'not a readable PDF' }, { status: 201 })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Choose files'), { target: { files: [new File(['a'], 'a.pdf'), new File(['b'], 'b.pdf')] } })
+  const confirm = await screen.findByLabelText('I understand everyone in the company can read files in Policies')
+  expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(confirm)
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(requests).toHaveLength(1))
+  expect(requests[0].get('confirm_everyone')).toBe('true')
+  expect((requests[0].get('file') as File).name).toBe('a.pdf')
+  finish(Response.json({ file_id: 1, folder: 'Policies', name: 'a.pdf', status: 'ready', reason: null }, { status: 201 }))
+  await screen.findByText(/Saved but unreadable: not a readable PDF/)
+  expect(requests).toHaveLength(2)
+  expect((requests[1].get('file') as File).name).toBe('b.pdf')
+  expect(await screen.findByText('1 ready, 1 unreadable, 0 not uploaded')).toBeTruthy()
+})
+
+test('shows the override audience before moving and excludes the current folder', async () => {
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }, { folder: 'Policies', everyone: true, readers: ['meera'] }])
+    if (url === '/api/files') return Response.json([{ file_id: 9, folder: 'HR', name: 'slip.pdf', status: 'changed', reason: null, has_override: true }])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: null, override: true })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  expect(await screen.findByText(/Changed outside Rightview. Replace it to restore it/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+  expect(await screen.findByText('Access is set by admin for this file. It stays: meera')).toBeTruthy()
+  const dialog = screen.getByRole('dialog')
+  expect(Array.from(dialog.querySelectorAll('option')).map(x => x.value)).toEqual(['Policies'])
+})
+
+test('keeps folder structure and reports non-PDF files', async () => {
+  Object.defineProperty(HTMLInputElement.prototype, 'webkitdirectory', { configurable: true, value: false })
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  const pdf = new File(['a'], 'a.pdf'); Object.defineProperty(pdf, 'webkitRelativePath', { value: 'Reviews/sub/a.pdf' })
+  const text = new File(['b'], 'b.txt'); Object.defineProperty(text, 'webkitRelativePath', { value: 'Reviews/b.txt' })
+  fireEvent.change(await screen.findByLabelText('Choose folder'), { target: { files: [pdf, text] } })
+  expect(await screen.findByText('Who will see files in HR/Reviews/sub: meera')).toBeTruthy()
+  expect(screen.getByText(/b.txt.*Not a PDF, not uploaded/)).toBeTruthy()
+  delete (HTMLInputElement.prototype as Partial<HTMLInputElement>).webkitdirectory
+})
+
+test('offers replace when the server reports an existing file', async () => {
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files' && init.method === 'GET') return Response.json([{ file_id: 9, folder: 'HR', name: 'a.pdf', status: 'ready', reason: null, has_override: false }])
+    if (url === '/api/files' && init.method === 'POST') return Response.json({ code: 'exists', detail: 'A file with that name already exists. Use Replace.' }, { status: 409 })
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Choose files'), { target: { files: [new File(['a'], 'a.pdf')] } })
+  await screen.findByText('Who will see files in HR: meera')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  const message = await screen.findByText(/A file with this name already exists in HR/)
+  expect(message.querySelector('button')?.textContent).toBe('Replace')
+})
+
+test('sends everyone confirmation only for files going to everyone-readable folders', async () => {
+  Object.defineProperty(HTMLInputElement.prototype, 'webkitdirectory', { configurable: true, value: false })
+  history.replaceState(null, '', '/upload')
+  const sent: FormData[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files' && init.method === 'GET') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) {
+      const folder = new URL(url, location.origin).searchParams.get('folder')!
+      const everyone = folder.endsWith('/Policies')
+      return Response.json({ can_add: true, everyone, readers: ['meera'], rule_folder: folder, override: false })
+    }
+    if (url === '/api/files' && init.method === 'POST') {
+      sent.push(init.body as FormData)
+      return Response.json({ file_id: sent.length, folder: sent.at(-1)!.get('folder'), name: 'a.pdf', status: 'ready', reason: null }, { status: 201 })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  const first = new File(['a'], 'a.pdf'); Object.defineProperty(first, 'webkitRelativePath', { value: 'Batch/Private/a.pdf' })
+  const second = new File(['b'], 'b.pdf'); Object.defineProperty(second, 'webkitRelativePath', { value: 'Batch/Policies/b.pdf' })
+  fireEvent.change(await screen.findByLabelText('Choose folder'), { target: { files: [first, second] } })
+  fireEvent.click(await screen.findByLabelText('I understand everyone in the company can read files in HR/Batch/Policies'))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent).toHaveLength(2))
+  expect(sent[0].get('confirm_everyone')).toBeNull()
+  expect(sent[1].get('confirm_everyone')).toBe('true')
+  delete (HTMLInputElement.prototype as Partial<HTMLInputElement>).webkitdirectory
+})

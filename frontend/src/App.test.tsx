@@ -9,7 +9,7 @@ const ok = () => Response.json({ status: 'ok' })
 function start(me: Response, path = '/') {
   history.replaceState(null, '', path)
   const request = vi.fn().mockResolvedValueOnce(me)
-  vi.stubGlobal('fetch', request)
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => url === '/api/upload/folders' ? Promise.resolve(Response.json([])) : request(url, init))
   render(<App />)
   return request
 }
@@ -24,6 +24,7 @@ test('password visibility toggles and resets after login', async () => {
   const password = await screen.findByLabelText('Password') as HTMLInputElement
   const show = screen.getByRole('button', { name: 'Show password' })
   expect(password.type).toBe('password')
+  expect(show.querySelector('svg')).not.toBeNull()
   fireEvent.click(show)
   expect(password.type).toBe('text')
   expect(screen.getByRole('button', { name: 'Hide password' }).getAttribute('aria-pressed')).toBe('true')
@@ -127,4 +128,31 @@ test('unknown protected page links home', async () => {
   start(Response.json(identity), '/missing').mockResolvedValueOnce(ok())
   await screen.findByText('Page not found')
   expect(screen.getByRole('link', { name: 'Back home' }).getAttribute('href')).toBe('/')
+})
+
+test.each([
+  ['meera', ['HR'], [{ folder: 'HR', everyone: false, readers: ['meera'] }], true],
+  ['rohan', ['Employee'], [], false],
+  ['admin', ['Admin'], [], false],
+] as const)('shows upload navigation according to available folders for %s', async (username, roles, folders, visible) => {
+  history.replaceState(null, '', '/')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username, roles, csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json(folders)
+    if (url === '/api/admin/status') return Response.json({ rules_valid: true, counts: {}, files: [] })
+    if (url === '/api/admin/access-map') return Response.json({ users: [], folders: [], files: [] })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  await screen.findByText(username)
+  if (visible) expect(await screen.findByRole('link', { name: 'Upload' })).toBeTruthy()
+  else { await screen.findByText(/Server status:/); expect(screen.queryByRole('link', { name: 'Upload' })).toBeNull() }
+})
+
+test('users with no add folders see page not found at upload', async () => {
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/me' ? Response.json({ username: 'rohan', roles: ['Employee'], csrf_token: crypto.randomUUID() }) : url === '/api/upload/folders' ? Response.json([]) : Response.json({ status: 'ok' })))
+  render(<App />)
+  expect(await screen.findByText('Page not found')).toBeTruthy()
 })

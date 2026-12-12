@@ -524,6 +524,8 @@ export interface components {
             file_id: number;
             /** Folder */
             folder: string;
+            /** Has Override */
+            has_override: boolean;
             /** Name */
             name: string;
             /** Reason */
@@ -673,6 +675,8 @@ export interface components {
             can_add: boolean;
             /** Everyone */
             everyone: boolean;
+            /** Override */
+            override: boolean;
             /** Readers */
             readers: string[];
             /** Rule Folder */
@@ -1305,6 +1309,7 @@ export interface operations {
         parameters: {
             query: {
                 folder: string;
+                file_id?: number | null;
             };
             header?: never;
             path?: never;
