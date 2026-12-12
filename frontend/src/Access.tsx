@@ -11,6 +11,12 @@ type AccessFolder = components['schemas']['AccessFolder']
 type FileRef = Pick<AccessFile, 'file_id' | 'folder' | 'name'>
 type FolderNode = { path: string, name: string, folder?: AccessFolder, children: FolderNode[] }
 
+function plain(grant: string) {
+  return grant === 'everyone' ? 'Everyone' : grant.replace(/^(role|user):/, '')
+}
+
+function grants(values: string[]) { return values.map(plain).join(', ') || 'Nobody' }
+
 function folderTree(folders: AccessFolder[]) {
   const roots: FolderNode[] = []
   const byPath = new Map<string, FolderNode>()
@@ -85,6 +91,7 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
   const [confirmHide, setConfirmHide] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [readersNow, setReadersNow] = useState<string[] | null>(null)
   const choices = [
     'everyone', 'role:Employee', 'role:HR', 'role:Finance', 'role:Management',
     ...users.filter(user => !user.roles.includes('Admin')).map(user => `user:${user.username}`),
@@ -100,11 +107,13 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
     setNotice('')
     try {
       if (method === 'PUT') {
-        await api(cache, '/api/admin/files/{file_id}/override', 'PUT', { file_id: file.file_id }, { grants })
+        const result = await api(cache, '/api/admin/files/{file_id}/override', 'PUT', { file_id: file.file_id }, { grants })
+        setReadersNow(result.readers)
         setTicks(grants)
         setNotice('Override saved')
       } else {
-        await api(cache, '/api/admin/files/{file_id}/override', 'DELETE', { file_id: file.file_id })
+        const result = await api(cache, '/api/admin/files/{file_id}/override', 'DELETE', { file_id: file.file_id })
+        setReadersNow(result.readers)
         setTicks([])
         setNotice('Override removed')
       }
@@ -123,19 +132,23 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
     <p className="text-sm">Readers: <span>{file.readers.length ? file.readers.join(', ') : 'Nobody'}</span></p>
     <p className="text-sm">{file.override === null
       ? `Folder rule: ${folder?.read_from ?? 'none'}`
-      : `Override: ${file.override.length ? file.override.join(', ') : 'Nobody'}`}</p>
+      : `Override: ${grants(file.override)}`}</p>
+    {readersNow && <p className="text-sm">Readers now: {readersNow.join(', ') || 'Nobody'}</p>}
     <fieldset disabled={busy} className="space-y-3">
-      <legend className="font-medium">Read override</legend>
+      <legend className="font-medium">Override for this file only (optional)</legend>
+      <p className="text-sm">Without an override, this file follows the folder rule: {grants(folder?.read_grants ?? [])} can read.</p>
       <div className="grid gap-2 sm:grid-cols-2">
         {choices.map(grant => <label key={grant} className="flex min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
-          <input type="checkbox" checked={ticks.includes(grant)} onChange={() => toggle(grant)} />{grant}
+          <input type="checkbox" checked={ticks.includes(grant)} onChange={() => toggle(grant)} />{plain(grant)}
         </label>)}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy} onClick={() => void change('PUT')}>Save override</Button>
+        <Button disabled={busy || (!ticks.length && file.override === null)} onClick={() => void change(ticks.length ? 'PUT' : 'DELETE')}>
+          {ticks.length ? 'Save override' : 'Use folder rule instead'}
+        </Button>
         <Button variant="outline" disabled={busy} onClick={() => setConfirmHide(true)}>Hide from everyone</Button>
-        {file.override !== null && <Button variant="outline" disabled={busy} onClick={() => void change('DELETE')}>Remove override</Button>}
       </div>
+      {!ticks.length && file.override === null && <p className="text-sm">No override is set</p>}
       {confirmHide && <div className="space-y-2 rounded-lg border border-red-300 p-3 text-sm">
         <p>Nobody will be able to read this file, including its owner.</p>
         <div className="flex flex-wrap gap-2">
@@ -167,12 +180,8 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
       {hasOverride && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
     </button>
     {open && <div className="min-w-0 space-y-2 pl-3 sm:pl-5">
-      {node.folder?.read_from === null || !node.folder
-        ? <p className="text-xs text-neutral-600">No rule: nobody can read or add</p>
-        : <div className="space-y-1 text-xs text-neutral-600 [overflow-wrap:anywhere]">
-          <p>Read: {node.folder.read_grants.join(', ') || 'Nobody'} (from {node.folder.read_from})</p>
-          <p>Add: {node.folder.add_grants.join(', ') || 'Nobody'} (from {node.folder.add_from ?? 'none'})</p>
-        </div>}
+      {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) &&
+        <p className="text-xs text-neutral-600 [overflow-wrap:anywhere]">Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.</p>}
       {files.map(file => <button key={file.file_id} type="button" aria-label={file.name}
         onClick={() => select(file.file_id)}
         className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100 focus-visible:outline-2">
@@ -228,11 +237,6 @@ export default function Access() {
     }
   }
 
-  function diff(before: string[], after: string[]) {
-    return [...after.filter(name => !before.includes(name)).map(name => `+${name}`),
-      ...before.filter(name => !after.includes(name)).map(name => `−${name}`)].join(' ') || 'No changes'
-  }
-
   const reloadControl = <div className="space-y-2">
     {!reloadConfirm ? <Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(true)}>Reload rules</Button> : <>
       <p>Reload the folder rules from the settings file? If the file has an error, nobody can read or add files until it's fixed.</p>
@@ -262,8 +266,24 @@ export default function Access() {
     {report && (report.ok ? <section className="space-y-2 text-sm [overflow-wrap:anywhere]">
       <p>Rules reloaded.</p>
       {!report.folders.length && !report.files.length && <p>No access changes.</p>}
-      {report.folders.map(folder => <p key={folder.folder}>{folder.folder}: Read {diff(folder.readers_before, folder.readers_after)}; Add {diff(folder.adders_before, folder.adders_after)}</p>)}
-      {report.files.map(file => <p key={file.file_id}>{file.folder}/{file.name}: {diff(file.readers_before, file.readers_after)}</p>)}
+      {!!(report.folders.length || report.files.length) && <p>{report.folders.length} {report.folders.length === 1 ? 'folder' : 'folders'} changed.</p>}
+      {[...new Set([...report.folders.map(folder => folder.folder), ...report.files.map(file => file.folder)])].sort((a, b) => a.localeCompare(b)).map(path => {
+        const folder = report.folders.find(item => item.folder === path)
+        const files = report.files.filter(file => file.folder === path)
+        const gainedRead = folder?.readers_after.filter(name => !folder.readers_before.includes(name)) ?? []
+        const lostRead = folder?.readers_before.filter(name => !folder.readers_after.includes(name)) ?? []
+        const gainedAdd = folder?.adders_after.filter(name => !folder.adders_before.includes(name)) ?? []
+        const lostAdd = folder?.adders_before.filter(name => !folder.adders_after.includes(name)) ?? []
+        const summary = [[gainedRead, 'gained read'], [lostRead, 'lost read'], [gainedAdd, 'gained add'], [lostAdd, 'lost add']] as const
+        return <details key={path} className="min-w-0 rounded border p-2 [overflow-wrap:anywhere]">
+          <summary className="flex min-h-11 cursor-pointer items-center">{path}: {summary.filter(([names]) => names.length).map(([names, action]) => `${names.length} ${action} access`).join(', ') || 'Files affected'}</summary>
+          {!!gainedRead.length && <p>Can now read: {gainedRead.join(', ')}</p>}
+          {!!lostRead.length && <p>Can no longer read: {lostRead.join(', ')}</p>}
+          {!!gainedAdd.length && <p>Can now add: {gainedAdd.join(', ')}</p>}
+          {!!lostAdd.length && <p>Can no longer add: {lostAdd.join(', ')}</p>}
+          <p>Files affected ({files.length}): {files.map(file => file.name).join(', ') || 'None'}</p>
+        </details>
+      })}
     </section> : <Alert variant="destructive"><AlertDescription>{report.error}</AlertDescription></Alert>)}
     {status.isError && <Alert variant="destructive"><AlertDescription>{message(status.error)}</AlertDescription></Alert>}
     {status.data && !status.data.rules_valid && <Alert variant="destructive"><AlertDescription>
