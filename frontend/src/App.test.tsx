@@ -19,6 +19,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('password visibility toggles and resets after login', async () => {
+  start(denied()).mockResolvedValueOnce(denied())
+  const password = await screen.findByLabelText('Password') as HTMLInputElement
+  const show = screen.getByRole('button', { name: 'Show password' })
+  expect(password.type).toBe('password')
+  fireEvent.click(show)
+  expect(password.type).toBe('text')
+  expect(screen.getByRole('button', { name: 'Hide password' }).getAttribute('aria-pressed')).toBe('true')
+  await submit()
+  await screen.findByRole('alert')
+  expect(password.type).toBe('password')
+})
+
 async function submit() {
   fireEvent.change(await screen.findByLabelText('Username'), { target: { value: identity.username } })
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })

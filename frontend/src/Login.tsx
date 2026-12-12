@@ -11,10 +11,12 @@ export default function Login() {
   const cache = useQueryClient()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return
+    setShowPassword(false)
     const form = new FormData(event.currentTarget)
     setPending(true)
     setError('')
@@ -58,16 +60,22 @@ export default function Login() {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="password">Password</Label>
+              <div className="relative">
               <Input
                 id="password"
                 name="password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
+                className="pr-16"
                 autoComplete="current-password"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 required
               />
+              <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}
+                className="absolute right-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-sm"
+                onClick={() => setShowPassword(value => !value)}>{showPassword ? 'Hide' : 'Show'}</button>
+              </div>
             </div>
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
             <Button type="submit" disabled={pending} className="h-11">Log in</Button>

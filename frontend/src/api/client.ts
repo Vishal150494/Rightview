@@ -15,19 +15,33 @@ export class ApiError extends Error {
   }
 }
 
-type Operation<P extends keyof paths> = NonNullable<paths[P]['get'] | paths[P]['post']>
-type Options<P extends keyof paths> = paths[P]['get'] extends undefined
-  ? Operation<P> extends { requestBody: { content: { 'application/json': infer Body } } }
-    ? [method: 'POST', body: Body, signal?: AbortSignal]
-    : [method: 'POST', body?: undefined, signal?: AbortSignal]
-  : [method?: 'GET', body?: undefined, signal?: AbortSignal]
-type Result<P extends keyof paths> = Operation<P>['responses'][200]['content'] extends
-  { 'application/json': infer Data } ? Data : Response
+type Method = 'get' | 'post' | 'put' | 'delete'
+type Available<P extends keyof paths> = { [M in Method]: paths[P][M] extends undefined ? never : M }[Method]
+type Operation<P extends keyof paths, M extends Available<P>> = NonNullable<paths[P][M]>
+type PathArgs<O> = O extends { parameters: { path: infer Params } } ? [params: Params] : []
+type BodyArgs<O> = O extends { requestBody: { content: { 'application/json': infer Body } } }
+  ? [body: Body, signal?: AbortSignal] : [body?: undefined, signal?: AbortSignal]
+type Options<P extends keyof paths> = {
+  [M in Available<P>]: M extends 'get'
+    ? [method?: 'GET', query?: Operation<P, M> extends { parameters: { query?: infer Q } } ? Q : undefined, signal?: AbortSignal]
+    : [method: Uppercase<M>, ...PathArgs<Operation<P, M>>, ...BodyArgs<Operation<P, M>>]
+}[Available<P>]
+type JsonResult<O> = O extends { responses: { 200: { content: { 'application/json': infer Data } } } } ? Data : Response
+type Result<P extends keyof paths> = JsonResult<Operation<P, Available<P>>>
 
 export async function api<P extends keyof paths>(
   cache: QueryClient, path: P, ...options: Options<P>
 ): Promise<Result<P>> {
-  const [method = 'GET', body, signal] = options
+  const [method = 'GET', first, second, third] = options
+  const templated = path.includes('{file_id}')
+  let url: string = templated ? path.replace('{file_id}', String((first as { file_id: number }).file_id)) : path
+  if (method === 'GET' && first) {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(first)) if (value != null) params.set(key, String(value))
+    url += `?${params}`
+  }
+  const body = method === 'GET' ? undefined : templated ? second : first
+  const signal = (templated ? third : second) as AbortSignal | undefined
   const headers = new Headers()
   const identity = cache.getQueryData<Identity | null>(sessionKey)
   if (method !== 'GET' && path !== '/api/login') {
@@ -35,8 +49,8 @@ export async function api<P extends keyof paths>(
     headers.set('X-CSRF-Token', identity.csrf_token)
   }
   if (body !== undefined) headers.set('Content-Type', 'application/json')
-  const response = await fetch(path, {
-    method, credentials: 'same-origin', headers, body: JSON.stringify(body), signal,
+  const response = await fetch(url, {
+    method, credentials: 'same-origin', headers, body: body === undefined ? undefined : JSON.stringify(body), signal,
   })
   if (!response.ok) {
     if (response.status === 401 && cache.getQueryData(sessionKey) === identity) {
