@@ -77,6 +77,10 @@ class FileMissing(StoreError):
     pass
 
 
+class FileNameExists(StoreError):
+    pass
+
+
 class OverrideMissing(StoreError):
     pass
 
@@ -205,7 +209,8 @@ def _require_available(db, folder, name):
     existing = db.execute(
         "SELECT 1 FROM files WHERE folder = ? AND name = ?", (folder, name)
     ).fetchone()
-    _require(existing is None)
+    if existing is not None:
+        raise FileNameExists("File operation refused")
 
 
 def _write_temp(path, data):
@@ -470,7 +475,7 @@ def file_statuses():
 def access_files():
     with _catalog() as (db, _):
         rows = db.execute(
-            """SELECT files.id AS file_id, folder, name, status, overrides.grants AS override
+            """SELECT files.id AS file_id, folder, name, status, error, overrides.grants AS override
                FROM files LEFT JOIN overrides ON overrides.file_id = files.id ORDER BY files.id"""
         ).fetchall()
         return [dict(row) | {"override": json.loads(row["override"]) if row["override"] is not None else None}

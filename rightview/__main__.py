@@ -33,6 +33,8 @@ def _settings_hint(error):
         return "Set RIGHTVIEW_SESSION_SECRET to at least 32 characters in .env in the project folder."
     if str(error).startswith("RIGHTVIEW_EMBEDDER"):
         return "Set RIGHTVIEW_EMBEDDER to ollama or fake in .env."
+    if str(error).startswith("RIGHTVIEW_MAX_UPLOAD_MB"):
+        return str(error)
     if str(error).startswith("No user accounts"):
         return "No user accounts. For the demo only, run python -m scripts.setup_demo."
     return "Check config/folder_rules.yaml and the accounts. Run from the project folder containing .env."
