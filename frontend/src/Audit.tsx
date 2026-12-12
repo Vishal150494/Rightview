@@ -17,19 +17,23 @@ function details(entry: Entry) {
   if (!d) return ''
   if (entry.action === 'override_set') return `${list(d.before)} → ${list(d.after)}`
   if (entry.action === 'override_remove') return `removed ${list(d.before)}`
-  if (entry.action === 'rules_reload') return d.ok ? `ok, ${Array.isArray(d.folders) ? d.folders.length : 0} folders and ${Array.isArray(d.files) ? d.files.length : 0} files changed` : 'failed'
+  if (entry.action === 'rules_reload') {
+    const folders = Array.isArray(d.folders) ? d.folders.length : 0
+    const files = Array.isArray(d.files) ? d.files.length : 0
+    return d.ok ? `ok, ${folders} ${folders === 1 ? 'folder' : 'folders'} and ${files} ${files === 1 ? 'file' : 'files'} changed` : 'failed'
+  }
   if (entry.action === 'audit_clear') return `deleted ${d.deleted} entries up to #${d.up_to_id}`
   if ((entry.action === 'remove' || entry.action === 'delete') && 'override' in d) return `override was ${list(d.override)}`
   return JSON.stringify(d)
 }
 
 function values(entry: Entry) {
-  return [new Date(entry.occurred_at).toLocaleString(), entry.username, entry.action,
+  return [String(entry.id), new Date(entry.occurred_at).toLocaleString(), entry.username, entry.action,
     entry.name ? `${entry.folder}/${entry.name}${entry.new_folder ? ` → ${entry.new_folder}` : ''}` : '',
     entry.action === 'question' ? entry.question ?? '' : '', entry.outcome ?? '',
     entry.sent_files?.map(file => file.name).join(', ') ?? '', entry.cited_files?.map(file => file.name).join(', ') ?? '', details(entry)]
 }
-const headings = ['Time', 'User', 'Action', 'File', 'Question', 'Outcome', 'Sent', 'Cited', 'Details']
+const headings = ['#', 'Time', 'User', 'Action', 'File', 'Question', 'Outcome', 'Sent', 'Cited', 'Details']
 
 export default function Audit() {
   const cache = useQueryClient()
@@ -79,10 +83,11 @@ export default function Audit() {
     </div>
     {(page.isError || error) && <Alert variant="destructive"><AlertDescription>{error || queryError}</AlertDescription></Alert>}
     {notice && <p role="status">{notice}</p>}
-    {newest != null && <div className="space-y-2"><Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log up to #{newest}</Button>
-      {confirm && <div className="space-y-2"><p>Delete all entries up to #{newest}, except questions still being answered? This can't be undone.</p><div className="flex gap-2"><Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => void clear()}>Confirm clear</Button></div></div>}</div>}
-    <div className="hidden overflow-x-auto md:block"><table className="w-full table-fixed text-left text-sm"><thead><tr>{headings.map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{entries.map(entry => <tr key={entry.id} className="border-t align-top">{values(entry).map((value, i) => <td key={headings[i]} className="p-2 [overflow-wrap:anywhere]">{value}</td>)}</tr>)}</tbody></table></div>
-    <div className="space-y-3 md:hidden">{entries.map(entry => <article key={entry.id} className="space-y-1 rounded border bg-white p-3 text-sm">{values(entry).map((value, i) => value && <p key={headings[i]}><strong>{headings[i]}: </strong><span>{value}</span></p>)}</article>)}</div>
+    {newest != null && <div className="space-y-2"><Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log</Button>
+      {confirm && <div className="space-y-2"><p>Delete the whole log up to the newest entry shown, except questions still being answered? This can't be undone.</p><div className="flex gap-2"><Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => void clear()}>Confirm clear</Button></div></div>}</div>}
+    {page.data && !entries.length && <p>{action || username ? 'No results found.' : 'No audit entries yet.'}</p>}
+    {!!entries.length && <><div className="hidden overflow-x-auto md:block"><table className="w-full table-fixed text-left text-sm"><thead><tr>{headings.map(h => <th key={h} className={h === '#' ? 'w-12 p-2' : 'p-2'}>{h}</th>)}</tr></thead><tbody>{entries.map(entry => <tr key={entry.id} className="border-t align-top">{values(entry).map((value, i) => <td key={headings[i]} className="p-2 [overflow-wrap:anywhere]">{value}</td>)}</tr>)}</tbody></table></div>
+    <div className="space-y-3 md:hidden">{entries.map(entry => <article key={entry.id} className="space-y-1 rounded border bg-white p-3 text-sm">{values(entry).map((value, i) => value && <p key={headings[i]}><strong>{headings[i]}: </strong><span>{value}</span></p>)}</article>)}</div></>}
     {cursor != null && <Button variant="outline" disabled={busy} onClick={() => void loadOlder()}>Load older</Button>}
   </section>
 }
