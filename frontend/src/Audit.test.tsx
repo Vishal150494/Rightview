@@ -1,9 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { components } from './api/schema'
 import App from './App'
 
 const identity = { username: 'admin', roles: ['Admin'], csrf_token: crypto.randomUUID() }
-const entry = { id: 12, occurred_at: '2026-12-11T00:00:00Z', username: 'admin', action: 'question', folder: null, name: null, new_folder: null, question: '<img src=x>', outcome: 'answered', sent_files: [], cited_files: [], details: null }
+const entry: components['schemas']['AuditEntry'] = { id: 12, occurred_at: '2026-12-11T00:00:00Z', username: 'admin', action: 'question', folder: null, name: null, new_folder: null, question: '<img src=x>', outcome: 'answered', sent_files: [], cited_files: [], details: null, file_id: null, personal: null, scope_file_count: null, excluded_chunk_count: null, below_floor_count: null }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -77,7 +78,7 @@ test('renders audit action details', async () => {
     return Response.json({ entries: rows, next_before: null })
   })
   render(<App />)
-  for (const text of ['folder rule → role:HR', 'removed role:HR', 'ok, 2 folders and 3 files changed', 'failed', 'deleted 3 entries up to #7', 'override was everyone', 'override was Nobody', 'HR/a.pdf → Finance', '{"custom":"value"}']) {
+  for (const text of ['folder rule → HR', 'removed HR', 'ok, 2 folders and 3 files changed', 'failed', 'deleted 3 entries up to #7', 'override was Everyone', 'override was Nobody', 'HR/a.pdf → Finance', '{"custom":"value"}']) {
     expect((await screen.findAllByText(text)).length).toBeGreaterThan(0)
   }
 })

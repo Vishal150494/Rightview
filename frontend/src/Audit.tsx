@@ -9,7 +9,7 @@ type Entry = components['schemas']['AuditEntry']
 const actions = ['question', 'add', 'replace', 'delete', 'move', 'remove', 'override_set', 'override_remove', 'rules_reload', 'audit_clear']
 
 function list(value: unknown) {
-  return Array.isArray(value) ? value.join(', ') || 'Nobody' : value === null ? 'folder rule' : String(value ?? '')
+  return Array.isArray(value) ? value.map(item => typeof item === 'string' ? item === 'everyone' ? 'Everyone' : item.replace(/^(role|user):/, '') : String(item)).join(', ') || 'Nobody' : value === null ? 'folder rule' : String(value ?? '')
 }
 
 function details(entry: Entry) {
