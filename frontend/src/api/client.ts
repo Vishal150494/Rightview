@@ -7,11 +7,13 @@ export const sessionKey = ['identity'] as const
 export class ApiError extends Error {
   status: number
   detail: string
+  code?: string
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, code?: string) {
     super(detail)
     this.status = status
     this.detail = detail
+    this.code = code
   }
 }
 
@@ -57,7 +59,7 @@ export async function api<P extends keyof paths>(
       cache.setQueryData(sessionKey, null)
     }
     const error = await response.json().catch(() => null)
-    throw new ApiError(response.status, typeof error?.detail === 'string' ? error.detail : 'Request failed')
+    throw new ApiError(response.status, typeof error?.detail === 'string' ? error.detail : 'Request failed', typeof error?.code === 'string' ? error.code : undefined)
   }
   return path === '/api/ask/stream' ? response as Result<P> : response.json()
 }
@@ -69,4 +71,16 @@ export async function getHealth(cache: QueryClient) {
     throw new Error('Invalid health response')
   }
   return body.status
+}
+
+export async function upload(cache: QueryClient, path: '/api/files' | '/api/files/{file_id}/replace', form: FormData, file_id?: number) {
+  const identity = cache.getQueryData<Identity | null>(sessionKey)
+  if (!identity) throw new ApiError(401, 'Login required')
+  const response = await fetch(path.replace('{file_id}', String(file_id)), { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': identity.csrf_token }, body: form })
+  if (!response.ok) {
+    if (response.status === 401 && cache.getQueryData(sessionKey) === identity) cache.setQueryData(sessionKey, null)
+    const error = await response.json().catch(() => null)
+    throw new ApiError(response.status, typeof error?.detail === 'string' ? error.detail : 'Request failed', typeof error?.code === 'string' ? error.code : undefined)
+  }
+  return response.json() as Promise<components['schemas']['IndexedFile']>
 }

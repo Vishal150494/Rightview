@@ -8,15 +8,19 @@ afterEach(() => {
 })
 
 const source = { folder: 'Policies', name: 'Leave.pdf', page: 2, file_id: 1 }
+const asks = (request: ReturnType<typeof vi.fn>) => request.mock.calls.filter(call => call[0] === '/api/ask/stream')
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 
 async function start(failure?: Response) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
   const body = new ReadableStream<Uint8Array>({ start(c) { stream = c } })
   const identity = { username: 'demo', roles: [], csrf_token: crypto.randomUUID() }
-  const request = vi.fn().mockResolvedValueOnce(Response.json(identity))
-    .mockResolvedValueOnce(Response.json({ status: 'ok' }))
-    .mockResolvedValueOnce(failure ?? new Response(body))
+  // Answer by URL: the header also asks /api/upload/folders, and its timing is not part of these tests.
+  const request = vi.fn((url: string) => Promise.resolve(
+    url === '/api/me' ? Response.json(identity)
+      : url === '/api/health' ? Response.json({ status: 'ok' })
+        : url === '/api/upload/folders' ? Response.json([])
+          : failure ?? new Response(body)))
   vi.stubGlobal('fetch', request)
   history.replaceState(null, '', '/')
   const view = render(<App />)
@@ -35,9 +39,9 @@ test('Enter sends only the question with CSRF and final replaces the draft as pl
   expect(button('Send').disabled).toBe(true)
   type('Leave?')
   fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
-  expect(request).toHaveBeenCalledTimes(2)
+  expect(asks(request)).toHaveLength(0)
   fireEvent.keyDown(input, { key: 'Enter' })
-  const [path, options] = request.mock.calls[2]
+  const [path, options] = asks(request)[0]
   expect(path).toBe('/api/ask/stream')
   expect(options.method).toBe('POST')
   expect(JSON.parse(options.body)).toEqual({ question: 'Leave?' })
@@ -91,7 +95,7 @@ test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async
   await screen.findByText('Draft')
   if (action === 'unmount') view.unmount()
   else fireEvent.click(button(action))
-  expect(request.mock.calls[2][1].signal.aborted).toBe(true)
+  expect(asks(request)[0][1].signal.aborted).toBe(true)
   if (action === 'Stop') {
     expect(screen.getByText('Stopped (not a final answer)')).toBeDefined()
     expect(screen.getByText('Draft')).toBeDefined()

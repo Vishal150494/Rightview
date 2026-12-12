@@ -74,11 +74,11 @@ def test_s3_upload_and_audience(upload_client):
     assert folders["Policies"] == {"folder": "Policies", "everyone": True,
                                     "readers": ["ananya", "finance_user", "meera", "rohan"]}
     expected = {"can_add": True, "everyone": False, "readers": ["meera", "rohan"],
-                "rule_folder": PAYSLIPS}
+                "rule_folder": PAYSLIPS, "override": False}
     assert audience(client, PAYSLIPS).json() == expected
     assert audience(client, PAYSLIPS + "/November").json() == expected
     assert audience(client, "Unmapped").json() == {
-        "can_add": False, "everyone": False, "readers": [], "rule_folder": None}
+        "can_add": False, "everyone": False, "readers": [], "rule_folder": None, "override": False}
 
     result = add(client)
     file_id = result["file_id"]
@@ -133,7 +133,7 @@ def test_everyone_confirmation_and_move(upload_client):
     assert result.status_code == 200
     assert result.json()["folder"] == "Policies" and result.json()["has_override"] is False
     assert result.json()["audience"] == {"can_add": True, "everyone": True, "rule_folder": "Policies",
-                                         "readers": ["ananya", "finance_user", "meera", "rohan"]}
+                                         "readers": ["ananya", "finance_user", "meera", "rohan"], "override": False}
     sign_in(client, "ananya")
     assert found(client, file_id, "Velvet comet marks the uploaded slip")
     sign_in(client, "meera")
@@ -151,12 +151,13 @@ def test_move_preserves_override_and_reports_effective_readers(upload_client):
     response = client.put(f"/api/admin/files/{file_id}/override", json={"grants": ["role:HR"]})
     assert response.status_code == 200
     sign_in(client, "meera")
-    refused = move(client, file_id, "Policies")
-    assert refused.status_code == 409 and refused.json()["code"] == "confirm_everyone"
-    response = move(client, file_id, "Policies", confirm=True)
+    before = client.get("/api/upload/audience", params={"folder": "Policies", "file_id": file_id})
+    assert before.json() == {"can_add": True, "everyone": False, "readers": ["meera"], "rule_folder": None, "override": True}
+    assert next(row for row in client.get("/api/files").json() if row["file_id"] == file_id)["has_override"] is True
+    response = move(client, file_id, "Policies")
     assert response.status_code == 200 and response.json()["has_override"] is True
     assert response.json()["audience"] == {"can_add": True, "everyone": False, "readers": ["meera"],
-                                           "rule_folder": None}
+                                           "rule_folder": None, "override": True}
     assert found(client, file_id, "Velvet comet marks the uploaded slip")
     sign_in(client, "rohan")
     assert not found(client, file_id, "Velvet comet marks the uploaded slip")
@@ -200,7 +201,7 @@ def test_pdf_checks_and_unreadable_reason(upload_client):
     assert unreadable == {"file_id": unreadable["file_id"], "folder": PAYSLIPS, "name": "unreadable.pdf",
                           "status": "unreadable", "reason": "password-protected"}
     listed = client.get("/api/files")
-    assert unreadable in listed.json() and marker not in listed.text
+    assert {**unreadable, "has_override": False} in listed.json() and marker not in listed.text
     assert not found(client, unreadable["file_id"], marker)
 
 
@@ -243,7 +244,7 @@ def test_replace_delete_list_and_missing_file_privacy(upload_client):
     sign_in(client, "meera")
     assert move(client, file_id, "Finance").status_code == 403
     assert writes() == before
-    assert entry in client.get("/api/files").json()
+    assert {**entry, "has_override": False} in client.get("/api/files").json()
     replacement = "Sapphire bridge marks the replacement"
     result = replace(client, file_id, text_pdf([replacement]))
     assert result.status_code == 200 and result.json() == entry
@@ -251,7 +252,7 @@ def test_replace_delete_list_and_missing_file_privacy(upload_client):
     assert not found(client, file_id, "Velvet comet marks the uploaded slip")
     assert client.delete(f"/api/files/{file_id}").status_code == 200
     assert not found(client, file_id, replacement)
-    assert entry not in client.get("/api/files").json()
+    assert all(row["file_id"] != file_id for row in client.get("/api/files").json())
     assert writes()[:2] == [("delete", file_id), ("replace", file_id)]
 
 
@@ -266,3 +267,27 @@ def test_all_upload_routes_refuse_invalid_rules(upload_client):
         assert response.status_code == 409
         assert response.json() == {"detail": "Folder rules are invalid. Reload a valid file first."}
     assert writes() == before
+
+
+def test_audience_file_id_requires_edit_access(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    file_id = add(client)["file_id"]
+    response = client.get("/api/upload/audience", params={"folder": "Policies", "file_id": file_id})
+    assert response.json()["override"] is False
+    assert response.json()["everyone"] is True
+    sign_in(client, "finance_user")
+    assert client.get("/api/upload/audience", params={"folder": "Finance", "file_id": file_id}).status_code == 404
+
+
+def test_everyone_override_requires_move_confirmation(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    file_id = add(client)["file_id"]
+    sign_in(client, "admin")
+    assert client.put(f"/api/admin/files/{file_id}/override", json={"grants": ["everyone"]}).status_code == 200
+    sign_in(client, "meera")
+    response = client.get("/api/upload/audience", params={"folder": "HR", "file_id": file_id})
+    assert response.json()["everyone"] is True and response.json()["override"] is True
+    assert move(client, file_id, "HR").status_code == 409
+    assert move(client, file_id, "HR", confirm=True).status_code == 200

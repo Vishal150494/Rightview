@@ -626,6 +626,10 @@
             "title": "Folder",
             "type": "string"
           },
+          "has_override": {
+            "title": "Has Override",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -651,7 +655,8 @@
           "folder",
           "name",
           "status",
-          "reason"
+          "reason",
+          "has_override"
         ],
         "title": "FileEntry",
         "type": "object"
@@ -874,8 +879,8 @@
           "name",
           "status",
           "reason",
-          "audience",
-          "has_override"
+          "has_override",
+          "audience"
         ],
         "title": "MovedFile",
         "type": "object"
@@ -1056,6 +1061,10 @@
             "title": "Everyone",
             "type": "boolean"
           },
+          "override": {
+            "title": "Override",
+            "type": "boolean"
+          },
           "readers": {
             "items": {
               "type": "string"
@@ -1079,7 +1088,8 @@
           "can_add",
           "everyone",
           "readers",
-          "rule_folder"
+          "rule_folder",
+          "override"
         ],
         "title": "UploadAudience",
         "type": "object"
@@ -1916,6 +1926,22 @@
             "schema": {
               "title": "Folder",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File Id"
             }
           }
         ],

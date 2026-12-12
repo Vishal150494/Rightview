@@ -8,8 +8,9 @@ import Users from './Users'
 import { Button } from './components/ui/button'
 import Chat from './Chat'
 import Login from './Login'
+import Upload from './Upload'
 
-function Layout({ username, admin }: { username: string, admin: boolean }) {
+function Layout({ username, admin, canUpload }: { username: string, admin: boolean, canUpload: boolean }) {
   const cache = useQueryClient()
   const logout = useMutation({
     networkMode: 'always',
@@ -30,6 +31,7 @@ function Layout({ username, admin }: { username: string, admin: boolean }) {
             <Link to="/admin/users" className="underline">Users</Link>
             <Link to="/admin/audit" className="underline">Audit</Link>
           </nav>}
+          {!admin && <nav aria-label="Main" className="flex gap-3 text-sm"><Link to="/" className="underline">Chat</Link>{canUpload && <Link to="/upload" className="underline">Upload</Link>}</nav>}
           <span className="ml-auto truncate text-sm">{username}</span>
           <Button variant="outline" disabled={logout.isPending} onClick={() => logout.mutate()}>
             Logout
@@ -60,6 +62,7 @@ function SessionRoutes() {
       }
     },
   })
+  const folders = useQuery({ queryKey: ['upload', 'folders', session.data?.username], queryFn: () => api(cache, '/api/upload/folders'), enabled: !!session.data && !session.data.roles.includes('Admin'), retry: false })
   if (session.isPending) return <p role="status">Loading Rightview…</p>
   const identity = session.data
   const admin = identity?.roles.includes('Admin') ?? false
@@ -69,8 +72,9 @@ function SessionRoutes() {
   return (
     <Routes>
       <Route path="/login" element={identity ? <Navigate to={home} replace /> : <Login />} />
-      <Route element={identity ? <Layout username={identity.username} admin={admin} /> : <Navigate to="/login" replace />}>
+      <Route element={identity ? <Layout username={identity.username} admin={admin} canUpload={!!folders.data?.length} /> : <Navigate to="/login" replace />}>
         <Route index element={admin ? <Navigate to="/admin" replace /> : <Chat />} />
+        <Route path="upload" element={admin ? <Navigate to="/admin" replace /> : folders.isPending ? <p>Loading…</p> : folders.data?.length ? <Upload folders={folders.data} /> : notFound} />
         {admin && <Route path="admin" element={<Access />} />}
         {admin && <Route path="admin/users" element={<Users />} />}
         {admin && <Route path="admin/audit" element={<Audit />} />}
