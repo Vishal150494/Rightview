@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -190,4 +190,67 @@ test('sends the replacement using its filename', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Confirm replace' }))
   await waitFor(() => expect(set).toHaveBeenCalledWith('file', replacement, 'replacement.pdf'))
   set.mockRestore()
+})
+
+
+function startFileActions(failDelete = false) {
+  history.replaceState(null, '', '/upload')
+  let rows = [
+    { file_id: 1, folder: 'HR', name: 'first.pdf', status: 'ready', reason: null, has_override: false },
+    { file_id: 2, folder: 'HR', name: 'second.pdf', status: 'ready', reason: null, has_override: false },
+    { file_id: 3, folder: 'HR', name: 'third.pdf', status: 'ready', reason: null, has_override: false },
+  ]
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files') return Response.json(rows)
+    if (url === '/api/files/2' && init.method === 'DELETE') {
+      if (failDelete) return Response.json({ detail: 'File not found' }, { status: 404 })
+      rows = rows.filter(row => row.file_id !== 2)
+      return Response.json({ status: 'ok' })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  return request
+}
+
+async function openSecondDelete() {
+  await screen.findByText('second.pdf')
+  const button = screen.getAllByRole('button', { name: 'Delete' })[1]
+  button.focus()
+  fireEvent.click(button)
+  return button
+}
+
+test('focuses the second file dialog and deletes the selected file', async () => {
+  const request = startFileActions()
+  await openSecondDelete()
+  const dialog = await screen.findByRole('dialog', { name: 'delete second.pdf' })
+  expect(within(dialog).getByText('Delete second.pdf?')).toBeTruthy()
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm delete' }))
+  await waitFor(() => expect(screen.queryByText('second.pdf')).toBeNull())
+  expect(request.mock.calls.some(([url, init]) => url === '/api/files/2' && init.method === 'DELETE')).toBe(true)
+})
+
+test.each(['Cancel', 'Escape'])('%s closes without deleting and restores focus', async method => {
+  const request = startFileActions()
+  const button = await openSecondDelete()
+  const dialog = await screen.findByRole('dialog', { name: 'delete second.pdf' })
+  if (method === 'Cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  else fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(button))
+  expect(request.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(false)
+})
+
+test('shows delete errors inside the dialog', async () => {
+  startFileActions(true)
+  await openSecondDelete()
+  const dialog = await screen.findByRole('dialog', { name: 'delete second.pdf' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm delete' }))
+  expect(await within(dialog).findByText('File not found')).toBeTruthy()
 })
