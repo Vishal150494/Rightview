@@ -124,9 +124,10 @@ def test_delete_asks_on_screen_and_removes_from_search(login, tmp_path, width, h
     delete.click()
     dialog = meera.get_by_role("dialog")
     expect(dialog).to_contain_text(f"Delete {name}?")
+    # Focus moves into the dialog a moment after it opens (slow machines show this), so wait for it.
+    meera.wait_for_function("!!document.activeElement && !!document.activeElement.closest('[role=dialog]')")
     box = dialog.bounding_box()
     assert box and box["y"] >= 0 and box["y"] + box["height"] <= height, box
-    assert meera.evaluate("!!document.activeElement.closest('[role=dialog]')")
     meera.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
     expect(delete).to_be_focused()
