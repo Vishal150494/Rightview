@@ -95,7 +95,6 @@ jobs:
       RIGHTVIEW_EMBEDDER: fake
       RIGHTVIEW_HOST: 127.0.0.1
       RIGHTVIEW_PORT: "8765"
-      RIGHTVIEW_DATA_DIR: ${{ runner.temp }}/rightview-data
       RIGHTVIEW_E2E_URL: http://127.0.0.1:8765
       RIGHTVIEW_E2E_ARTIFACTS: e2e-artifacts
     steps:
@@ -130,6 +129,7 @@ jobs:
           echo "::add-mask::$password"
           echo "RIGHTVIEW_SESSION_SECRET=$secret" >> "$GITHUB_ENV"
           echo "RIGHTVIEW_DEMO_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "RIGHTVIEW_DATA_DIR=$RUNNER_TEMP/rightview-data" >> "$GITHUB_ENV"
       - name: Load the demo data and start Rightview
         run: |
           python -m scripts.setup_demo --embedder fake
