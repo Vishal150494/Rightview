@@ -170,7 +170,11 @@ test('sends everyone confirmation only for files going to everyone-readable fold
 })
 
 
-test('sends the replacement using its filename', async () => {
+test.each([
+  ['replacement.pdf', 'New name: replacement.pdf', false],
+  ['slip.pdf', 'Name stays: slip.pdf', false],
+  ['taken.pdf', 'New name: taken.pdf', true],
+] as const)('previews and submits a replacement named %s', async (name, preview, conflict) => {
   const set = vi.spyOn(FormData.prototype, 'set')
   history.replaceState(null, '', '/upload')
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
@@ -179,17 +183,29 @@ test('sends the replacement using its filename', async () => {
     if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
     if (url === '/api/files') return Response.json([{ file_id: 9, folder: 'HR', name: 'slip.pdf', status: 'ready', reason: null, has_override: false }])
     if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
-    if (url === '/api/files/9/replace' && init.method === 'POST') return Response.json({ file_id: 9, folder: 'HR', name: 'slip.pdf', status: 'ready', reason: null })
+    if (url === '/api/files/9/replace' && init.method === 'POST') return conflict
+      ? Response.json({ code: 'exists', detail: 'A file with that name already exists in this folder.' }, { status: 409 })
+      : Response.json({ file_id: 9, folder: 'HR', name, status: 'ready', reason: null })
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
   fireEvent.click(await screen.findByRole('button', { name: 'Replace' }))
-  const replacement = new File(['pdf'], 'replacement.pdf')
-  fireEvent.change(screen.getByLabelText('Replacement PDF'), { target: { files: [replacement] } })
-  await screen.findByText('Who can see it: meera')
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm replace' }))
-  await waitFor(() => expect(set).toHaveBeenCalledWith('file', replacement, 'replacement.pdf'))
-  set.mockRestore()
+  const dialog = within(screen.getByRole('dialog', { name: 'replace slip.pdf' }))
+  const replacement = new File(['pdf'], name)
+  fireEvent.change(dialog.getByLabelText('Replacement PDF'), { target: { files: [replacement] } })
+  try {
+    await dialog.findByText('Who can see it: meera')
+    expect(dialog.getByText(preview)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirm replace' }))
+    if (conflict) {
+      expect((await dialog.findByRole('alert')).textContent).toBe('A file with that name already exists in this folder.')
+    } else {
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    expect(set).toHaveBeenCalledWith('file', replacement, name)
+  } finally {
+    set.mockRestore()
+  }
 })
 
 

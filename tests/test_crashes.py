@@ -154,10 +154,13 @@ def test_replace_crash(root, monkeypatch, point):
     data = text_pdf(NEW)
     with monkeypatch.context() as patch, pytest.raises(Crash):
         inject(patch, point, embedder)
-        pipeline.replace("meera", file_id, data, embedder)
+        pipeline.replace("meera", file_id, data, embedder, name="new.pdf")
     old_current = point in ("partial", "rename", "before_commit")
+    expected_name = "a.pdf" if old_current else "new.pdf"
+    assert store.file_record(file_id)["name"] == expected_name
     assert_audience(HR, OLD if old_current else NEW if point == "ready" else [])
     recover(root, HR, OLD if old_current else NEW)
+    assert store.file_record(file_id)["name"] == expected_name
 
 
 @pytest.mark.parametrize("point", ["before_commit", "after_commit", "after_unlink", "delete_chunks"])

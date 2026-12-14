@@ -3,6 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rightview import store
+from rightview.models import FakeModel, quote_first
 from rightview.server import create_app
 from test_access import SETTINGS
 from test_documents import text_pdf
@@ -19,7 +20,7 @@ def upload_client(loaded, tmp_path, monkeypatch):
     rules = tmp_path / "rules.yaml"
     rules.write_bytes(SETTINGS.read_bytes())
     monkeypatch.setenv("RIGHTVIEW_MAX_UPLOAD_MB", "1")
-    with TestClient(create_app(loaded, rules)) as client:
+    with TestClient(create_app(loaded, rules, FakeModel(quote_first))) as client:
         yield client, rules
 
 
@@ -246,14 +247,60 @@ def test_replace_delete_list_and_missing_file_privacy(upload_client):
     assert writes() == before
     assert {**entry, "has_override": False} in client.get("/api/files").json()
     replacement = "Sapphire bridge marks the replacement"
-    result = replace(client, file_id, text_pdf([replacement]))
+    result = replace(client, file_id, text_pdf([replacement]), name=entry["name"])
     assert result.status_code == 200 and result.json() == entry
+    audit, _ = store.read_audit(action="replace")
+    assert audit[0]["name"] == entry["name"] and audit[0]["details"] is None
     assert found(client, file_id, replacement)
     assert not found(client, file_id, "Velvet comet marks the uploaded slip")
     assert client.delete(f"/api/files/{file_id}").status_code == 200
     assert not found(client, file_id, replacement)
     assert all(row["file_id"] != file_id for row in client.get("/api/files").json())
     assert writes()[:2] == [("delete", file_id), ("replace", file_id)]
+
+
+def test_replace_renames_file_and_citation_and_keeps_override(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    entry = add(client)
+    file_id = entry["file_id"]
+    sign_in(client, "admin")
+    assert client.put(f"/api/admin/files/{file_id}/override", json={"grants": ["role:HR"]}).status_code == 200
+
+    sign_in(client, "meera")
+    name = "corrected.pdf"
+    text = "Sapphire bridge marks the corrected slip"
+    result = replace(client, file_id, text_pdf([text]), name=name)
+    assert result.status_code == 200 and result.json() == {**entry, "name": name}
+    assert {**entry, "name": name, "has_override": True} in client.get("/api/files").json()
+    citation = client.post("/api/ask", json={"question": text}).json()["sources"][0]
+    assert (citation["file_id"], citation["folder"], citation["name"]) == (file_id, PAYSLIPS, name)
+    audit, _ = store.read_audit(action="replace")
+    assert audit[0]["name"] == name and audit[0]["details"] == {"previous_name": entry["name"]}
+    sign_in(client, "rohan")
+    assert not found(client, file_id, text)
+
+
+def test_replace_name_conflict_leaves_catalog_store_and_search_unchanged(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    file_id = add(client)["file_id"]
+    taken_name = "taken.pdf"
+    other_id = add(client, name=taken_name, data=text_pdf(["Antique clock marks the other slip"]))["file_id"]
+    before = {i: (dict(store.file_record(i)), store.read_bytes(i)) for i in (file_id, other_id)}
+    def stored_names():
+        return {path.name for path in (store.data_dir() / "files").iterdir()}
+
+    names = stored_names()
+    before_writes = writes()
+    question = "Velvet comet marks the uploaded slip"
+    hits = ask(client, question)
+    response = replace(client, file_id, text_pdf(["Conflicting replacement content"]), name=taken_name)
+    assert response.status_code == 409
+    assert response.json() == {"code": "exists", "detail": "A file with that name already exists in this folder."}
+    assert {i: (dict(store.file_record(i)), store.read_bytes(i)) for i in before} == before
+    assert stored_names() == names and writes() == before_writes
+    assert ask(client, question) == hits
 
 
 def test_all_upload_routes_refuse_invalid_rules(upload_client):

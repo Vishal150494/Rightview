@@ -91,8 +91,9 @@ def main():
             print(type(error).__name__, file=sys.stderr)
             raise SystemExit(1) from None
 
+        # A Windows proactor socket reset can leave wait_closed() stuck.
         uvicorn.run(app, host=os.environ.get("RIGHTVIEW_HOST") or "127.0.0.1",
-                    port=port, workers=1, lifespan="off")
+                    port=port, workers=1, lifespan="off", timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":

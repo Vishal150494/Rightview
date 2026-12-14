@@ -413,13 +413,13 @@ def _valid_rules(state):
 
 
 @contextmanager
-def _file_operation(request):
+def _file_operation(request, *, duplicate_detail="A file with that name already exists. Use Replace."):
     with shared_lock:
         _valid_rules(request.app.state)
         try:
             yield
         except store.FileNameExists:
-            raise UploadConflict("exists", "A file with that name already exists. Use Replace.") from None
+            raise UploadConflict("exists", duplicate_detail) from None
         except store.FileMissing:
             raise HTTPException(404, "File not found") from None
         except store.StoreError:
@@ -699,18 +699,18 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             return [FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"], row["override"] is not None)
                     for row in store.access_files() if access.may_add(user.username, row["folder"])]
 
-    def replace_pdf(request, file_id, username, data):
-        with _file_operation(request):
+    def replace_pdf(request, file_id, username, name, data):
+        with _file_operation(request, duplicate_detail="A file with that name already exists in this folder."):
             _editable_file(file_id, username)
-            pipeline.replace(username, file_id, data, embedder)
+            pipeline.replace(username, file_id, data, embedder, name=name)
             return _indexed_file(file_id)
 
     @app.post("/api/files/{file_id}/replace", openapi_extra=multipart_schema(adding=False),
-              dependencies=[Depends(require_replace_target)])
+              dependencies=[Depends(require_replace_target)], responses={409: {"model": ConflictDetail}})
     async def replace_file(file_id: int, request: Request, user: Identity = Depends(require_uploader)) -> IndexedFile:
         async with upload_form(request, adding=False) as (_, file):
             data = await read_pdf(file)
-        return await to_thread.run_sync(replace_pdf, request, file_id, user.username, data)
+        return await to_thread.run_sync(replace_pdf, request, file_id, user.username, file.filename, data)
 
     @app.delete("/api/files/{file_id}")
     def delete_file(file_id: int, request: Request, user: Identity = Depends(require_uploader)) -> dict[str, str]:
