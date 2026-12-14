@@ -13,6 +13,7 @@ from rightview.embeddings import EmbeddingError
 from rightview.models import MODEL_FAILURE, FakeModel, ModelError, quote_first
 from scripts.score_questions import QUESTIONS
 from test_access import SETTINGS
+from test_answers import OVERTIME_EXCERPTS
 from test_documents import text_pdf
 from test_my import loaded
 from test_question_audit import reject_audit, rows
@@ -87,6 +88,25 @@ def test_headers_and_framing(client, model):
     delta, final = events(response)
     assert delta == ("delta", {"text": ANSWER})
     assert final[0] == "final" and final[1]["answer"] == ANSWER
+
+
+def test_final_citation_uses_supporting_page(client, loaded, model, monkeypatch):
+    sign_in(client, "rohan")
+    question = "What is the night shift allowance?"
+    hits, catalog = search.retrieve("rohan", question, loaded.embed_query(question), 1, False, None)
+    hit, = hits
+    sent = [dict(hit, page=page, text=text) for _, page, text in OVERTIME_EXCERPTS]
+    monkeypatch.setattr(search, "retrieve", lambda *args: (sent, catalog))
+    reply = {"answer": "The night shift allowance is Rs. 450 per night.", "sources": [2]}
+    model.reply = lambda messages: reply
+
+    direct = client.post("/api/ask", json={"question": question})
+    assert direct.status_code == 200
+    terminal = events(post(client, question))[-1]
+    assert terminal == ("final", direct.json())
+    assert terminal[1]["sources"] == [{
+        "file_id": hit["file_id"], "folder": hit["folder"], "name": hit["name"], "page": 1,
+    }]
 
 
 def test_parity_for_demo_questions(loaded, monkeypatch, caplog):
