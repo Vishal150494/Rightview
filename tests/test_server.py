@@ -140,12 +140,21 @@ def test_settings(tmp_path, monkeypatch):
     os.environ.pop("RIGHTVIEW_DATA_DIR", None)
     os.environ.pop("RIGHTVIEW_EMBEDDER", None)
     os.environ.pop("RIGHTVIEW_MAX_UPLOAD_MB", None)
-    assert load_settings() == (Path("data"), "ollama", 25 * 1024 * 1024)
+    os.environ.pop("RIGHTVIEW_MODEL", None)
+    assert load_settings() == (Path("data"), "ollama", 25 * 1024 * 1024, "llama3.2:3b")
     (tmp_path / ".env").write_text(
         "RIGHTVIEW_DATA_DIR=local\nRIGHTVIEW_EMBEDDER=fake\nRIGHTVIEW_MAX_UPLOAD_MB=2\n", encoding="utf-8"
     )
     os.environ["RIGHTVIEW_DATA_DIR"] = "external"
-    assert load_settings() == (Path("external"), "fake", 2 * 1024 * 1024)
+    assert load_settings() == (Path("external"), "fake", 2 * 1024 * 1024, "llama3.2:3b")
+    for value, expected in [("", "llama3.2:3b"), ("model:latest", "model:latest")]:
+        os.environ["RIGHTVIEW_MODEL"] = value
+        assert load_settings().model == expected
+    for value in ("bad name", "bad\nname", "x" * 101):
+        os.environ["RIGHTVIEW_MODEL"] = value
+        with pytest.raises(ValueError, match="RIGHTVIEW_MODEL must be an Ollama model name"):
+            load_settings()
+    os.environ.pop("RIGHTVIEW_MODEL")
     assert store.data_dir() == Path("external")
     for invalid in ("0", "1.5", "large"):
         os.environ["RIGHTVIEW_MAX_UPLOAD_MB"] = invalid

@@ -62,7 +62,7 @@ def main():
             if config.embedder == "fake":
                 embedder, model = FakeEmbedder(), FakeModel(quote_first, record=False)
             else:
-                embedder, model = OllamaEmbedder(), OllamaModel()
+                embedder, model = OllamaEmbedder(), OllamaModel(model=config.model)
             app = create_app(embedder, Path("config/folder_rules.yaml"), model)
             lifetime.enter_context(app.state.startup(config))
         except (access.SettingsError, settings.SettingsError) as error:

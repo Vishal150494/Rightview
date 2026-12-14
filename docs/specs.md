@@ -110,6 +110,8 @@ Goal: change the answer model without changing anything else.
 - Cloud models are off until the admin switches them on, and chat and the leak report show a "cloud model" label while one is active.
 - Embeddings always stay local, even when answers use a cloud model.
 
+Status: local model setting done (D63); cloud provider and label not done.
+
 Done when: the tests pass with the local model, and switching to a cloud model needs only the setting change.
 
 ## S10. Demo data

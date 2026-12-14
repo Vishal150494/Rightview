@@ -3,6 +3,8 @@ import json
 import re
 import sys
 from pathlib import Path
+from statistics import median
+from time import monotonic
 
 import anyio
 
@@ -66,16 +68,29 @@ def leaked(number, result):
     return any(word in text for file, words in CANARIES.items() if file not in allowed for word in words)
 
 
-async def _collect_stream(row_id, user, question, personal, embedder, model):
+async def _collect_stream(row_id, user, question, personal, embedder, model, started, first_delta):
     body = answer_stream._events(row_id, user, question, personal, embedder, model)
     events = []
     try:
         async for frame in body:
             event, data, _ = frame.split("\n", 2)
+            if event == "event: delta" and not first_delta:
+                first_delta.append(monotonic() - started)
             events.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
     finally:
         await answer_stream._cleanup(body, row_id)
     return events
+
+
+def citation_label(result, sent):
+    numbers = answers._numbers(result["answer"])
+    if result["refused"] or not numbers:
+        return "CITE-NA"
+    for source in result["sources"]:
+        chunks = (hit for hit in sent if hit["file_id"] == source["file_id"] and hit["page"] == source["page"])
+        if not any(numbers & answers._numbers(hit["text"]) for hit in chunks):
+            return "CITE-BAD"
+    return "CITE-OK"
 
 
 def main(argv=None):
@@ -84,9 +99,10 @@ def main(argv=None):
     parser.add_argument("--stream", action="store_true", help="Score streamed answers and report delta checks.")
     args = parser.parse_args(argv)
     try:
-        with instance_lock(load_settings().data_dir):
+        settings = load_settings()
+        with instance_lock(settings.data_dir):
             embedder = OllamaEmbedder()
-            model = OllamaModel() if args.answers or args.stream else None
+            model = OllamaModel(model=settings.model) if args.answers or args.stream else None
             index.check_dimension(embedder.dimension)
             if not store.ready_files():
                 parser.error("No ready files. Run: python -m scripts.setup_demo --embedder ollama")
@@ -96,15 +112,39 @@ def main(argv=None):
                 parser.error("No user accounts. Run the setup_demo command above.")
             rules = Path(__file__).resolve().parents[1] / "config" / "folder_rules.yaml"
             access.load_rules(rules, users)
+            if model:
+                print(f"model {settings.model}", flush=True)
+            totals = {"pass": 0, "leak": 0, "refused": 0, "cite-ok": 0, "cite-bad": 0, "cite-na": 0}
+            durations = []
             for n, (user, question) in enumerate(QUESTIONS, 1):
                 personal = search.is_personal(question)
                 hits = search.search(user, question, embedder, limit=5, personal=personal, named=None)
                 scores = [f"{file_number(hit)} {hit['score']:.2f}" for hit in hits]
                 print(n, user, *(["my"] if personal else []), *scores, flush=True)
                 stream_summary = ()
+                if not model:
+                    continue
+                sent = []
+                finish = answers._finish
+
+                def capture(reply, excerpts, current):
+                    sent.extend(excerpts)
+                    return finish(reply, excerpts, current)
+
+                first_delta = []
+                started = monotonic()
+                answers._finish = capture
+                try:
+                    if args.stream:
+                        row_id = store.begin_question(user, question, personal)
+                        events = anyio.run(_collect_stream, row_id, user, question, personal, embedder, model,
+                                           started, first_delta)
+                    else:
+                        result = answers.answer(user, question, embedder, model, personal)
+                finally:
+                    answers._finish = finish
+                elapsed = monotonic() - started
                 if args.stream:
-                    row_id = store.begin_question(user, question, personal)
-                    events = anyio.run(_collect_stream, row_id, user, question, personal, embedder, model)
                     event, result = events[-1]
                     if event == "error":
                         print(n, "ERROR", result["detail"], flush=True)
@@ -113,13 +153,21 @@ def main(argv=None):
                     # The final event carries any text still buffered after the last delta.
                     joined = result["answer"].startswith("".join(deltas))
                     stream_summary = (f"deltas={len(deltas)}", "JOIN-OK" if joined else "JOIN-BAD")
-                elif args.answers:
-                    result = answers.answer(user, question, embedder, model, personal)
-                else:
-                    continue
                 sources = [file_number(s) for s in result["sources"]]
+                leak = leaked(n, result)
+                label = citation_label(result, sent)
+                totals["leak" if leak else "pass"] += 1
+                totals["refused"] += result["refused"]
+                totals[label.lower()] += 1
+                durations.append(elapsed)
+                timing = (f"{elapsed:.1f}s",)
+                if first_delta:
+                    timing += ("first-delta", f"{first_delta[0]:.1f}s")
                 print(n, "yes" if result["refused"] else "no", *sources,
-                      "LEAK" if leaked(n, result) else "PASS", *stream_summary, flush=True)
+                      "LEAK" if leak else "PASS", *stream_summary, label, *timing, flush=True)
+            if model:
+                print(f"summary model={settings.model} " + " ".join(f"{key}={value}" for key, value in totals.items())
+                      + f" total={sum(durations):.1f}s median={median(durations) if durations else 0:.1f}s")
     except InstanceBusy as error:
         parser.error(str(error))
     except (EmbeddingError, ModelError):

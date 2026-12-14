@@ -33,15 +33,16 @@ def validate_reply(reply):
 
 
 class OllamaModel:
-    def __init__(self, client=None):
+    def __init__(self, client=None, model="llama3.2:3b"):
         self.client = client
+        self.model = model
 
     def complete(self, messages):
         try:
             if self.client is None:
                 self.client = ollama.Client(host="http://127.0.0.1:11434", timeout=180)
             response = self.client.chat(
-                model="llama3.2:3b", messages=messages, format=SCHEMA,
+                model=self.model, messages=messages, format=SCHEMA,
                 options={"temperature": 0, "num_ctx": 4096},
             )
             return validate_reply(json.loads(response.message.content))
@@ -55,7 +56,7 @@ class OllamaModel:
             interrupted = False
             try:
                 chat = await client.chat(
-                    model="llama3.2:3b", messages=messages, format=SCHEMA,
+                    model=self.model, messages=messages, format=SCHEMA,
                     options={"temperature": 0, "num_ctx": 4096}, stream=True,
                 )
                 async for chunk in chat:

@@ -241,7 +241,7 @@ def test_ollama_contract_and_safe_errors(monkeypatch):
     client = Mock()
     factory = Mock(return_value=client)
     monkeypatch.setattr("rightview.models.ollama.Client", factory)
-    model = OllamaModel()
+    model = OllamaModel(model="custom:latest")
     messages = [{"role": "user", "content": "question"}]
 
     def content(value):
@@ -251,7 +251,7 @@ def test_ollama_contract_and_safe_errors(monkeypatch):
     assert model.complete(messages) == {"answer": "ok", "sources": [2]}
     factory.assert_called_once_with(host="http://127.0.0.1:11434", timeout=180)
     args = client.chat.call_args.kwargs
-    assert args["messages"] == messages and args["model"] == "llama3.2:3b"
+    assert args["messages"] == messages and args["model"] == "custom:latest"
     assert args["options"] == {"temperature": 0, "num_ctx": 4096}
     assert args["format"]["properties"]["sources"]["items"]["type"] == "integer"
     errors = set()

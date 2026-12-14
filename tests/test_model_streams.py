@@ -49,13 +49,13 @@ def ollama_transport(monkeypatch):
 @pytest.mark.anyio
 async def test_ollama_stream_request_and_completion(ollama_transport):
     factory, client, chat_stream, events = ollama_transport
-    model = OllamaModel()
+    model = OllamaModel(model="custom:latest")
     generator = model.stream(MESSAGES)
     factory.assert_not_called()
     assert [part async for part in generator] == ["first", "second"]
     factory.assert_called_once_with(host="http://127.0.0.1:11434", timeout=180)
     client.chat.assert_awaited_once_with(
-        model="llama3.2:3b", messages=MESSAGES, format=SCHEMA,
+        model="custom:latest", messages=MESSAGES, format=SCHEMA,
         options={"temperature": 0, "num_ctx": 4096}, stream=True,
     )
     chat_stream.aclose.assert_awaited_once()

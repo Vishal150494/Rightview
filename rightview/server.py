@@ -552,7 +552,7 @@ def login(request: Request, response: Response, username: str = Body(), password
 
 def create_app(embedder, rules_path, model=None, *, static_dir=None):
     if model is None:
-        model = OllamaModel()
+        model = OllamaModel(model=load_settings().model)
     static_dir = Path(static_dir if static_dir is not None else
                       Path(__file__).resolve().parents[1] / "frontend" / "dist").resolve()
 

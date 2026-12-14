@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from rightview.embeddings import OllamaEmbedder
 from rightview.models import OllamaModel
 from rightview.server import create_app
+from rightview.settings import load_settings
 from scripts import score_questions, setup_demo
 from test_access import SETTINGS
 from test_search_api import sign_in
@@ -33,7 +34,7 @@ def test_real_answers(credentials):
     embedder = OllamaEmbedder()
     setup_demo.setup(embedder)
     leaks = []
-    with TestClient(create_app(embedder, SETTINGS, OllamaModel())) as client:
+    with TestClient(create_app(embedder, SETTINGS, OllamaModel(model=load_settings().model))) as client:
         print("\nQuestion  Expected            Answer  Access")
         for number, (user, question) in enumerate(score_questions.QUESTIONS, 1):
             sign_in(client, user)

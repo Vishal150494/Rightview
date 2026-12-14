@@ -12,10 +12,14 @@ class Settings(NamedTuple):
     data_dir: Path
     embedder: str
     max_upload_bytes: int
+    model: str
 
 
 def load_settings():
     load_dotenv(".env", override=False)
+    model = os.environ.get("RIGHTVIEW_MODEL") or "llama3.2:3b"
+    if len(model) > 100 or any(char.isspace() or not char.isprintable() for char in model):
+        raise SettingsError("RIGHTVIEW_MODEL must be an Ollama model name")
     embedder = os.environ.get("RIGHTVIEW_EMBEDDER", "ollama")
     if embedder not in ("ollama", "fake"):
         raise SettingsError("RIGHTVIEW_EMBEDDER must be ollama or fake")
@@ -25,7 +29,7 @@ def load_settings():
         max_upload_mb = 0
     if max_upload_mb < 1:
         raise SettingsError("RIGHTVIEW_MAX_UPLOAD_MB must be a positive whole number")
-    return Settings(store.data_dir(), embedder, max_upload_mb * 1024 * 1024)
+    return Settings(store.data_dir(), embedder, max_upload_mb * 1024 * 1024, model)
 
 
 def session_secret():
