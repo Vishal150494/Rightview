@@ -13,8 +13,8 @@ def add(username, folder, name, data, embedder):
 
 
 @locked
-def replace(username, file_id, data, embedder):
-    store.replace(username, file_id, data)
+def replace(username, file_id, data, embedder, *, name=None):
+    store.replace(username, file_id, data, name=name)
     index_file(file_id, embedder)
 
 

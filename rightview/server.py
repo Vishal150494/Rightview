@@ -241,6 +241,7 @@ class UploadAudience:
     everyone: bool
     readers: list[str]
     rule_folder: str | None
+    override: bool
 
 
 @dataclass
@@ -250,11 +251,16 @@ class FileEntry:
     name: str
     status: str
     reason: str | None
+    has_override: bool
 
 
 @dataclass
-class IndexedFile(FileEntry):
+class IndexedFile:
+    file_id: int
+    folder: str
+    name: str
     status: Literal["ready", "unreadable"]
+    reason: str | None
 
 
 @dataclass
@@ -267,7 +273,6 @@ class MoveFileBody:
 @dataclass
 class MovedFile(FileEntry):
     audience: UploadAudience
-    has_override: bool
 
 
 @dataclass
@@ -408,13 +413,13 @@ def _valid_rules(state):
 
 
 @contextmanager
-def _file_operation(request):
+def _file_operation(request, *, duplicate_detail="A file with that name already exists. Use Replace."):
     with shared_lock:
         _valid_rules(request.app.state)
         try:
             yield
         except store.FileNameExists:
-            raise UploadConflict("exists", "A file with that name already exists. Use Replace.") from None
+            raise UploadConflict("exists", duplicate_detail) from None
         except store.FileMissing:
             raise HTTPException(404, "File not found") from None
         except store.StoreError:
@@ -425,7 +430,17 @@ def _file_operation(request):
 
 def _folder_audience(username, folder):
     rule_folder, grants, readers = access.rule_for(folder, "read")
-    return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder)
+    return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder, False)
+
+
+def _file_audience(username, folder, file_id):
+    audience = _folder_audience(username, folder)
+    if file_id is not None:
+        _editable_file(file_id, username)
+        file = _current_access_file(file_id)
+        if file.override is not None:
+            return UploadAudience(audience.can_add, "everyone" in file.override, file.readers, None, True)
+    return audience
 
 
 def _confirm_audience(audience, confirmed):
@@ -652,10 +667,10 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             return folders
 
     @app.get("/api/upload/audience")
-    def upload_audience(folder: str, request: Request, user: Identity = Depends(require_uploader)) -> UploadAudience:
+    def upload_audience(folder: str, request: Request, file_id: int | None = None, user: Identity = Depends(require_uploader)) -> UploadAudience:
         with _file_operation(request):
             validate_folder(folder)
-            return _folder_audience(user.username, folder)
+            return _file_audience(user.username, folder, file_id)
 
     def save_pdf(request, username, folder, name, confirmed, data):
         with _file_operation(request):
@@ -681,21 +696,21 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/files")
     def list_files(request: Request, user: Identity = Depends(require_uploader)) -> list[FileEntry]:
         with _file_operation(request):
-            return [FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"])
+            return [FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"], row["override"] is not None)
                     for row in store.access_files() if access.may_add(user.username, row["folder"])]
 
-    def replace_pdf(request, file_id, username, data):
-        with _file_operation(request):
+    def replace_pdf(request, file_id, username, name, data):
+        with _file_operation(request, duplicate_detail="A file with that name already exists in this folder."):
             _editable_file(file_id, username)
-            pipeline.replace(username, file_id, data, embedder)
+            pipeline.replace(username, file_id, data, embedder, name=name)
             return _indexed_file(file_id)
 
     @app.post("/api/files/{file_id}/replace", openapi_extra=multipart_schema(adding=False),
-              dependencies=[Depends(require_replace_target)])
+              dependencies=[Depends(require_replace_target)], responses={409: {"model": ConflictDetail}})
     async def replace_file(file_id: int, request: Request, user: Identity = Depends(require_uploader)) -> IndexedFile:
         async with upload_form(request, adding=False) as (_, file):
             data = await read_pdf(file)
-        return await to_thread.run_sync(replace_pdf, request, file_id, user.username, data)
+        return await to_thread.run_sync(replace_pdf, request, file_id, user.username, file.filename, data)
 
     @app.delete("/api/files/{file_id}")
     def delete_file(file_id: int, request: Request, user: Identity = Depends(require_uploader)) -> dict[str, str]:
@@ -712,14 +727,12 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             validate_folder(body.folder)
             if not access.may_move(user.username, row["folder"], body.folder):
                 raise HTTPException(403, "Moving files to this folder is not allowed")
-            audience = _folder_audience(user.username, body.folder)
+            audience = _file_audience(user.username, body.folder, file_id)
             _confirm_audience(audience, body.confirm_everyone)
             pipeline.move(user.username, file_id, body.folder)
             moved = _current_access_file(file_id)
             has_override = moved.override is not None
-            if has_override:
-                audience = UploadAudience(True, "everyone" in moved.override, moved.readers, None)
-            return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], audience, has_override)
+            return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], has_override, audience)
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:

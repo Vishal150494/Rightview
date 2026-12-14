@@ -240,10 +240,14 @@ def _audit_file(db, username, action, file_id, folder, name, fingerprint, new_fo
     )
 
 
-def add(username, folder, name, data):
-    folder = _folder(folder)
+def _require_pdf_name(name):
     _require(isinstance(name, str) and access._parts(name) == (name,)
              and name.lower().endswith(".pdf"))
+
+
+def add(username, folder, name, data):
+    folder = _folder(folder)
+    _require_pdf_name(name)
     _require(isinstance(data, bytes) and access.may_add(username, folder))
     with _catalog(create=True) as (db, files):
         _require_available(db, folder, name)
@@ -258,18 +262,26 @@ def add(username, folder, name, data):
         return file_id
 
 
-def replace(username, file_id, data):
+def replace(username, file_id, data, *, name=None):
     _require(isinstance(data, bytes))
     with _catalog() as (db, files):
         row = _file(db, file_id)
-        _require(access.may_add(username, row["folder"]))
+        folder, previous_name = row["folder"], row["name"]
+        _require(access.may_add(username, folder))
+        if name is None:
+            name = previous_name
+        details = None
+        if name != previous_name:
+            _require_pdf_name(name)
+            _require_available(db, folder, name)
+            details = {"previous_name": previous_name}
         storage_name, fingerprint = _store_bytes(files, data)
         db.execute(
-            """UPDATE files SET storage_name = ?, fingerprint = ?, status = 'pending',
+            """UPDATE files SET name = ?, storage_name = ?, fingerprint = ?, status = 'pending',
                chunk_count = 0, error = NULL WHERE id = ?""",
-            (storage_name, fingerprint, file_id),
+            (name, storage_name, fingerprint, file_id),
         )
-        _audit_file(db, username, "replace", file_id, row["folder"], row["name"], fingerprint)
+        _audit_file(db, username, "replace", file_id, folder, name, fingerprint, details=details)
     # The catalog must commit before the previous bytes can be removed.
     (files / row["storage_name"]).unlink(missing_ok=True)
 

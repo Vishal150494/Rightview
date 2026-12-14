@@ -275,8 +275,8 @@ export default function Access() {
         const gainedAdd = folder?.adders_after.filter(name => !folder.adders_before.includes(name)) ?? []
         const lostAdd = folder?.adders_before.filter(name => !folder.adders_after.includes(name)) ?? []
         const summary = [[gainedRead, 'gained read'], [lostRead, 'lost read'], [gainedAdd, 'gained add'], [lostAdd, 'lost add']] as const
-        return <details key={path} className="min-w-0 rounded border p-2 [overflow-wrap:anywhere]">
-          <summary className="flex min-h-11 cursor-pointer items-center">{path}: {summary.filter(([names]) => names.length).map(([names, action]) => `${names.length} ${action} access`).join(', ') || 'Files affected'}</summary>
+        return <details key={path} className="group min-w-0 rounded border p-2 [overflow-wrap:anywhere]">
+          <summary className="flex min-h-11 cursor-pointer items-center"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-2 h-4 w-4 shrink-0 group-open:rotate-90"><path d="m9 18 6-6-6-6"/></svg>{path}: {summary.filter(([names]) => names.length).map(([names, action]) => `${names.length} ${action} access`).join(', ') || 'Files affected'}</summary>
           {!!gainedRead.length && <p>Can now read: {gainedRead.join(', ')}</p>}
           {!!lostRead.length && <p>Can no longer read: {lostRead.join(', ')}</p>}
           {!!gainedAdd.length && <p>Can now add: {gainedAdd.join(', ')}</p>}

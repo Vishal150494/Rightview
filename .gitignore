@@ -5,3 +5,6 @@ __pycache__/
 .env
 frontend/node_modules/
 frontend/dist/
+
+# Browser test output (tests/e2e)
+e2e-artifacts/
