@@ -1,0 +1,175 @@
+"""Sprint 6 upload page, driven through the real UI in Chromium.
+
+Each test uses its own file names, so tests don't depend on each other's order.
+"""
+import re
+
+import pytest
+from playwright.sync_api import expect
+
+from tests.e2e.helpers import SUMMARY, no_sideways_scroll, search_hits, search_names, unique, write_pdf
+
+
+def open_upload(page):
+    page.goto("/upload")
+    expect(page.get_by_label("Target folder")).to_be_visible()
+
+
+def choose(page, folder, paths):
+    page.get_by_label("Target folder").select_option(folder)
+    page.get_by_label("Choose files").set_input_files([str(p) for p in paths])
+
+
+def save(page, expected_summary=SUMMARY):
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text(expected_summary)).to_be_visible(timeout=30_000)
+
+
+def file_row(page, name):
+    return (page.locator("main div.rounded-lg").filter(has_text=name)
+            .filter(has=page.get_by_role("button", name="Delete", exact=True)).last)
+
+
+def upload_one(page, tmp_path, folder, name, sentence):
+    path = write_pdf(tmp_path, name, [sentence])
+    open_upload(page)
+    choose(page, folder, [path])
+    save(page, "1 ready")
+    expect(file_row(page, name)).to_contain_text("Ready")
+    return path
+
+
+def test_employee_has_no_upload_page(login):
+    rohan = login("rohan")
+    expect(rohan.get_by_role("link", name="Upload")).to_have_count(0)
+    rohan.goto("/upload")
+    expect(rohan.get_by_text("Page not found")).to_be_visible()
+
+
+def test_admin_upload_goes_to_admin(login):
+    admin = login("admin")
+    expect(admin.get_by_role("link", name="Upload")).to_have_count(0)
+    admin.goto("/upload")
+    expect(admin).to_have_url(re.compile(r"/admin$"))
+
+
+def test_hr_upload_reaches_only_its_audience(login, tmp_path):
+    """S3 done-when path: HR adds a slip to HR/Payslips/Rohan; Rohan and HR find it, others don't."""
+    name = unique("slip") + ".pdf"
+    sentence = f"Net pay for November is {unique('amount')} rupees"
+    meera = login("meera")
+    open_upload(meera)
+    choose(meera, "HR/Payslips/Rohan", [write_pdf(tmp_path, name, [sentence])])
+    expect(meera.get_by_text("Who will see files in HR/Payslips/Rohan: meera, rohan")).to_be_visible()
+    save(meera, "1 ready")
+    expect(file_row(meera, name)).to_contain_text("Ready")
+    assert name in search_names(meera, sentence)
+    assert name in search_names(login("rohan"), sentence)
+    assert name not in search_names(login("ananya"), sentence)
+    assert name not in search_names(login("finance_user"), sentence)
+
+
+def test_everyone_folder_needs_the_tick_box(login, tmp_path):
+    name = unique("policy") + ".pdf"
+    sentence = f"Canteen opens at {unique('time')}"
+    meera = login("meera")
+    open_upload(meera)
+    choose(meera, "Policies", [write_pdf(tmp_path, name, [sentence])])
+    expect(meera.get_by_text("Who will see files in Policies: Everyone in the company")).to_be_visible()
+    save_button = meera.get_by_role("button", name="Save", exact=True)
+    expect(save_button).to_be_disabled()
+    meera.get_by_label("I understand everyone in the company can read files in Policies").check()
+    expect(save_button).to_be_enabled()
+    save(meera, "1 ready")
+    assert name in search_names(login("rohan"), sentence)
+
+
+def test_same_name_offers_replace(login, tmp_path):
+    name = unique("twice") + ".pdf"
+    meera = login("meera")
+    path = upload_one(meera, tmp_path, "HR", name, f"First copy {unique('x')}")
+    open_upload(meera)
+    choose(meera, "HR", [path])
+    save(meera, "0 ready")
+    row = meera.locator("main li").filter(has_text=name)
+    expect(row).to_contain_text("A file with this name already exists in HR")
+    expect(row.get_by_role("button", name="Replace")).to_be_visible()
+
+
+def test_folder_pick_keeps_structure_and_lists_non_pdfs(login, tmp_path):
+    folder = unique("Reviews")
+    a_sentence, b_sentence = f"Review A {unique('a')}", f"Review B {unique('b')}"
+    write_pdf(tmp_path, f"{folder}/a.pdf", [a_sentence])
+    write_pdf(tmp_path, f"{folder}/sub/b.pdf", [b_sentence])
+    (tmp_path / folder / "notes.txt").write_text("not a pdf")
+    meera = login("meera")
+    open_upload(meera)
+    meera.get_by_label("Target folder").select_option("HR")
+    meera.locator("input[webkitdirectory]").set_input_files(str(tmp_path / folder))
+    expect(meera.locator("main li").filter(has_text="notes.txt")).to_contain_text("Not a PDF, not uploaded")
+    save(meera, "2 ready, 0 unreadable, 1 not uploaded")
+    expect(meera.get_by_role("heading", name=f"HR/{folder}", exact=True)).to_be_visible()
+    expect(meera.get_by_role("heading", name=f"HR/{folder}/sub", exact=True)).to_be_visible()
+    assert "b.pdf" in search_names(meera, b_sentence)
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (360, 740)])
+def test_delete_asks_on_screen_and_removes_from_search(login, tmp_path, width, height):
+    name = unique("gone") + ".pdf"
+    sentence = f"Old memo {unique('memo')}"
+    meera = login("meera", width, height)
+    upload_one(meera, tmp_path, "HR", name, sentence)
+    delete = file_row(meera, name).get_by_role("button", name="Delete", exact=True)
+    delete.scroll_into_view_if_needed()
+    delete.click()
+    dialog = meera.get_by_role("dialog")
+    expect(dialog).to_contain_text(f"Delete {name}?")
+    box = dialog.bounding_box()
+    assert box and box["y"] >= 0 and box["y"] + box["height"] <= height, box
+    assert meera.evaluate("!!document.activeElement.closest('[role=dialog]')")
+    meera.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    expect(delete).to_be_focused()
+    delete.click()
+    meera.get_by_role("button", name="Confirm delete").click()
+    expect(file_row(meera, name)).to_have_count(0)
+    assert name not in search_names(meera, sentence)
+    assert no_sideways_scroll(meera)
+
+
+def test_move_shows_new_audience_and_search_follows(login, tmp_path):
+    name = unique("moving") + ".pdf"
+    sentence = f"Shift roster {unique('roster')}"
+    meera = login("meera")
+    upload_one(meera, tmp_path, "HR", name, sentence)
+    rohan = login("rohan")
+    assert name not in search_names(rohan, sentence)
+    file_row(meera, name).get_by_role("button", name="Move", exact=True).click()
+    dialog = meera.get_by_role("dialog")
+    dialog.get_by_label("Target folder").select_option("HR/Payslips/Rohan")
+    expect(dialog).to_contain_text("Who can see it: meera, rohan")
+    dialog.get_by_role("button", name="Confirm move").click()
+    expect(dialog).to_have_count(0)
+    assert name in search_names(rohan, sentence)
+
+
+def test_replace_swaps_the_content(login, tmp_path):
+    name = unique("versioned") + ".pdf"
+    old, new = f"Version one {unique('v1')}", f"Version two {unique('v2')}"
+    meera = login("meera")
+    upload_one(meera, tmp_path, "HR", name, old)
+    replacement = write_pdf(tmp_path / "new", name, [new])
+    file_row(meera, name).get_by_role("button", name="Replace", exact=True).click()
+    dialog = meera.get_by_role("dialog")
+    dialog.get_by_label("Replacement PDF").set_input_files(str(replacement))
+    expect(dialog).to_contain_text("Who can see it: meera")
+    dialog.get_by_role("button", name="Confirm replace").click()
+    expect(dialog).to_have_count(0)
+    texts = [hit["text"] for hit in search_hits(meera, new) if hit["name"] == name]
+    assert texts and all(new in text and old not in text for text in texts), texts
+
+
+def test_upload_page_fits_a_phone(login):
+    meera = login("meera", 360, 740)
+    open_upload(meera)
+    assert no_sideways_scroll(meera)
