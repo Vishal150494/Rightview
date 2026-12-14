@@ -201,3 +201,13 @@ def test_replace_takes_the_new_name(login, tmp_path):
     expect(file_row(meera, old_name)).to_have_count(0)
     assert new_name in search_names(meera, new)
     assert old_name not in search_names(meera, new)
+
+
+def test_same_file_can_be_picked_again_after_saving(login, tmp_path):
+    name = unique("again") + ".pdf"
+    meera = login("meera")
+    path = upload_one(meera, tmp_path, "HR", name, f"Picked twice {unique('p')}")
+    meera.get_by_label("Choose files").set_input_files([str(path)])
+    save_button = meera.get_by_role("button", name="Save", exact=True)
+    expect(save_button).to_be_enabled()
+    expect(meera.locator("main li").filter(has_text=name)).to_contain_text("Waiting")
