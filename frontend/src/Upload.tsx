@@ -61,7 +61,8 @@ export default function Upload({ folders }: { folders: Folder[] }) {
     api(cache, '/api/upload/audience', 'GET', { folder, file_id: action.file.file_id }).then(value => { if (active) setActionAudience(value) }).catch(e => { if (active) setActionError(detail(e)) })
     return () => { active = false }
   }, [cache, action, destination, moveSub])
-  function pick(list: FileList | null) {
+  function pick(input: HTMLInputElement) {
+    const list = input.files
     if (!list) return
     const base = join(target, sub)
     setQueue(Array.from(list, file => {
@@ -69,6 +70,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       const folder = join(base, parts.join('/'))
       return { file, folder, state: /\.pdf$/i.test(file.name) ? 'Waiting' : 'Not a PDF, not uploaded' }
     }))
+    input.value = ''
     setAudiences({}); setChecks({}); setError(''); setFinished(false)
   }
   async function send() {
@@ -118,8 +120,8 @@ export default function Upload({ folders }: { folders: Folder[] }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" className="min-h-11" onClick={() => fileInput.current?.click()}>Choose files</Button>
-          <input ref={fileInput} className="sr-only" type="file" accept=".pdf" multiple aria-label="Choose files" onChange={e => pick(e.target.files)} />
-          {directorySupported && <><Button variant="outline" className="min-h-11" onClick={() => folderInput.current?.click()}>Choose folder</Button><input ref={folderInput} className="sr-only" type="file" multiple aria-label="Choose folder" {...{ webkitdirectory: '' }} onChange={e => pick(e.target.files)} /></>}
+          <input ref={fileInput} className="sr-only" type="file" accept=".pdf" multiple aria-label="Choose files" onChange={e => pick(e.currentTarget)} />
+          {directorySupported && <><Button variant="outline" className="min-h-11" onClick={() => folderInput.current?.click()}>Choose folder</Button><input ref={folderInput} className="sr-only" type="file" multiple aria-label="Choose folder" {...{ webkitdirectory: '' }} onChange={e => pick(e.currentTarget)} /></>}
           <span className="text-sm text-neutral-600">{queue.length} {queue.length === 1 ? 'file' : 'files'} chosen</span>
         </div>
         {paths.map(folder => <div key={folder} className="min-w-0 space-y-2 [overflow-wrap:anywhere]">{audiences[folder] && <><p>Who will see files in {folder}: {names(audiences[folder])}</p>{!audiences[folder].can_add && <p>You can't add files to {folder}</p>}{audiences[folder].everyone && <Alert><Label className="min-h-11 min-w-0 items-center leading-normal [overflow-wrap:anywhere]"><input type="checkbox" className="shrink-0" checked={!!checks[folder]} onChange={e => setChecks({ ...checks, [folder]: e.target.checked })} /> I understand everyone in the company can read files in {folder}</Label></Alert>}</>}</div>)}
@@ -141,7 +143,10 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       <Dialog.Root open={!!action} onOpenChange={open => { if (!open) setAction(null) }}>
       {action && <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" /><Dialog.Popup aria-label={`${action.kind} ${action.file.name}`} finalFocus={actionTrigger} initialFocus className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg min-w-0 -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-y-auto rounded-lg border bg-white p-4 shadow-lg [overflow-wrap:anywhere]"><Dialog.Title className="font-semibold">{action.kind} {action.file.name}</Dialog.Title>
         {actionError && <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert>}
-        {action.kind === 'replace' && <Input aria-label="Replacement PDF" type="file" accept=".pdf" className="h-11" onChange={e => setReplacement(e.target.files?.[0] ?? null)} />}
+        {action.kind === 'replace' && <Input aria-label="Replacement PDF" type="file" accept=".pdf" className="h-11" onChange={e => {
+          setReplacement(e.currentTarget.files?.[0] ?? null)
+          e.currentTarget.value = ''
+        }} />}
         {action.kind === 'replace' && replacement && <p>
           {replacement.name === action.file.name ? 'Name stays: ' : 'New name: '}{replacement.name}
         </p>}

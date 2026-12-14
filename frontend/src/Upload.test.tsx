@@ -20,6 +20,47 @@ test('shows the audience before uploading', async () => {
   expect(await screen.findByText('Who will see files in HR: meera')).toBeTruthy()
 })
 
+test.each(['Choose files', 'Choose folder'])('%s can queue the same file again after saving', async label => {
+  const directory = label === 'Choose folder'
+  if (directory) Object.defineProperty(HTMLInputElement.prototype, 'webkitdirectory', { configurable: true, value: false })
+  history.replaceState(null, '', '/upload')
+  const folder = directory ? 'HR/Batch' : 'HR'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files' && init.method === 'POST') return Response.json({ file_id: 9, folder, name: 'a.pdf', status: 'ready', reason: null }, { status: 201 })
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  try {
+    render(<App />)
+    const picker = await screen.findByLabelText(label) as HTMLInputElement
+    const file = new File(['pdf'], 'a.pdf', { type: 'application/pdf' })
+    if (directory) Object.defineProperty(file, 'webkitRelativePath', { value: 'Batch/a.pdf' })
+    // jsdom cannot set a nonempty file input value or suppress a repeated pick.
+    Object.defineProperty(picker, 'value', { configurable: true, writable: true, value: '' })
+    function choose() {
+      if (picker.value === file.name) return
+      picker.value = file.name
+      fireEvent.change(picker, { target: { files: [file] } })
+    }
+
+    choose()
+    await screen.findByText(`Who will see files in ${folder}: meera`)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('1 ready, 0 unreadable, 0 not uploaded')
+
+    choose()
+    await screen.findByText('Waiting')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false))
+    expect(screen.queryByText('1 ready, 0 unreadable, 0 not uploaded')).toBeNull()
+  } finally {
+    if (directory) delete (HTMLInputElement.prototype as Partial<HTMLInputElement>).webkitdirectory
+  }
+})
+
 
 test('shows recovery instructions and asks before deleting', async () => {
   history.replaceState(null, '', '/upload')
