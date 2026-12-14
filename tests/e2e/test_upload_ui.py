@@ -173,3 +173,31 @@ def test_upload_page_fits_a_phone(login):
     meera = login("meera", 360, 740)
     open_upload(meera)
     assert no_sideways_scroll(meera)
+
+
+def test_replace_takes_the_new_name(login, tmp_path):
+    """D61: Replace renames the file; a name already used in the folder is refused and nothing changes."""
+    old_name, new_name, other_name = (unique(x) + ".pdf" for x in ("before", "after", "taken"))
+    old, new = f"Old text {unique('o')}", f"New text {unique('n')}"
+    meera = login("meera")
+    upload_one(meera, tmp_path, "HR", old_name, old)
+    upload_one(meera, tmp_path, "HR", other_name, f"Other file {unique('f')}")
+    clash = write_pdf(tmp_path / "clash", other_name, [new])
+    renamed = write_pdf(tmp_path / "renamed", new_name, [new])
+
+    file_row(meera, old_name).get_by_role("button", name="Replace", exact=True).click()
+    dialog = meera.get_by_role("dialog")
+    dialog.get_by_label("Replacement PDF").set_input_files(str(clash))
+    expect(dialog).to_contain_text(f"New name: {other_name}")
+    dialog.get_by_role("button", name="Confirm replace").click()
+    expect(dialog).to_contain_text("already exists")
+    assert old_name in search_names(meera, old)
+
+    dialog.get_by_label("Replacement PDF").set_input_files(str(renamed))
+    expect(dialog).to_contain_text(f"New name: {new_name}")
+    dialog.get_by_role("button", name="Confirm replace").click()
+    expect(dialog).to_have_count(0)
+    expect(file_row(meera, new_name)).to_contain_text("Ready")
+    expect(file_row(meera, old_name)).to_have_count(0)
+    assert new_name in search_names(meera, new)
+    assert old_name not in search_names(meera, new)
