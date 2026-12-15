@@ -172,7 +172,9 @@ def test_excerpt_setting(tmp_path, monkeypatch, value, expected):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RIGHTVIEW_EXCERPTS", value)
     if expected is None:
-        with pytest.raises(access.SettingsError, match="^RIGHTVIEW_EXCERPTS must be a whole number from 1 to 5$"):
+        # ValueError, not access.SettingsError: test_access.py reloads access, which makes a new
+        # SettingsError class while settings.py keeps the old one (order-dependent under xdist).
+        with pytest.raises(ValueError, match="^RIGHTVIEW_EXCERPTS must be a whole number from 1 to 5$"):
             load_settings()
     else:
         assert load_settings().excerpts == expected
