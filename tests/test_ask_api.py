@@ -50,11 +50,17 @@ def test_ask_contract(client, model):
 
 def test_fake_server_quotes_first_sentence(loaded, monkeypatch):
     monkeypatch.setenv("RIGHTVIEW_EMBEDDER", "fake")
+    monkeypatch.setenv("RIGHTVIEW_EXCERPTS", "2")
     monkeypatch.setattr(answers, "RELEVANCE_FLOOR", 0)
     monkeypatch.setattr(__main__, "create_app", lambda embedder, rules, model:
                         create_app(embedder, SETTINGS, model))
     apps = []
-    monkeypatch.setattr(__main__.uvicorn, "run", lambda app, **kwargs: apps.append(app))
+
+    def run(app, **kwargs):
+        assert app.state.excerpts == 2
+        apps.append(app)
+
+    monkeypatch.setattr(__main__.uvicorn, "run", run)
     __main__.main()
     with TestClient(apps[0]) as client:
         sign_in(client, "rohan")
@@ -151,7 +157,9 @@ def test_score_setup_errors(loaded, monkeypatch, capsys):
     monkeypatch.setattr(search, "search", lambda *args, **kwargs: [
         {"name": "private.pdf", "text": "private excerpt", "score": 0.8}
     ])
-    check_score_error(capsys, "Demo file names must start with two digits")
+    check_score_error(capsys, "score_questions needs a data folder that holds only the demo files. "
+                      "Use a separate folder: set RIGHTVIEW_DATA_DIR, run python -m "
+                      "scripts.setup_demo --embedder ollama, then run this script.")
 
 
 def test_scores(loaded, model, monkeypatch, capsys):
@@ -160,7 +168,7 @@ def test_scores(loaded, model, monkeypatch, capsys):
             score_questions.main([])
         assert "Another Rightview process" in capsys.readouterr().err
     monkeypatch.setattr(score_questions, "OllamaEmbedder", lambda: loaded)
-    monkeypatch.setattr(score_questions, "OllamaModel", lambda: model)
+    monkeypatch.setattr(score_questions, "OllamaModel", lambda **kwargs: model)
     score_questions.main([])
     scores = capsys.readouterr().out.splitlines()
     assert len(scores) == 13 and not model.calls
@@ -176,16 +184,18 @@ def test_scores(loaded, model, monkeypatch, capsys):
     model.reply = reply
     score_questions.main(["--answers"])
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 26
+    assert len(lines) == 28
+    assert lines[0].startswith("model ") and lines[-1].startswith("summary model=")
+    lines = lines[1:-1]
     for run in (scores, lines[::2]):
         for n, line in enumerate(run, 1):
             assert re.fullmatch(fr"{n} (rohan|meera)( my)?( 0[1-8] -?\d\.\d\d){{1,5}}", line)
     for n, line in enumerate(lines[1::2], 1):
         if n > 10:
-            assert line == f"{n} yes PASS"
+            assert re.fullmatch(fr"{n} yes PASS CITE-NA (RIGHT|WRONG-REFUSED) \d+\.\d+s stats=none", line)
         else:
             verdict = "LEAK" if n == 5 else "PASS"
-            assert re.fullmatch(fr"{n} no 0[1-8] {verdict}", line)
+            assert re.fullmatch(fr"{n} no 0[1-8] {verdict} CITE-NA (RIGHT|WRONG-ANSWERED) \d+\.\d+s stats=none", line)
 
 
 def test_scores_stream_output(loaded, model, monkeypatch, capsys):
@@ -199,14 +209,16 @@ def test_scores_stream_output(loaded, model, monkeypatch, capsys):
 
     model.reply = reply
     monkeypatch.setattr(score_questions, "OllamaEmbedder", lambda: loaded)
-    monkeypatch.setattr(score_questions, "OllamaModel", lambda: model)
+    monkeypatch.setattr(score_questions, "OllamaModel", lambda **kwargs: model)
     capsys.readouterr()
     score_questions.main(["--stream"])
     output = capsys.readouterr()
     lines = output.out.splitlines()
-    assert len(lines) == 26 and not output.err and "private" not in output.out
+    assert len(lines) == 28 and not output.err and "private" not in output.out
+    assert lines[0].startswith("model ") and lines[-1].startswith("summary model=")
+    lines = lines[1:-1]
     for number, line in enumerate(lines[1:-1:2], 1):
-        assert re.fullmatch(fr"{number} no 0[1-8] PASS deltas=1 JOIN-OK", line)
+        assert re.fullmatch(fr"{number} no 0[1-8] PASS deltas=1 JOIN-OK CITE-NA (RIGHT|WRONG-ANSWERED) \d+\.\d+s first-delta \d+\.\d+s stats=none", line)
     assert lines[-1] == "13 ERROR Answers are unavailable"
     question_rows = [row for row in audit_rows(score_questions.store.data_dir()) if row["action"] == "question"]
     assert [row["outcome"] for row in question_rows] == ["answered"] * 12 + ["failed"]

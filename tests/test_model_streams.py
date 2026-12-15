@@ -49,13 +49,13 @@ def ollama_transport(monkeypatch):
 @pytest.mark.anyio
 async def test_ollama_stream_request_and_completion(ollama_transport):
     factory, client, chat_stream, events = ollama_transport
-    model = OllamaModel()
+    model = OllamaModel(model="custom:latest")
     generator = model.stream(MESSAGES)
     factory.assert_not_called()
     assert [part async for part in generator] == ["first", "second"]
     factory.assert_called_once_with(host="http://127.0.0.1:11434", timeout=180)
     client.chat.assert_awaited_once_with(
-        model="llama3.2:3b", messages=MESSAGES, format=SCHEMA,
+        model="custom:latest", messages=MESSAGES, format=SCHEMA,
         options={"temperature": 0, "num_ctx": 4096}, stream=True,
     )
     chat_stream.aclose.assert_awaited_once()
@@ -63,6 +63,25 @@ async def test_ollama_stream_request_and_completion(ollama_transport):
     assert events == ["stream closed", "client closed"]
     assert [part async for part in model.stream(MESSAGES)] == ["first", "second"]
     assert factory.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_stream_resets_and_captures_stats(ollama_transport):
+    _, client, chat_stream, _ = ollama_transport
+    chat_stream.__aiter__.return_value = [
+        SimpleNamespace(message=SimpleNamespace(content="first"), done=False),
+        SimpleNamespace(message=SimpleNamespace(content=""), done=True, prompt_eval_count=11,
+                        prompt_eval_duration=1200000000, eval_count=4, eval_duration=300000000),
+    ]
+    model = OllamaModel()
+    model.last_stats = {"old": 1}
+    generator = model.stream(MESSAGES)
+    assert await anext(generator) == "first"
+    assert client.chat.await_args.kwargs["model"] == "qwen2.5:7b"
+    assert model.last_stats is None
+    assert [part async for part in generator] == [""]
+    assert model.last_stats == {"prompt_eval_count": 11, "prompt_eval_duration": 1200000000,
+                                "eval_count": 4, "eval_duration": 300000000}
 
 
 @pytest.mark.anyio

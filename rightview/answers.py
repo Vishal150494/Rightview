@@ -1,4 +1,5 @@
 import logging
+import re
 
 from . import accounts, search, store
 from .lock import shared_lock
@@ -7,6 +8,11 @@ from .models import MODEL_FAILURE, ModelError
 
 REFUSAL = "I can't find that in documents you can access."
 RELEVANCE_FLOOR = 0.45
+CITATION_COVERAGE = 0.5
+STOP_WORDS = set(
+    "the and for from with are was were their they them this that its when which what where who "
+    "how does per has have not can will into than then".split()
+)
 
 
 def _refusal():
@@ -36,11 +42,11 @@ def _messages(username, folder, hits, question):
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-def _prepare(username, question, embedder, personal, named):
+def _prepare(username, question, embedder, personal, named, excerpts=3):
     vector = embedder.embed_query(question)
     with shared_lock:
         hits, catalog, counts = search.retrieve_with_counts(
-            username, question, vector, 5, personal, named, RELEVANCE_FLOOR)
+            username, question, vector, excerpts, personal, named, RELEVANCE_FLOOR)
         sent = [hit for hit in hits if hit["score"] >= RELEVANCE_FLOOR]
         user = accounts.get_user(username) if sent else None
         if user is None:
@@ -58,11 +64,46 @@ def _recheck(username, question, personal, named, sent, catalog):
     return current
 
 
+def _content_words(text):
+    return set(re.findall(r"[^\W\d_]{3,}", text.lower())) - STOP_WORDS
+
+
+def _numbers(text):
+    runs = re.findall(r"\d+(?:,\d+)*", text)
+    numbers = {run.replace(",", "") for run in runs}
+    return {number for number in numbers if len(number) > 1}
+
+
+def _checked_citations(text, sent, cited):
+    words = _content_words(text)
+    numbers = _numbers(text)
+    strong = {}
+    shared_numbers = {}
+    for n, hit in enumerate(sent, 1):
+        excerpt = hit["text"]
+        shared_numbers[n] = numbers & _numbers(excerpt) if numbers else set()
+        coverage = len(words & _content_words(excerpt)) / len(words) if words else 1
+        if coverage >= CITATION_COVERAGE and (not numbers or shared_numbers[n]):
+            strong[n] = coverage
+
+    kept = cited & strong.keys()
+    covered_numbers = set().union(*(shared_numbers[n] for n in kept))
+    kept.update(n for n in cited if shared_numbers[n] - covered_numbers)
+    if kept:
+        return kept
+    if strong:
+        return {max(strong, key=lambda n: (strong[n], -n))}
+    return cited
+
+
 def _finish(reply, sent, current):
     text = reply["answer"].strip()
     if not text or text.removesuffix(".").rstrip().casefold() == REFUSAL[:-1].casefold():
         return _refusal()
-    cited = {n for n in reply["sources"] if type(n) is int}
+    cited = {n for n in reply["sources"] if type(n) is int and 1 <= n <= len(sent)}
+    if not cited:
+        return _refusal()
+    cited = _checked_citations(text, sent, cited)
     sources = []
     for n, hit in enumerate(sent, 1):
         if n in cited:
@@ -71,8 +112,6 @@ def _finish(reply, sent, current):
                       "page": hit["page"]}
             if source not in sources:
                 sources.append(source)
-    if not sources:
-        return _refusal()
     return {"answer": text, "refused": False, "sources": sources}
 
 
@@ -84,12 +123,12 @@ def _complete(model, messages):
         raise ModelError(MODEL_FAILURE) from None
 
 
-def answer(username, question, embedder, model, personal, named=None):
+def answer(username, question, embedder, model, personal, named=None, *, excerpts=3):
     row_id = store.begin_question(username, question, personal)
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:
-        sent, catalog, folder, counts = _prepare(username, question, embedder, personal, named)
+        sent, catalog, folder, counts = _prepare(username, question, embedder, personal, named, excerpts)
         result, outcome = _refusal(), "refused"
         if sent:
             reply = _complete(model, _messages(username, folder, sent, question))

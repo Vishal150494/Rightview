@@ -33,32 +33,45 @@ def validate_reply(reply):
 
 
 class OllamaModel:
-    def __init__(self, client=None):
+    def __init__(self, client=None, model="qwen2.5:7b"):
         self.client = client
+        self.model = model
+        self.last_stats = None
+
+    def _save_stats(self, response):
+        fields = ("prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration")
+        self.last_stats = {field: value if type(value := getattr(response, field, None)) is int else None
+                           for field in fields}
 
     def complete(self, messages):
+        self.last_stats = None
         try:
             if self.client is None:
                 self.client = ollama.Client(host="http://127.0.0.1:11434", timeout=180)
             response = self.client.chat(
-                model="llama3.2:3b", messages=messages, format=SCHEMA,
+                model=self.model, messages=messages, format=SCHEMA,
                 options={"temperature": 0, "num_ctx": 4096},
             )
-            return validate_reply(json.loads(response.message.content))
+            result = validate_reply(json.loads(response.message.content))
+            self._save_stats(response)
+            return result
         except Exception:
             raise ModelError(MODEL_FAILURE) from None
 
     async def stream(self, messages):
+        self.last_stats = None
         try:
             client = ollama.AsyncClient(host="http://127.0.0.1:11434", timeout=180)
             chat = None
             interrupted = False
             try:
                 chat = await client.chat(
-                    model="llama3.2:3b", messages=messages, format=SCHEMA,
+                    model=self.model, messages=messages, format=SCHEMA,
                     options={"temperature": 0, "num_ctx": 4096}, stream=True,
                 )
                 async for chunk in chat:
+                    if getattr(chunk, "done", False):
+                        self._save_stats(chunk)
                     yield chunk.message.content
             except BaseException as error:
                 interrupted = not isinstance(error, Exception)
