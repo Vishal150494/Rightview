@@ -123,8 +123,9 @@ def _complete(model, messages):
         raise ModelError(MODEL_FAILURE) from None
 
 
-def answer(username, question, embedder, model, personal, named=None, *, excerpts=3):
-    row_id = store.begin_question(username, question, personal)
+def answer(username, question, embedder, model, personal, named=None, *, excerpts=3, row_id=None):
+    if row_id is None:
+        row_id = store.begin_question(username, question, personal)
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:

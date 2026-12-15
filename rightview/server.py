@@ -2,13 +2,14 @@ import hmac
 import logging
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from threading import Lock
 from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import unquote
 
-from anyio import to_thread
+from anyio import get_cancelled_exc_class, to_thread
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -17,6 +18,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import access, accounts, answer_stream, answers, index, pipeline, search, store
+from .answer_queue import BUSY, AnswerQueue, QueueBusy
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
@@ -592,6 +594,21 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None,
                   telemetry={"auto_configure": False}, dependencies=[Depends(protect_changes)])
     app.state.startup = startup
+    app.state.answer_queue = AnswerQueue()
+
+    def join_answer_queue():
+        queue = app.state.answer_queue
+        try:
+            return queue, queue.join()
+        except QueueBusy:
+            raise HTTPException(503, BUSY) from None
+
+    busy_response = {503: {
+        "description": BUSY,
+        "content": {"application/json": {"schema": {
+            "type": "object", "required": ["detail"], "properties": {"detail": {"type": "string"}},
+        }}},
+    }}
 
     # Starlette re-raises errors handled by its outer 500 handler to the server.
     # Catch them here so uvicorn never logs the original exception.
@@ -632,30 +649,53 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             raise HTTPException(503, store.AUDIT_FAILURE) from None
         return SearchResults(personal, [SearchHit(**hit) for hit in hits])
 
-    @app.post("/api/ask")
-    def ask(body: SearchQuestion, user: Identity = Depends(current_user)) -> Answer:
+    @app.post("/api/ask", responses=busy_response)
+    async def ask(body: SearchQuestion, user: Identity = Depends(current_user)) -> Answer:
         can_ask(user)
+        question = body.question
+        personal = search.is_personal(question)
+        queue, ticket = join_answer_queue()
         try:
-            return answers.answer(user.username, body.question, embedder, model,
-                                  search.is_personal(body.question), excerpts=app.state.excerpts)
+            row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
+            try:
+                async for _ in queue.positions(ticket):
+                    pass
+            except QueueBusy:
+                await to_thread.run_sync(partial(
+                    store.finish_question, row_id, "failed", sent_files=None, cited_files=[],
+                    scope_file_count=None, excluded_chunk_count=None, below_floor_count=None))
+                raise HTTPException(503, BUSY) from None
+            except get_cancelled_exc_class():
+                await answer_stream.stop_question(row_id)
+                raise
+            return await to_thread.run_sync(partial(
+                answers.answer, user.username, question, embedder, model, personal,
+                excerpts=app.state.excerpts, row_id=row_id))
         except EmbeddingError:
             raise HTTPException(503, "Search is unavailable") from None
         except ModelError:
             raise HTTPException(503, MODEL_FAILURE) from None
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
+        finally:
+            queue.leave(ticket)
 
     @app.post("/api/ask/stream", response_class=StreamingResponse,
-              responses={200: {"content": {"text/event-stream": {}}}})
+              responses={200: {"content": {"text/event-stream": {}}}, **busy_response})
     async def ask_stream(body: SearchQuestion, user: Identity = Depends(current_user)):
         can_ask(user)
         question = body.question
         personal = search.is_personal(question)
+        queue, ticket = join_answer_queue()
+        row_id = None
         try:
             row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
-        return answer_stream.response(row_id, user.username, question, personal, embedder, model,
+        finally:
+            if row_id is None:
+                queue.leave(ticket)
+        return answer_stream.response(queue, ticket, row_id, user.username, question, personal, embedder, model,
                                       excerpts=app.state.excerpts)
 
     @app.get("/api/upload/folders")

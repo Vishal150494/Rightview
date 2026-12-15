@@ -60,6 +60,7 @@ def events(response):
         name, data = event.split("\n")
         assert name.startswith("event: ") and data.startswith("data: ")
         result.append((name[7:], json.loads(data[6:])))
+    assert result.pop(0) == ("started", {})
     assert all(name == "delta" for name, _ in result[:-1])
     assert result[-1][0] in {"final", "error"}
     return result
@@ -370,6 +371,7 @@ def test_disconnect_finalises_exactly_one_row(client, model, when):
         assert not model.calls and not body
     else:
         assert model.closed
+        assert body.pop(0) == b"event: started\ndata: {}\n\n"
         if when == "model start":
             assert not body and model.fragments_produced == 0
         elif when in ("delta", "send error"):

@@ -9,7 +9,7 @@ function setup(response: Response) {
   const cache = new QueryClient()
   cache.setQueryData(sessionKey, { username: 'demo', roles: [], csrf_token: crypto.randomUUID() })
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
-  const handlers = { onDelta: vi.fn(), onFinal: vi.fn(), onError: vi.fn() }
+  const handlers = { onQueued: vi.fn(), onStarted: vi.fn(), onDelta: vi.fn(), onFinal: vi.fn(), onError: vi.fn() }
   const controller = new AbortController()
   return { handlers, controller, cache, run: () => askStream(cache, 'Question', controller.signal, handlers) }
 }
@@ -29,6 +29,18 @@ test('decodes byte splits, skips invalid deltas and unknown events, and stops at
   await run()
   expect(handlers.onDelta.mock.calls).toEqual([['₹']])
   expect(handlers.onFinal.mock.calls).toEqual([[final]])
+  expect(handlers.onError).not.toHaveBeenCalled()
+})
+
+test('decodes queue positions and start, ignoring invalid positions', async () => {
+  const queued = (data: unknown) => 'event: queued\ndata: ' + JSON.stringify(data) + '\n\n'
+  const frames = [null, {}, { ahead: '2' }, { ahead: true }, { ahead: 0 }, { ahead: -1 }, { ahead: 1.5 }]
+  const { handlers, run } = setup(new Response(
+    frames.map(queued).join('') + queued({ ahead: 3 }) + queued({ ahead: 1 }) +
+    'event: started\ndata: {}\n\nevent: final\ndata: {"answer":"Done","refused":false,"sources":[]}\n\n'))
+  await run()
+  expect(handlers.onQueued.mock.calls).toEqual([[3], [1]])
+  expect(handlers.onStarted.mock.calls).toEqual([[]])
   expect(handlers.onError).not.toHaveBeenCalled()
 })
 

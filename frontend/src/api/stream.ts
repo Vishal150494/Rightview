@@ -1,11 +1,17 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { api } from './client'
-import type { DeltaEvent, ErrorEvent, FinalPayload } from './streamEvents'
+import type { DeltaEvent, ErrorEvent, FinalPayload, QueuedEvent, StartedEvent } from './streamEvents'
 
 type Handlers = {
+  onQueued?: (ahead: QueuedEvent['ahead']) => void
+  onStarted?: () => void
   onDelta: (text: DeltaEvent['text']) => void
   onFinal: (answer: FinalPayload) => void
   onError: (detail: ErrorEvent['detail']) => void
+}
+
+function isStarted(value: unknown): value is StartedEvent {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0
 }
 
 function isAnswer(value: unknown): value is FinalPayload {
@@ -21,13 +27,24 @@ function isAnswer(value: unknown): value is FinalPayload {
 function dispatch(frame: string, handlers: Handlers) {
   const lines = frame.split(/\r?\n/)
   const name = lines.find(line => line.startsWith('event:'))?.slice(6).trim()
-  if (name !== 'delta' && name !== 'final' && name !== 'error') return false
+  if (name !== 'queued' && name !== 'started' && name !== 'delta' && name !== 'final' && name !== 'error') return false
   const data = lines.filter(line => line.startsWith('data:'))
   let value: unknown
   try {
     if (data.length === 1) value = JSON.parse(data[0].slice(5))
   } catch {
     // Missing and invalid data follow the same event-specific rules below.
+  }
+  if (name === 'queued') {
+    if (value && typeof value === 'object' && 'ahead' in value &&
+        typeof value.ahead === 'number' && Number.isInteger(value.ahead) && value.ahead >= 1) {
+      handlers.onQueued?.(value.ahead)
+    }
+    return false
+  }
+  if (name === 'started') {
+    if (isStarted(value)) handlers.onStarted?.()
+    return false
   }
   if (name === 'delta') {
     if (value && typeof value === 'object' && 'text' in value && typeof value.text === 'string') {

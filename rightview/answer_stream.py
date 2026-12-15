@@ -3,12 +3,12 @@ import logging
 from functools import partial
 from time import monotonic
 
-from anyio import CancelScope, current_time, fail_after, to_thread
+from anyio import CancelScope, create_task_group, current_time, fail_after, to_thread
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
-from starlette.requests import ClientDisconnect
 
 from . import answers, store
+from .answer_queue import BUSY, QueueBusy
 from .embeddings import EmbeddingError
 from .lock import locked
 from .models import MODEL_FAILURE, ModelError
@@ -49,10 +49,14 @@ async def _next_fragment(fragments, deadline):
         raise ModelError(MODEL_FAILURE) from None
 
 
-async def _events(row_id, username, question, personal, embedder, model, excerpts=3):
+async def _events(queue, ticket, row_id, username, question, personal, embedder, model, excerpts):
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:
+        async for ahead in queue.positions(ticket):
+            yield _event("queued", {"ahead": ahead})
+        deadline = current_time() + GENERATION_TIMEOUT
+        yield _event("started", {})
         sent, catalog, folder, counts = await to_thread.run_sync(
             answers._prepare, username, question, embedder, personal, None, excerpts)
         recheck = partial(answers._recheck, username, question, personal, None, sent, catalog)
@@ -63,7 +67,6 @@ async def _events(row_id, username, question, personal, embedder, model, excerpt
             buffer = []
             last_release = None
             messages = answers._messages(username, folder, sent, question)
-            deadline = current_time() + GENERATION_TIMEOUT
             fragments = model.stream(messages)
             try:
                 while (fragment := await _next_fragment(fragments, deadline)) is not None:
@@ -86,6 +89,8 @@ async def _events(row_id, username, question, personal, embedder, model, excerpt
     except store.AuditError:
         yield _event("error", {"detail": store.AUDIT_FAILURE})
         return
+    except QueueBusy:
+        detail = BUSY
     except EmbeddingError:
         detail = "Search is unavailable"
     except ModelError:
@@ -105,34 +110,46 @@ async def _events(row_id, username, question, personal, embedder, model, excerpt
     yield _event("error", {"detail": detail})
 
 
-async def _cleanup(body, row_id):
+async def stop_question(row_id):
+    with CancelScope(shield=True):
+        try:
+            await to_thread.run_sync(store.stop_question, row_id)
+        except store.AuditError:
+            logger.error(store.AUDIT_FAILURE)
+
+
+async def _cleanup(body, queue, ticket, row_id):
     with CancelScope(shield=True):
         try:
             # The generator may be suspended at a yield if sending the event was interrupted.
             await body.aclose()
         finally:
-            try:
-                await to_thread.run_sync(store.stop_question, row_id)
-            except store.AuditError:
-                logger.error(store.AUDIT_FAILURE)
+            queue.leave(ticket)
+            await stop_question(row_id)
 
 
 class _AnswerResponse(StreamingResponse):
     async def __call__(self, scope, receive, send):
-        completed = False
         try:
-            await super().__call__(scope, receive, send)
-            completed = True
-        except ClientDisconnect:
-            pass
+            # Listen even on ASGI 2.4, when a queued stream may have nothing to send.
+            async with create_task_group() as tasks:
+                async def disconnect():
+                    await self.listen_for_disconnect(receive)
+                    tasks.cancel_scope.cancel()
+
+                tasks.start_soon(disconnect)
+                try:
+                    await self.stream_response(send)
+                except OSError:
+                    pass  # The transport closed while sending.
+                finally:
+                    tasks.cancel_scope.cancel()
         finally:
-            if not completed:
-                # Starlette skips the background task if sending raised or the response was cancelled.
-                await self.background()
+            await self.background()
 
 
-def response(row_id, username, question, personal, embedder, model, *, excerpts=3):
-    body = _events(row_id, username, question, personal, embedder, model, excerpts)
+def response(queue, ticket, row_id, username, question, personal, embedder, model, *, excerpts=3):
+    body = _events(queue, ticket, row_id, username, question, personal, embedder, model, excerpts)
     return _AnswerResponse(body, media_type="text/event-stream",
                            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-                           background=BackgroundTask(_cleanup, body, row_id))
+                           background=BackgroundTask(_cleanup, body, queue, ticket, row_id))

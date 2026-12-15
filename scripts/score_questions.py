@@ -9,6 +9,7 @@ from time import monotonic
 import anyio
 
 from rightview import access, accounts, answer_stream, answers, index, search, store
+from rightview.answer_queue import AnswerQueue
 from rightview.embeddings import EmbeddingError, OllamaEmbedder
 from rightview.instance import InstanceBusy, instance_lock
 from rightview.models import ModelError, OllamaModel
@@ -74,7 +75,9 @@ def leaked(number, result):
 
 
 async def _collect_stream(row_id, user, question, personal, embedder, model, started, first_delta, excerpts):
-    body = answer_stream._events(row_id, user, question, personal, embedder, model, excerpts)
+    queue = AnswerQueue()
+    ticket = queue.join()
+    body = answer_stream._events(queue, ticket, row_id, user, question, personal, embedder, model, excerpts)
     events = []
     try:
         async for frame in body:
@@ -83,7 +86,7 @@ async def _collect_stream(row_id, user, question, personal, embedder, model, sta
                 first_delta.append(monotonic() - started)
             events.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
     finally:
-        await answer_stream._cleanup(body, row_id)
+        await answer_stream._cleanup(body, queue, ticket, row_id)
     return events
 
 

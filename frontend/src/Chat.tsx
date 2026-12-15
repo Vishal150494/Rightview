@@ -11,6 +11,7 @@ type Turn = {
   question: string
   text: string
   status: 'running' | 'stopped' | 'answered' | 'error'
+  progress?: string
   sources?: FinalPayload['sources']
 }
 
@@ -22,7 +23,7 @@ function Answer({ turn }: { turn: Turn }) {
   return (
     <div className={provisional ? 'text-neutral-500' : 'text-neutral-900'}>
       {provisional && <p className="mb-2 text-xs font-medium">
-        {turn.status === 'running' ? 'Checking access…' : 'Stopped (not a final answer)'}
+        {turn.status === 'running' ? turn.progress : 'Stopped (not a final answer)'}
       </p>}
       <p className="whitespace-pre-wrap leading-7">{turn.text}</p>
       {!!turn.sources?.length && (
@@ -81,7 +82,7 @@ export default function Chat() {
     active.current = controller
     const question = draft.trim()
     setDraft('')
-    setTurns(previous => [...previous, { question, text: '', status: 'running' }])
+    setTurns(previous => [...previous, { question, text: '', status: 'running', progress: 'Sending…' }])
 
     function fail(detail: string) {
       updateLast(() => ({ question, text: detail, status: 'error' }))
@@ -89,7 +90,12 @@ export default function Chat() {
 
     try {
       await askStream(cache, question, controller.signal, {
-        onDelta: text => updateLast(turn => ({ ...turn, text: turn.text + text })),
+        onQueued: ahead => updateLast(turn => ({
+          ...turn,
+          progress: `Waiting for ${ahead} earlier ${ahead === 1 ? 'question' : 'questions'}…`,
+        })),
+        onStarted: () => updateLast(turn => ({ ...turn, progress: 'Reading your documents…' })),
+        onDelta: text => updateLast(turn => ({ ...turn, text: turn.text + text, progress: 'Checking access…' })),
         onFinal: result => updateLast(() => ({
           question, status: 'answered', text: result.answer,
           sources: result.refused ? [] : result.sources,
