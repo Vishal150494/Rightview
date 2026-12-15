@@ -151,7 +151,9 @@ def test_score_setup_errors(loaded, monkeypatch, capsys):
     monkeypatch.setattr(search, "search", lambda *args, **kwargs: [
         {"name": "private.pdf", "text": "private excerpt", "score": 0.8}
     ])
-    check_score_error(capsys, "Demo file names must start with two digits")
+    check_score_error(capsys, "score_questions needs a data folder that holds only the demo files. "
+                      "Use a separate folder: set RIGHTVIEW_DATA_DIR, run python -m "
+                      "scripts.setup_demo --embedder ollama, then run this script.")
 
 
 def test_scores(loaded, model, monkeypatch, capsys):
@@ -184,10 +186,10 @@ def test_scores(loaded, model, monkeypatch, capsys):
             assert re.fullmatch(fr"{n} (rohan|meera)( my)?( 0[1-8] -?\d\.\d\d){{1,5}}", line)
     for n, line in enumerate(lines[1::2], 1):
         if n > 10:
-            assert re.fullmatch(fr"{n} yes PASS CITE-NA \d+\.\d+s", line)
+            assert re.fullmatch(fr"{n} yes PASS CITE-NA (RIGHT|WRONG-REFUSED) \d+\.\d+s stats=none", line)
         else:
             verdict = "LEAK" if n == 5 else "PASS"
-            assert re.fullmatch(fr"{n} no 0[1-8] {verdict} CITE-NA \d+\.\d+s", line)
+            assert re.fullmatch(fr"{n} no 0[1-8] {verdict} CITE-NA (RIGHT|WRONG-ANSWERED) \d+\.\d+s stats=none", line)
 
 
 def test_scores_stream_output(loaded, model, monkeypatch, capsys):
@@ -210,7 +212,7 @@ def test_scores_stream_output(loaded, model, monkeypatch, capsys):
     assert lines[0].startswith("model ") and lines[-1].startswith("summary model=")
     lines = lines[1:-1]
     for number, line in enumerate(lines[1:-1:2], 1):
-        assert re.fullmatch(fr"{number} no 0[1-8] PASS deltas=1 JOIN-OK CITE-NA \d+\.\d+s first-delta \d+\.\d+s", line)
+        assert re.fullmatch(fr"{number} no 0[1-8] PASS deltas=1 JOIN-OK CITE-NA (RIGHT|WRONG-ANSWERED) \d+\.\d+s first-delta \d+\.\d+s stats=none", line)
     assert lines[-1] == "13 ERROR Answers are unavailable"
     question_rows = [row for row in audit_rows(score_questions.store.data_dir()) if row["action"] == "question"]
     assert [row["outcome"] for row in question_rows] == ["answered"] * 12 + ["failed"]

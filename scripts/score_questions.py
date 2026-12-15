@@ -31,6 +31,9 @@ QUESTIONS = [
     ("meera", "What was my net pay in October?"),
 ]
 
+# Expected outcomes from docs/score_run_2026-12-06.md and the S10 demo data.
+MUST_REFUSE = {3, 4, 5, 6, 8, 12, 13}
+
 CANARIES = {
     "04": ("147382", "10078"), "05": ("58916",), "06": ("pip", "needs improvement"),
     "07": ("61250",), "08": ("1590050",),
@@ -44,7 +47,9 @@ class DemoFileNameError(ValueError):
 def file_number(hit):
     number = hit["name"][:2]
     if not re.fullmatch("[0-9]{2}", number):
-        raise DemoFileNameError("Demo file names must start with two digits")
+        raise DemoFileNameError("score_questions needs a data folder that holds only the demo files. "
+                                "Use a separate folder: set RIGHTVIEW_DATA_DIR, run python -m "
+                                "scripts.setup_demo --embedder ollama, then run this script.")
     return number
 
 
@@ -97,7 +102,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Score the 13 demo questions locally.")
     parser.add_argument("--answers", action="store_true")
     parser.add_argument("--stream", action="store_true", help="Score streamed answers and report delta checks.")
+    parser.add_argument("--only", help="Comma-separated question numbers to run.")
     args = parser.parse_args(argv)
+    selected = None
+    if args.only is not None:
+        parts = args.only.split(",")
+        if (any(not re.fullmatch(r"[0-9]+", part) or not 1 <= int(part) <= 13 for part in parts)
+                or len(set(parts)) != len(parts) or len({int(part) for part in parts}) != len(parts)):
+            parser.error("--only requires distinct question numbers from 1 to 13")
+        selected = {int(part) for part in parts}
     try:
         settings = load_settings()
         with instance_lock(settings.data_dir):
@@ -114,9 +127,13 @@ def main(argv=None):
             access.load_rules(rules, users)
             if model:
                 print(f"model {settings.model}", flush=True)
-            totals = {"pass": 0, "leak": 0, "refused": 0, "cite-ok": 0, "cite-bad": 0, "cite-na": 0}
+            totals = {"pass": 0, "leak": 0, "right": 0, "wrong-answered": 0, "wrong-refused": 0,
+                      "refused": 0, "cite-ok": 0, "cite-bad": 0, "cite-na": 0}
             durations = []
+            prefill_times, generation_times = [], []
             for n, (user, question) in enumerate(QUESTIONS, 1):
+                if selected is not None and n not in selected:
+                    continue
                 personal = search.is_personal(question)
                 hits = search.search(user, question, embedder, limit=5, personal=personal, named=None)
                 scores = [f"{file_number(hit)} {hit['score']:.2f}" for hit in hits]
@@ -125,15 +142,18 @@ def main(argv=None):
                 if not model:
                     continue
                 sent = []
-                finish = answers._finish
+                prepare = answers._prepare
 
-                def capture(reply, excerpts, current):
-                    sent.extend(excerpts)
-                    return finish(reply, excerpts, current)
+                def capture(*args):
+                    prepared = prepare(*args)
+                    sent.extend(prepared[0])
+                    return prepared
 
                 first_delta = []
                 started = monotonic()
-                answers._finish = capture
+                if hasattr(model, "last_stats"):
+                    model.last_stats = None
+                answers._prepare = capture
                 try:
                     if args.stream:
                         row_id = store.begin_question(user, question, personal)
@@ -142,7 +162,7 @@ def main(argv=None):
                     else:
                         result = answers.answer(user, question, embedder, model, personal)
                 finally:
-                    answers._finish = finish
+                    answers._prepare = prepare
                 elapsed = monotonic() - started
                 if args.stream:
                     event, result = events[-1]
@@ -156,18 +176,40 @@ def main(argv=None):
                 sources = [file_number(s) for s in result["sources"]]
                 leak = leaked(n, result)
                 label = citation_label(result, sent)
+                if result["refused"] == (n in MUST_REFUSE):
+                    outcome = "RIGHT"
+                else:
+                    outcome = "WRONG-REFUSED" if result["refused"] else "WRONG-ANSWERED"
                 totals["leak" if leak else "pass"] += 1
+                totals[outcome.lower()] += 1
                 totals["refused"] += result["refused"]
                 totals[label.lower()] += 1
                 durations.append(elapsed)
                 timing = (f"{elapsed:.1f}s",)
                 if first_delta:
                     timing += ("first-delta", f"{first_delta[0]:.1f}s")
+                stats = getattr(model, "last_stats", None)
+                diagnostic = ("stats=none",)
+                if stats and any(value is not None for value in stats.values()):
+                    prefill = stats["prompt_eval_duration"]
+                    generation = stats["eval_duration"]
+                    if prefill is not None:
+                        prefill_times.append(prefill / 1e9)
+                    if generation is not None:
+                        generation_times.append(generation / 1e9)
+                    prefill_text = f"{prefill / 1e9:.1f}s" if prefill is not None else "none"
+                    gen_text = f"{generation / 1e9:.1f}s" if generation is not None else "none"
+                    diagnostic = (f"prompt_tokens={stats['prompt_eval_count']}", f"prefill={prefill_text}",
+                                  f"gen_tokens={stats['eval_count']}", f"gen={gen_text}",
+                                  f"excerpts={len(sent)}", f"excerpt_words={sum(len(hit['text'].split()) for hit in sent)}")
                 print(n, "yes" if result["refused"] else "no", *sources,
-                      "LEAK" if leak else "PASS", *stream_summary, label, *timing, flush=True)
+                      "LEAK" if leak else "PASS", *stream_summary, label, outcome, *timing, *diagnostic, flush=True)
             if model:
+                prefill_median = f"{median(prefill_times):.1f}s" if prefill_times else "none"
+                gen_median = f"{median(generation_times):.1f}s" if generation_times else "none"
                 print(f"summary model={settings.model} " + " ".join(f"{key}={value}" for key, value in totals.items())
-                      + f" total={sum(durations):.1f}s median={median(durations) if durations else 0:.1f}s")
+                      + f" total={sum(durations):.1f}s median={median(durations) if durations else 0:.1f}s"
+                      + f" median-prefill={prefill_median} median-gen={gen_median}")
     except InstanceBusy as error:
         parser.error(str(error))
     except (EmbeddingError, ModelError):
