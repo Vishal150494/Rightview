@@ -33,7 +33,7 @@ def validate_reply(reply):
 
 
 class OllamaModel:
-    def __init__(self, client=None, model="llama3.2:3b"):
+    def __init__(self, client=None, model="qwen2.5:7b"):
         self.client = client
         self.model = model
         self.last_stats = None

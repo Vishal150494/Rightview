@@ -106,7 +106,7 @@ Done when: the page shows 13 of 13 passing, and a deliberately wrong folder rule
 
 Goal: change the answer model without changing anything else.
 
-- Ollama with `llama3.2:3b` by default. One setting picks another local model or a cloud provider.
+- Ollama with `qwen2.5:7b` and 3 excerpts by default (D65). One setting picks another local model or a cloud provider.
 - Cloud models are off until the admin switches them on, and chat and the leak report show a "cloud model" label while one is active.
 - Embeddings always stay local, even when answers use a cloud model.
 

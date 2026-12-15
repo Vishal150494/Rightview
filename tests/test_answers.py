@@ -99,7 +99,7 @@ def test_answer_excerpt_limit(demo):
     answers.answer("rohan", "leave", demo, model, False, excerpts=2)
     prompts = [messages[1]["content"] for messages in model.calls]
     assert [re.findall(r"^\[(\d+)\]", prompt, re.M) for prompt in prompts] == [
-        ["1", "2", "3", "4", "5"], ["1", "2"],
+        ["1", "2", "3"], ["1", "2"],
     ]
 
 
@@ -169,7 +169,7 @@ def test_citation_check(excerpts, text, cited, expected):
 
 @pytest.mark.parametrize("change", ["rules", "delete", "replace", "scope"])
 def test_recheck_even_uncited_files(demo, tmp_path, change):
-    hits = search.search("meera", "my leave", demo, personal=True)
+    hits = search.search("meera", "my leave", demo, limit=5, personal=True)
     target = next(h for h in hits if h["folder"] == "Policies" and h["file_id"] != hits[0]["file_id"])
     file_id = target["file_id"]
     if change == "rules":
@@ -189,7 +189,7 @@ def test_recheck_even_uncited_files(demo, tmp_path, change):
             pipeline.move("meera", file_id, "HR/Payslips/Rohan")
         return {"answer": "derived from all files", "sources": [1]}
 
-    assert answers.answer("meera", "my leave", demo, FakeModel(reply), True) == REFUSED
+    assert answers.answer("meera", "my leave", demo, FakeModel(reply), True, excerpts=5) == REFUSED
 
 
 def test_model_runs_unlocked_and_cites_current_catalog(demo):
@@ -241,7 +241,7 @@ def test_only_scoped_excerpts_and_asker_reach_model(demo):
             if match:
                 numbers.append(int(match[1]))
                 rest = rest.replace(match[0], "")
-        assert sorted(numbers) == list(range(1, min(5, len(hits)) + 1))
+        assert sorted(numbers) == list(range(1, min(3, len(hits)) + 1))
         assert not re.search(r"\[\d+\]", rest)
         assert not re.search(r"\b(admin|rohan|ananya|meera|finance_user)\b", rest, re.I)
     assert len(model.calls) == 13

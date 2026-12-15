@@ -52,8 +52,8 @@ Use only these. If a task seems to need anything else, stop and ask first.
   the folder settings file.
 - Documents: pypdf. Fingerprints with hashlib from the standard library.
 - Login: bcrypt, used directly.
-- Models: the ollama Python client. The answer model defaults to llama3.2:3b and is chosen by
-  RIGHTVIEW_MODEL. The Ollama app and models are installed by me, not by you.
+- Models: the Ollama Python client. Vishal installs the Ollama app, qwen2.5:7b
+  (the RIGHTVIEW_MODEL default), and nomic-embed-text.
 - Tests: pytest and httpx2 through TestClient for the backend (use a fake
   embedder so most tests run without Ollama), Vitest and Testing Library for
   components, Playwright for end-to-end tests that run the leak questions

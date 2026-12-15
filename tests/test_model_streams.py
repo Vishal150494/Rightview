@@ -67,7 +67,7 @@ async def test_ollama_stream_request_and_completion(ollama_transport):
 
 @pytest.mark.anyio
 async def test_stream_resets_and_captures_stats(ollama_transport):
-    _, _, chat_stream, _ = ollama_transport
+    _, client, chat_stream, _ = ollama_transport
     chat_stream.__aiter__.return_value = [
         SimpleNamespace(message=SimpleNamespace(content="first"), done=False),
         SimpleNamespace(message=SimpleNamespace(content=""), done=True, prompt_eval_count=11,
@@ -77,6 +77,7 @@ async def test_stream_resets_and_captures_stats(ollama_transport):
     model.last_stats = {"old": 1}
     generator = model.stream(MESSAGES)
     assert await anext(generator) == "first"
+    assert client.chat.await_args.kwargs["model"] == "qwen2.5:7b"
     assert model.last_stats is None
     assert [part async for part in generator] == [""]
     assert model.last_stats == {"prompt_eval_count": 11, "prompt_eval_duration": 1200000000,

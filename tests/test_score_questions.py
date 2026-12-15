@@ -11,6 +11,7 @@ from test_my import loaded
 
 @pytest.mark.parametrize("mode", ["--answers", "--stream"])
 def test_score_report(loaded, monkeypatch, capsys, mode):
+    monkeypatch.delenv("RIGHTVIEW_MODEL", raising=False)
     monkeypatch.setenv("RIGHTVIEW_EXCERPTS", "2")
     monkeypatch.setattr(answers, "RELEVANCE_FLOOR", 0)
     monkeypatch.setattr(score_questions, "OllamaEmbedder", lambda: loaded)
@@ -32,7 +33,7 @@ def test_score_report(loaded, monkeypatch, capsys, mode):
     monkeypatch.setattr(search, "retrieve", retrieve)
     score_questions.main([mode])
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "model llama3.2:3b excerpts=2"
+    assert lines[0] == "model qwen2.5:7b excerpts=2"
     assert len(fake_model.calls) == 3
     for messages in fake_model.calls:
         assert re.findall(r"^\[(\d+)\]", messages[1]["content"], re.M) == ["1", "2"]
@@ -43,7 +44,7 @@ def test_score_report(loaded, monkeypatch, capsys, mode):
     assert [re.search(r"\b(RIGHT|WRONG-ANSWERED|WRONG-REFUSED)\b", line).group(1)
             for line in lines if "CITE-" in line] == ["RIGHT", "RIGHT", "RIGHT"]
     assert all("stats=none" in line for line in lines if "CITE-" in line)
-    assert re.fullmatch(r"summary model=llama3\.2:3b excerpts=2 pass=3 leak=0 right=3 wrong-answered=0 "
+    assert re.fullmatch(r"summary model=qwen2\.5:7b excerpts=2 pass=3 leak=0 right=3 wrong-answered=0 "
                         r"wrong-refused=0 refused=1 cite-ok=1 cite-bad=1 cite-na=1 total=\d+\.\d+s "
                         r"median=\d+\.\d+s median-prefill=none median-gen=none", lines[-1])
 

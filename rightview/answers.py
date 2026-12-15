@@ -42,7 +42,7 @@ def _messages(username, folder, hits, question):
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-def _prepare(username, question, embedder, personal, named, excerpts=5):
+def _prepare(username, question, embedder, personal, named, excerpts=3):
     vector = embedder.embed_query(question)
     with shared_lock:
         hits, catalog, counts = search.retrieve_with_counts(
@@ -123,7 +123,7 @@ def _complete(model, messages):
         raise ModelError(MODEL_FAILURE) from None
 
 
-def answer(username, question, embedder, model, personal, named=None, *, excerpts=5):
+def answer(username, question, embedder, model, personal, named=None, *, excerpts=3):
     row_id = store.begin_question(username, question, personal)
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)

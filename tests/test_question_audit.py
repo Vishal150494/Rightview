@@ -145,7 +145,7 @@ def test_model_failure_keeps_sent_files(loaded, model):
 
 def test_multiple_chunks_record_one_file(loaded, model):
     question = "leave travel travel meal meal"
-    hits = search.search("rohan", question, loaded)
+    hits = search.search("rohan", question, loaded, limit=3)
     assert len(files(hits)) < len(hits)
     answers.answer("rohan", question, loaded, model, False)
     row, = rows()

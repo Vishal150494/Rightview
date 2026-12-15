@@ -18,7 +18,7 @@ class Settings(NamedTuple):
 
 def load_settings():
     load_dotenv(".env", override=False)
-    model = os.environ.get("RIGHTVIEW_MODEL") or "llama3.2:3b"
+    model = os.environ.get("RIGHTVIEW_MODEL") or "qwen2.5:7b"
     if len(model) > 100 or any(char.isspace() or not char.isprintable() for char in model):
         raise SettingsError("RIGHTVIEW_MODEL must be an Ollama model name")
     embedder = os.environ.get("RIGHTVIEW_EMBEDDER", "ollama")
@@ -30,7 +30,7 @@ def load_settings():
         max_upload_mb = 0
     if max_upload_mb < 1:
         raise SettingsError("RIGHTVIEW_MAX_UPLOAD_MB must be a positive whole number")
-    excerpts = os.environ.get("RIGHTVIEW_EXCERPTS") or "5"
+    excerpts = os.environ.get("RIGHTVIEW_EXCERPTS") or "3"
     if excerpts not in {"1", "2", "3", "4", "5"}:
         raise SettingsError("RIGHTVIEW_EXCERPTS must be a whole number from 1 to 5")
     return Settings(store.data_dir(), embedder, max_upload_mb * 1024 * 1024, model, int(excerpts))

@@ -49,7 +49,7 @@ async def _next_fragment(fragments, deadline):
         raise ModelError(MODEL_FAILURE) from None
 
 
-async def _events(row_id, username, question, personal, embedder, model, excerpts=5):
+async def _events(row_id, username, question, personal, embedder, model, excerpts=3):
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:
@@ -131,7 +131,7 @@ class _AnswerResponse(StreamingResponse):
                 await self.background()
 
 
-def response(row_id, username, question, personal, embedder, model, *, excerpts=5):
+def response(row_id, username, question, personal, embedder, model, *, excerpts=3):
     body = _events(row_id, username, question, personal, embedder, model, excerpts)
     return _AnswerResponse(body, media_type="text/event-stream",
                            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
