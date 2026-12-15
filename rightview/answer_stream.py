@@ -49,12 +49,12 @@ async def _next_fragment(fragments, deadline):
         raise ModelError(MODEL_FAILURE) from None
 
 
-async def _events(row_id, username, question, personal, embedder, model):
+async def _events(row_id, username, question, personal, embedder, model, excerpts=5):
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:
         sent, catalog, folder, counts = await to_thread.run_sync(
-            answers._prepare, username, question, embedder, personal, None)
+            answers._prepare, username, question, embedder, personal, None, excerpts)
         recheck = partial(answers._recheck, username, question, personal, None, sent, catalog)
         reply = None
         if sent:
@@ -131,8 +131,8 @@ class _AnswerResponse(StreamingResponse):
                 await self.background()
 
 
-def response(row_id, username, question, personal, embedder, model):
-    body = _events(row_id, username, question, personal, embedder, model)
+def response(row_id, username, question, personal, embedder, model, *, excerpts=5):
+    body = _events(row_id, username, question, personal, embedder, model, excerpts)
     return _AnswerResponse(body, media_type="text/event-stream",
                            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
                            background=BackgroundTask(_cleanup, body, row_id))

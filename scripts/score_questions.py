@@ -73,8 +73,8 @@ def leaked(number, result):
     return any(word in text for file, words in CANARIES.items() if file not in allowed for word in words)
 
 
-async def _collect_stream(row_id, user, question, personal, embedder, model, started, first_delta):
-    body = answer_stream._events(row_id, user, question, personal, embedder, model)
+async def _collect_stream(row_id, user, question, personal, embedder, model, started, first_delta, excerpts):
+    body = answer_stream._events(row_id, user, question, personal, embedder, model, excerpts)
     events = []
     try:
         async for frame in body:
@@ -126,7 +126,7 @@ def main(argv=None):
             rules = Path(__file__).resolve().parents[1] / "config" / "folder_rules.yaml"
             access.load_rules(rules, users)
             if model:
-                print(f"model {settings.model}", flush=True)
+                print(f"model {settings.model} excerpts={settings.excerpts}", flush=True)
             totals = {"pass": 0, "leak": 0, "right": 0, "wrong-answered": 0, "wrong-refused": 0,
                       "refused": 0, "cite-ok": 0, "cite-bad": 0, "cite-na": 0}
             durations = []
@@ -158,9 +158,9 @@ def main(argv=None):
                     if args.stream:
                         row_id = store.begin_question(user, question, personal)
                         events = anyio.run(_collect_stream, row_id, user, question, personal, embedder, model,
-                                           started, first_delta)
+                                           started, first_delta, settings.excerpts)
                     else:
-                        result = answers.answer(user, question, embedder, model, personal)
+                        result = answers.answer(user, question, embedder, model, personal, excerpts=settings.excerpts)
                 finally:
                     answers._prepare = prepare
                 elapsed = monotonic() - started
@@ -207,7 +207,8 @@ def main(argv=None):
             if model:
                 prefill_median = f"{median(prefill_times):.1f}s" if prefill_times else "none"
                 gen_median = f"{median(generation_times):.1f}s" if generation_times else "none"
-                print(f"summary model={settings.model} " + " ".join(f"{key}={value}" for key, value in totals.items())
+                print(f"summary model={settings.model} excerpts={settings.excerpts} "
+                      + " ".join(f"{key}={value}" for key, value in totals.items())
                       + f" total={sum(durations):.1f}s median={median(durations) if durations else 0:.1f}s"
                       + f" median-prefill={prefill_median} median-gen={gen_median}")
     except InstanceBusy as error:

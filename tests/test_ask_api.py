@@ -50,11 +50,17 @@ def test_ask_contract(client, model):
 
 def test_fake_server_quotes_first_sentence(loaded, monkeypatch):
     monkeypatch.setenv("RIGHTVIEW_EMBEDDER", "fake")
+    monkeypatch.setenv("RIGHTVIEW_EXCERPTS", "2")
     monkeypatch.setattr(answers, "RELEVANCE_FLOOR", 0)
     monkeypatch.setattr(__main__, "create_app", lambda embedder, rules, model:
                         create_app(embedder, SETTINGS, model))
     apps = []
-    monkeypatch.setattr(__main__.uvicorn, "run", lambda app, **kwargs: apps.append(app))
+
+    def run(app, **kwargs):
+        assert app.state.excerpts == 2
+        apps.append(app)
+
+    monkeypatch.setattr(__main__.uvicorn, "run", run)
     __main__.main()
     with TestClient(apps[0]) as client:
         sign_in(client, "rohan")

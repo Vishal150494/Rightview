@@ -141,12 +141,13 @@ def test_settings(tmp_path, monkeypatch):
     os.environ.pop("RIGHTVIEW_EMBEDDER", None)
     os.environ.pop("RIGHTVIEW_MAX_UPLOAD_MB", None)
     os.environ.pop("RIGHTVIEW_MODEL", None)
-    assert load_settings() == (Path("data"), "ollama", 25 * 1024 * 1024, "llama3.2:3b")
+    os.environ.pop("RIGHTVIEW_EXCERPTS", None)
+    assert load_settings() == (Path("data"), "ollama", 25 * 1024 * 1024, "llama3.2:3b", 5)
     (tmp_path / ".env").write_text(
         "RIGHTVIEW_DATA_DIR=local\nRIGHTVIEW_EMBEDDER=fake\nRIGHTVIEW_MAX_UPLOAD_MB=2\n", encoding="utf-8"
     )
     os.environ["RIGHTVIEW_DATA_DIR"] = "external"
-    assert load_settings() == (Path("external"), "fake", 2 * 1024 * 1024, "llama3.2:3b")
+    assert load_settings() == (Path("external"), "fake", 2 * 1024 * 1024, "llama3.2:3b", 5)
     for value, expected in [("", "llama3.2:3b"), ("model:latest", "model:latest")]:
         os.environ["RIGHTVIEW_MODEL"] = value
         assert load_settings().model == expected
@@ -163,3 +164,15 @@ def test_settings(tmp_path, monkeypatch):
     os.environ["RIGHTVIEW_EMBEDDER"] = "unknown"
     with pytest.raises(ValueError, match="RIGHTVIEW_EMBEDDER"):
         load_settings()
+
+
+@pytest.mark.parametrize("value, expected", [("", 5), ("1", 1), ("3", 3), ("5", 5),
+                                            ("0", None), ("6", None), ("abc", None), ("2.5", None)])
+def test_excerpt_setting(tmp_path, monkeypatch, value, expected):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RIGHTVIEW_EXCERPTS", value)
+    if expected is None:
+        with pytest.raises(access.SettingsError, match="^RIGHTVIEW_EXCERPTS must be a whole number from 1 to 5$"):
+            load_settings()
+    else:
+        assert load_settings().excerpts == expected

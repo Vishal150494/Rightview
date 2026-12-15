@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from contextlib import aclosing
 from unittest.mock import Mock
 
@@ -88,6 +89,21 @@ def test_headers_and_framing(client, model):
     delta, final = events(response)
     assert delta == ("delta", {"text": ANSWER})
     assert final[0] == "final" and final[1]["answer"] == ANSWER
+
+
+def test_configured_excerpt_limit_for_both_routes(loaded, model, monkeypatch):
+    monkeypatch.setenv("RIGHTVIEW_EXCERPTS", "2")
+    with TestClient(server.create_app(loaded, SETTINGS, model)) as client:
+        sign_in(client, "rohan")
+        body = {"question": "leave"}
+        assert events(post(client, body["question"]))[-1][0] == "final"
+        assert client.post("/api/ask", json=body).status_code == 200
+        search_result = client.post("/api/search", json=body)
+        assert search_result.status_code == 200
+        assert len(search_result.json()["results"]) == 5
+    assert len(model.calls) == 2
+    for messages in model.calls:
+        assert re.findall(r"^\[(\d+)\]", messages[1]["content"], re.M) == ["1", "2"]
 
 
 def test_final_citation_uses_supporting_page(client, loaded, model, monkeypatch):

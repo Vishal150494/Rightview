@@ -11,6 +11,8 @@ from test_my import loaded
 
 @pytest.mark.parametrize("mode", ["--answers", "--stream"])
 def test_score_report(loaded, monkeypatch, capsys, mode):
+    monkeypatch.setenv("RIGHTVIEW_EXCERPTS", "2")
+    monkeypatch.setattr(answers, "RELEVANCE_FLOOR", 0)
     monkeypatch.setattr(score_questions, "OllamaEmbedder", lambda: loaded)
     monkeypatch.setattr(score_questions, "QUESTIONS", [("rohan", "leave")] * 3)
     replies = iter([
@@ -18,7 +20,8 @@ def test_score_report(loaded, monkeypatch, capsys, mode):
         {"answer": "Amount 67890", "sources": [1]},
         {"answer": answers.REFUSAL, "sources": []},
     ])
-    monkeypatch.setattr(score_questions, "OllamaModel", lambda model: FakeModel(lambda _: next(replies)))
+    fake_model = FakeModel(lambda _: next(replies))
+    monkeypatch.setattr(score_questions, "OllamaModel", lambda model: fake_model)
     original_retrieve = search.retrieve
 
     def retrieve(*args):
@@ -29,7 +32,10 @@ def test_score_report(loaded, monkeypatch, capsys, mode):
     monkeypatch.setattr(search, "retrieve", retrieve)
     score_questions.main([mode])
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "model llama3.2:3b"
+    assert lines[0] == "model llama3.2:3b excerpts=2"
+    assert len(fake_model.calls) == 3
+    for messages in fake_model.calls:
+        assert re.findall(r"^\[(\d+)\]", messages[1]["content"], re.M) == ["1", "2"]
     assert [re.search(r"CITE-(OK|BAD|NA)", line).group(1) for line in lines if "CITE-" in line] == ["OK", "BAD", "NA"]
     assert all(re.search(r"\d+\.\d+s", line) for line in lines if "CITE-" in line)
     if mode == "--stream":
@@ -37,7 +43,9 @@ def test_score_report(loaded, monkeypatch, capsys, mode):
     assert [re.search(r"\b(RIGHT|WRONG-ANSWERED|WRONG-REFUSED)\b", line).group(1)
             for line in lines if "CITE-" in line] == ["RIGHT", "RIGHT", "RIGHT"]
     assert all("stats=none" in line for line in lines if "CITE-" in line)
-    assert re.fullmatch(r"summary model=llama3\.2:3b pass=3 leak=0 right=3 wrong-answered=0 wrong-refused=0 refused=1 cite-ok=1 cite-bad=1 cite-na=1 total=\d+\.\d+s median=\d+\.\d+s median-prefill=none median-gen=none", lines[-1])
+    assert re.fullmatch(r"summary model=llama3\.2:3b excerpts=2 pass=3 leak=0 right=3 wrong-answered=0 "
+                        r"wrong-refused=0 refused=1 cite-ok=1 cite-bad=1 cite-na=1 total=\d+\.\d+s "
+                        r"median=\d+\.\d+s median-prefill=none median-gen=none", lines[-1])
 
 
 def test_subset_outcomes_and_stats(loaded, monkeypatch, capsys):

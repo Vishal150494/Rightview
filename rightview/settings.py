@@ -13,6 +13,7 @@ class Settings(NamedTuple):
     embedder: str
     max_upload_bytes: int
     model: str
+    excerpts: int
 
 
 def load_settings():
@@ -29,7 +30,10 @@ def load_settings():
         max_upload_mb = 0
     if max_upload_mb < 1:
         raise SettingsError("RIGHTVIEW_MAX_UPLOAD_MB must be a positive whole number")
-    return Settings(store.data_dir(), embedder, max_upload_mb * 1024 * 1024, model)
+    excerpts = os.environ.get("RIGHTVIEW_EXCERPTS") or "5"
+    if excerpts not in {"1", "2", "3", "4", "5"}:
+        raise SettingsError("RIGHTVIEW_EXCERPTS must be a whole number from 1 to 5")
+    return Settings(store.data_dir(), embedder, max_upload_mb * 1024 * 1024, model, int(excerpts))
 
 
 def session_secret():

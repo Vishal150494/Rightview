@@ -42,11 +42,11 @@ def _messages(username, folder, hits, question):
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-def _prepare(username, question, embedder, personal, named):
+def _prepare(username, question, embedder, personal, named, excerpts=5):
     vector = embedder.embed_query(question)
     with shared_lock:
         hits, catalog, counts = search.retrieve_with_counts(
-            username, question, vector, 5, personal, named, RELEVANCE_FLOOR)
+            username, question, vector, excerpts, personal, named, RELEVANCE_FLOOR)
         sent = [hit for hit in hits if hit["score"] >= RELEVANCE_FLOOR]
         user = accounts.get_user(username) if sent else None
         if user is None:
@@ -123,12 +123,12 @@ def _complete(model, messages):
         raise ModelError(MODEL_FAILURE) from None
 
 
-def answer(username, question, embedder, model, personal, named=None):
+def answer(username, question, embedder, model, personal, named=None, *, excerpts=5):
     row_id = store.begin_question(username, question, personal)
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:
-        sent, catalog, folder, counts = _prepare(username, question, embedder, personal, named)
+        sent, catalog, folder, counts = _prepare(username, question, embedder, personal, named, excerpts)
         result, outcome = _refusal(), "refused"
         if sent:
             reply = _complete(model, _messages(username, folder, sent, question))

@@ -93,6 +93,16 @@ def test_default_floor_and_instructions(loaded, monkeypatch):
     assert "excluded excerpt" not in prompt["content"]
 
 
+def test_answer_excerpt_limit(demo):
+    model = FakeModel(lambda _: {"answer": "ok", "sources": [1]})
+    answers.answer("rohan", "leave", demo, model, False)
+    answers.answer("rohan", "leave", demo, model, False, excerpts=2)
+    prompts = [messages[1]["content"] for messages in model.calls]
+    assert [re.findall(r"^\[(\d+)\]", prompt, re.M) for prompt in prompts] == [
+        ["1", "2", "3", "4", "5"], ["1", "2"],
+    ]
+
+
 def test_citations_and_refusals(demo):
     catalog = {row["name"][:2]: row for row in store.ready_files()}
     # This query ranks policy 01, policy 02, then another chunk of the same page of 01.

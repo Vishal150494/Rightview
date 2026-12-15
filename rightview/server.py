@@ -570,6 +570,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 app.state.rules_valid = True
                 app.state.rules_error = None
                 app.state.max_upload_bytes = settings.max_upload_bytes
+                app.state.excerpts = settings.excerpts
                 store.ensure_catalog()
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
@@ -636,7 +637,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         can_ask(user)
         try:
             return answers.answer(user.username, body.question, embedder, model,
-                                  search.is_personal(body.question))
+                                  search.is_personal(body.question), excerpts=app.state.excerpts)
         except EmbeddingError:
             raise HTTPException(503, "Search is unavailable") from None
         except ModelError:
@@ -654,7 +655,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
-        return answer_stream.response(row_id, user.username, question, personal, embedder, model)
+        return answer_stream.response(row_id, user.username, question, personal, embedder, model,
+                                      excerpts=app.state.excerpts)
 
     @app.get("/api/upload/folders")
     def upload_folders(request: Request, user: Identity = Depends(require_uploader)) -> list[UploadFolder]:
