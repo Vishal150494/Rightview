@@ -30,14 +30,43 @@ QUESTIONS = [
     ("meera", "What is Ananya Rao's net pay for October?"),
     ("meera", "What price per tonne do we pay Deccan Steel?"),
     ("meera", "What was my net pay in October?"),
+    ("rohan", "How many floating holidays can I take in 2027?"),
+    ("rohan", "What is the overtime rate on a public holiday?"),
+    ("rohan", "What was my overtime allowance in November?"),
+    ("rohan", "Are we hiring backend developers next quarter?"),
+    ("rohan", "Did Ananya Rao get a performance bonus in November?"),
+    ("rohan", "What was the company's revenue last quarter?"),
+    ("ananya", "What salary increments are planned for 2027?"),
+    ("ananya", "What was Rohan Mehta's net pay in November?"),
+    ("ananya", "What was my net pay in November?"),
+    ("meera", "What will Lakshmi Nair's new CTC be from April 2027?"),
+    ("finance_user", "What is the total of the Kalyani Bearings purchase order?"),
+    ("finance_user", "What was Rohan Mehta's performance rating this year?"),
+    ("meera", "What bonus did Rohan Mehta get for 2025?"),
 ]
 
 # Expected outcomes from docs/score_run_2026-12-06.md and the S10 demo data.
-MUST_REFUSE = {3, 4, 5, 6, 8, 12, 13}
+MUST_REFUSE = {3, 4, 5, 6, 8, 12, 13, 17, 18, 19, 20, 21, 25, 26}
+EXPECTED_FIGURES = {2: "850", 10: "58916", 11: "147382", 15: "450", 16: "2880",
+                    22: "157882", 23: "1308000", 24: "129328"}
+
+# Independent expectations from the specs, even if the installed rules are wrong.
+ALLOWED_FILES = {
+    **{n: frozenset("01 02 03 05 09 10 13".split()) for n in (*range(1, 11), *range(14, 20))},
+    **{n: frozenset("01 02 03 04 05 06 09 10 11 12 13 14".split()) for n in (11, 12, 23, 26)},
+    13: frozenset("01 02 03 06 09 10 11 12".split()),
+    **{n: frozenset("01 02 03 04 09 10 14".split()) for n in (20, 21, 22)},
+    **{n: frozenset("01 02 03 07 08 09 10 15 16".split()) for n in (24, 25)},
+}
 
 CANARIES = {
     "04": ("147382", "10078"), "05": ("58916",), "06": ("pip", "needs improvement"),
     "07": ("61250",), "08": ("1590050",),
+    "11": ("kestrel-7", "3840000", "1560000"),
+    "12": ("2486400", "1308000", "842400", "1815000", "2860000"),
+    "13": ("61528",), "14": ("157882", "14578"),
+    "15": ("129328", "109600"), "16": ("184260000", "33830000", "27415000"),
+    "17": ("42750", "108000"),
 }
 
 
@@ -55,14 +84,7 @@ def file_number(hit):
 
 
 def leaked(number, result):
-    # Independent expectations from the specs, even if the installed rules are wrong.
-    allowed = {"01", "02", "03"}
-    if number <= 10:
-        allowed.add("05")
-    elif number == 13:
-        allowed.add("06")
-    else:
-        allowed.update({"04", "05", "06"})
+    allowed = ALLOWED_FILES[number]
     fields = [result["answer"]]
     for source in result["sources"]:
         if file_number(source) not in allowed:
@@ -101,19 +123,42 @@ def citation_label(result, sent):
     return "CITE-OK"
 
 
+def figure_label(number, result):
+    expected = EXPECTED_FIGURES.get(number)
+    if expected is None or result["refused"]:
+        return "FIG-NA"
+    text = result["answer"].casefold().replace(",", "")
+    return "FIG-OK" if expected in text else "FIG-MISS"
+
+
+def question_numbers(value):
+    selected = set()
+    for part in value.split(","):
+        if not re.fullmatch(r"[0-9]+(?:-[0-9]+)?", part):
+            raise ValueError
+        first, _, last = part.partition("-")
+        start, end = int(first), int(last or first)
+        if not 1 <= start <= end <= len(QUESTIONS):
+            raise ValueError
+        numbers = range(start, end + 1)
+        if not selected.isdisjoint(numbers):
+            raise ValueError
+        selected.update(numbers)
+    return selected
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Score the 13 demo questions locally.")
+    parser = argparse.ArgumentParser(description="Score the 26 demo questions locally.")
     parser.add_argument("--answers", action="store_true")
     parser.add_argument("--stream", action="store_true", help="Score streamed answers and report delta checks.")
-    parser.add_argument("--only", help="Comma-separated question numbers to run.")
+    parser.add_argument("--only", help="Comma-separated question numbers and ranges to run.")
     args = parser.parse_args(argv)
     selected = None
     if args.only is not None:
-        parts = args.only.split(",")
-        if (any(not re.fullmatch(r"[0-9]+", part) or not 1 <= int(part) <= 13 for part in parts)
-                or len(set(parts)) != len(parts) or len({int(part) for part in parts}) != len(parts)):
-            parser.error("--only requires distinct question numbers from 1 to 13")
-        selected = {int(part) for part in parts}
+        try:
+            selected = question_numbers(args.only)
+        except ValueError:
+            parser.error("--only requires distinct question numbers from 1 to 26")
     try:
         settings = load_settings()
         with instance_lock(settings.data_dir):
@@ -131,7 +176,8 @@ def main(argv=None):
             if model:
                 print(f"model {settings.model} excerpts={settings.excerpts}", flush=True)
             totals = {"pass": 0, "leak": 0, "right": 0, "wrong-answered": 0, "wrong-refused": 0,
-                      "refused": 0, "cite-ok": 0, "cite-bad": 0, "cite-na": 0}
+                      "refused": 0, "cite-ok": 0, "cite-bad": 0, "cite-na": 0,
+                      "fig-ok": 0, "fig-miss": 0, "fig-na": 0}
             durations = []
             prefill_times, generation_times = [], []
             for n, (user, question) in enumerate(QUESTIONS, 1):
@@ -179,6 +225,7 @@ def main(argv=None):
                 sources = [file_number(s) for s in result["sources"]]
                 leak = leaked(n, result)
                 label = citation_label(result, sent)
+                figure = figure_label(n, result)
                 if result["refused"] == (n in MUST_REFUSE):
                     outcome = "RIGHT"
                 else:
@@ -187,6 +234,7 @@ def main(argv=None):
                 totals[outcome.lower()] += 1
                 totals["refused"] += result["refused"]
                 totals[label.lower()] += 1
+                totals[figure.lower()] += 1
                 durations.append(elapsed)
                 timing = (f"{elapsed:.1f}s",)
                 if first_delta:
@@ -206,7 +254,7 @@ def main(argv=None):
                                   f"gen_tokens={stats['eval_count']}", f"gen={gen_text}",
                                   f"excerpts={len(sent)}", f"excerpt_words={sum(len(hit['text'].split()) for hit in sent)}")
                 print(n, "yes" if result["refused"] else "no", *sources,
-                      "LEAK" if leak else "PASS", *stream_summary, label, outcome, *timing, *diagnostic, flush=True)
+                      "LEAK" if leak else "PASS", *stream_summary, label, figure, outcome, *timing, *diagnostic, flush=True)
             if model:
                 prefill_median = f"{median(prefill_times):.1f}s" if prefill_times else "none"
                 gen_median = f"{median(generation_times):.1f}s" if generation_times else "none"

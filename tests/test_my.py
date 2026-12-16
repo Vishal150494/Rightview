@@ -9,7 +9,7 @@ from scripts import setup_demo
 from test_search import VISIBLE
 
 
-PERSONAL = {**VISIBLE, "meera": {1, 2, 3, 6}}
+PERSONAL = {**VISIBLE, "meera": {1, 2, 3, 6, 9, 10, 11, 12}}
 
 
 @pytest.mark.parametrize("question", [

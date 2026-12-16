@@ -48,7 +48,7 @@ def test_demo_questions(loaded, monkeypatch):
         return actual_search(vector, file_ids, limit)
 
     monkeypatch.setattr(index, "search", check_scope)
-    personal_questions = {1, 7, 10, 13}
+    personal_questions = {1, 7, 10, 13, 14, 16, 22}
     for number, (username, question) in enumerate(QUESTIONS, 1):
         personal = number in personal_questions
         permitted = (PERSONAL if personal else VISIBLE)[username]
@@ -77,7 +77,7 @@ def test_scope_counts_for_all_demo_users(loaded):
     for username in VISIBLE:
         answers.answer(username, question, loaded, model, False)
     entries = rows()
-    assert [r["scope_file_count"] for r in entries] == [0, 4, 4, 6, 5]
+    assert [r["scope_file_count"] for r in entries] == [0, 7, 7, 12, 9]
     assert [r["excluded_chunk_count"] for r in entries] == [
         sum(count for number, count in chunk_counts.items() if number not in allowed)
         for allowed in VISIBLE.values()
@@ -140,7 +140,7 @@ def test_model_failure_keeps_sent_files(loaded, model):
         answers.answer("rohan", "leave", loaded, model, False)
     row, = rows()
     assert row["outcome"] == "failed" and json.loads(row["sent_files"])
-    assert row["scope_file_count"] == 4 and row["cited_files"] == "[]"
+    assert row["scope_file_count"] == 7 and row["cited_files"] == "[]"
 
 
 def test_multiple_chunks_record_one_file(loaded, model):
@@ -169,7 +169,7 @@ def test_search_audit_matches_response(client, loaded, monkeypatch):
     hits = response.json()["results"]
     row, = rows()
     assert (row["outcome"], row["username"], row["personal"]) == ("searched", "rohan", 1)
-    assert row["scope_file_count"] == 4 and row["below_floor_count"] == len(hits) > 0
+    assert row["scope_file_count"] == 7 and row["below_floor_count"] == len(hits) > 0
     assert json.loads(row["sent_files"]) == files(hits) and row["cited_files"] == "[]"
 
 

@@ -99,8 +99,8 @@ def test_reload_no_change_and_changed_policy(client):
         "folder": "Policies", "readers_before": sorted(set(USERS) - {"admin"}), "readers_after": ["meera"],
         "adders_before": ["meera"], "adders_after": ["meera"],
     }]
-    assert len(report["files"]) == 3
-    assert {row["name"][:2] for row in report["files"]} == {"01", "02", "03"}
+    assert len(report["files"]) == 5
+    assert {row["name"][:2] for row in report["files"]} == {"01", "02", "03", "09", "10"}
     assert all(row["readers_before"] == sorted(set(USERS) - {"admin"}) and row["readers_after"] == ["meera"]
                for row in report["files"])
     assert json.loads(reload_rows()[-1]["details"]) == {"ok": True,
@@ -108,7 +108,7 @@ def test_reload_no_change_and_changed_policy(client):
                                                         "files": report["files"]}
     sign_in(client, "rohan")
     hits = client.post("/api/search", json={"question": "How many earned leave days do I get per year?"}).json()
-    assert all(not hit["name"].startswith(("01", "02", "03")) for hit in hits["results"])
+    assert all(hit["folder"] != "Policies" for hit in hits["results"])
 
 
 @pytest.mark.parametrize("bad_rules", ["Policies: [", "Policies: {read: [role:Unknown]}"])
@@ -228,13 +228,13 @@ def test_audit_clear_preserves_unfinished_and_newer_rows(client):
                           scope_file_count=0, excluded_chunk_count=0, below_floor_count=0)
     newer = store.begin_question("rohan", "newer question", False)
     response = client.post(CLEAR, json={"up_to_id": finished})
-    assert (response.status_code, response.json()) == (200, {"deleted": 9})
+    assert (response.status_code, response.json()) == (200, {"deleted": 18})
     assert response.headers["Cache-Control"] == "no-store"
     remaining = {row["id"]: row for row in audit_rows(store.data_dir())}
     assert pending in remaining and newer in remaining
     clear = next(row for row in remaining.values() if row["action"] == "audit_clear")
     assert clear["id"] > finished
-    assert json.loads(clear["details"]) == {"up_to_id": finished, "deleted": 9}
+    assert json.loads(clear["details"]) == {"up_to_id": finished, "deleted": 18}
     store.finish_question(pending, "refused", sent_files=[], cited_files=[],
                           scope_file_count=0, excluded_chunk_count=0, below_floor_count=0)
     assert client.post(CLEAR, json={"up_to_id": finished}).json() == {"deleted": 1}

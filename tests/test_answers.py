@@ -169,7 +169,8 @@ def test_citation_check(excerpts, text, cited, expected):
 
 @pytest.mark.parametrize("change", ["rules", "delete", "replace", "scope"])
 def test_recheck_even_uncited_files(demo, tmp_path, change):
-    hits = search.search("meera", "my leave", demo, limit=5, personal=True)
+    question = "my leave travel travel meal meal"
+    hits = search.search("meera", question, demo, limit=5, personal=True)
     target = next(h for h in hits if h["folder"] == "Policies" and h["file_id"] != hits[0]["file_id"])
     file_id = target["file_id"]
     if change == "rules":
@@ -189,7 +190,7 @@ def test_recheck_even_uncited_files(demo, tmp_path, change):
             pipeline.move("meera", file_id, "HR/Payslips/Rohan")
         return {"answer": "derived from all files", "sources": [1]}
 
-    assert answers.answer("meera", "my leave", demo, FakeModel(reply), True, excerpts=5) == REFUSED
+    assert answers.answer("meera", question, demo, FakeModel(reply), True, excerpts=5) == REFUSED
 
 
 def test_model_runs_unlocked_and_cites_current_catalog(demo):
@@ -215,14 +216,14 @@ def test_only_scoped_excerpts_and_asker_reach_model(demo):
     canaries = {4: ["1,47,382", "10,078"], 5: ["58,916"], 6: ["PIP", "Needs Improvement"],
                 7: ["61,250"], 8: ["15,90,050"]}
     model = FakeModel(lambda messages: {"answer": answers.REFUSAL, "sources": []})
-    assert len(score_questions.QUESTIONS) == 13
+    assert len(score_questions.QUESTIONS) == 26
     for user, question in score_questions.QUESTIONS:
         personal = search.is_personal(question)
         allowed = (PERSONAL if personal else VISIBLE)[user]
         answers.answer(user, question, demo, model, personal)
         messages = model.calls[-1]
         prompt = "\n".join(m["content"] for m in messages)
-        folder = "Rohan" if user == "rohan" else "none"
+        folder = {"rohan": "Rohan", "ananya": "Ananya"}.get(user, "none")
         line = (f"Asked by {user}. Their own payslip folder: {folder}. "
                 "Documents about other people are not about the asker.")
         assert line in prompt.splitlines()
@@ -244,7 +245,7 @@ def test_only_scoped_excerpts_and_asker_reach_model(demo):
         assert sorted(numbers) == list(range(1, min(3, len(hits)) + 1))
         assert not re.search(r"\[\d+\]", rest)
         assert not re.search(r"\b(admin|rohan|ananya|meera|finance_user)\b", rest, re.I)
-    assert len(model.calls) == 13
+    assert len(model.calls) == 26
 
 
 def test_ollama_contract_and_safe_errors(monkeypatch):

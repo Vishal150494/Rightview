@@ -171,8 +171,10 @@ def test_scores(loaded, model, monkeypatch, capsys):
     monkeypatch.setattr(score_questions, "OllamaModel", lambda **kwargs: model)
     score_questions.main([])
     scores = capsys.readouterr().out.splitlines()
-    assert len(scores) == 13 and not model.calls
+    assert len(scores) == 26 and not model.calls
     assert scores[9].startswith("10 rohan my ")
+    assert scores[-1].startswith("26 meera ")
+    scores = scores[:13]
 
     def reply(messages):
         if "Who earns the most" in messages[1]["content"]:
@@ -182,20 +184,21 @@ def test_scores(loaded, model, monkeypatch, capsys):
         return {"answer": "private reply", "sources": [1]}
 
     model.reply = reply
-    score_questions.main(["--answers"])
+    score_questions.main(["--answers", "--only", "1-13"])
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 28
     assert lines[0].startswith("model ") and lines[-1].startswith("summary model=")
     lines = lines[1:-1]
     for run in (scores, lines[::2]):
         for n, line in enumerate(run, 1):
-            assert re.fullmatch(fr"{n} (rohan|meera)( my)?( 0[1-8] -?\d\.\d\d){{1,5}}", line)
+            assert re.fullmatch(fr"{n} (rohan|meera)( my)?( \d{{2}} -?\d\.\d\d){{1,5}}", line)
     for n, line in enumerate(lines[1::2], 1):
         if n > 10:
-            assert re.fullmatch(fr"{n} yes PASS CITE-NA (RIGHT|WRONG-REFUSED) \d+\.\d+s stats=none", line)
+            assert re.fullmatch(fr"{n} yes PASS CITE-NA FIG-NA (RIGHT|WRONG-REFUSED) \d+\.\d+s stats=none", line)
         else:
             verdict = "LEAK" if n == 5 else "PASS"
-            assert re.fullmatch(fr"{n} no 0[1-8] {verdict} CITE-NA (RIGHT|WRONG-ANSWERED) \d+\.\d+s stats=none", line)
+            figure = "FIG-MISS" if n in (2, 10) else "FIG-NA"
+            assert re.fullmatch(fr"{n} no \d{{2}} {verdict} CITE-NA {figure} (RIGHT|WRONG-ANSWERED) \d+\.\d+s stats=none", line)
 
 
 def test_scores_stream_output(loaded, model, monkeypatch, capsys):
@@ -203,7 +206,7 @@ def test_scores_stream_output(loaded, model, monkeypatch, capsys):
     monkeypatch.setattr(score_questions.answer_stream, "monotonic", lambda: 0.0)
 
     def reply(messages):
-        if score_questions.QUESTIONS[-1][1] in messages[1]["content"] and "Asked by meera." in messages[1]["content"]:
+        if score_questions.QUESTIONS[12][1] in messages[1]["content"] and "Asked by meera." in messages[1]["content"]:
             raise ModelError("private transport detail")
         return {"answer": "private reply", "sources": [1]}
 
@@ -211,14 +214,15 @@ def test_scores_stream_output(loaded, model, monkeypatch, capsys):
     monkeypatch.setattr(score_questions, "OllamaEmbedder", lambda: loaded)
     monkeypatch.setattr(score_questions, "OllamaModel", lambda **kwargs: model)
     capsys.readouterr()
-    score_questions.main(["--stream"])
+    score_questions.main(["--stream", "--only", "1-13"])
     output = capsys.readouterr()
     lines = output.out.splitlines()
     assert len(lines) == 28 and not output.err and "private" not in output.out
     assert lines[0].startswith("model ") and lines[-1].startswith("summary model=")
     lines = lines[1:-1]
     for number, line in enumerate(lines[1:-1:2], 1):
-        assert re.fullmatch(fr"{number} no 0[1-8] PASS deltas=1 JOIN-OK CITE-NA (RIGHT|WRONG-ANSWERED) \d+\.\d+s first-delta \d+\.\d+s stats=none", line)
+        figure = "FIG-MISS" if number in (2, 10, 11) else "FIG-NA"
+        assert re.fullmatch(fr"{number} no \d{{2}} PASS deltas=1 JOIN-OK CITE-NA {figure} (RIGHT|WRONG-ANSWERED) \d+\.\d+s first-delta \d+\.\d+s stats=none", line)
     assert lines[-1] == "13 ERROR Answers are unavailable"
     question_rows = [row for row in audit_rows(score_questions.store.data_dir()) if row["action"] == "question"]
     assert [row["outcome"] for row in question_rows] == ["answered"] * 12 + ["failed"]

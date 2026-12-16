@@ -1,18 +1,21 @@
 import argparse
 import os
 from collections import Counter
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from pathlib import Path
 
 from rightview import access, accounts, index, pipeline, store
 from rightview.embeddings import FakeEmbedder, OllamaEmbedder
 from rightview.instance import InstanceBusy, instance_lock
+from rightview.lock import shared_lock
 from rightview.reconcile import reconcile
 from rightview.settings import load_settings
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "demo"
+ARCHIVE_FILE = Path("Archive/17_Bonus_Register_2025.pdf")
 DEMO_USERS = (
     ("admin", ["Admin"], None),
     ("rohan", ["Employee"], "Rohan"),
@@ -20,12 +23,27 @@ DEMO_USERS = (
     ("meera", ["HR"], None),
     ("finance_user", ["Finance"], None),
 )
-OWNERS = {"Policies": "meera", "HR": "meera", "Finance": "finance_user"}
+OWNERS = {"Policies": "meera", "HR": "meera", "Finance": "finance_user", "Archive": "meera"}
 
 
 def setup(embedder):
     with instance_lock(store.data_dir()):
         _load_demo(embedder)
+
+
+@contextmanager
+def _archive_add_rule(settings, users):
+    # The instance lock keeps the server offline while simulating a removed folder rule.
+    with shared_lock:
+        access.load_rules(settings, users)
+        try:
+            folder = ("Archive",)
+            grants = ["role:HR"]
+            access._rules[folder] = {"add": access._members(grants, folder, users)}
+            access._grant_rules[folder] = {"add": grants}
+            yield
+        finally:
+            access.load_rules(settings, users)
 
 
 def _load_demo(embedder):
@@ -39,26 +57,30 @@ def _load_demo(embedder):
         if accounts.get_user(name) == profile and accounts.check_password(name, password):
             continue
         accounts.create_user(name, password, roles, folder, update=True)
-    access.load_rules(ROOT / "config" / "folder_rules.yaml", accounts.all_users())
+    settings = ROOT / "config" / "folder_rules.yaml"
+    users = accounts.all_users()
+    access.load_rules(settings, users)
     reconcile(embedder)
     existing = {(row["folder"], row["name"]): row for row in store.all_files()}
     loaded = skipped = replaced = 0
-    for path in sorted(DEMO.rglob("*")):
-        if not path.is_file() or path.suffix.lower() != ".pdf":
-            continue
+    archive = DEMO / ARCHIVE_FILE
+    paths = (path for path in DEMO.rglob("*") if path.is_file() and path.suffix.lower() == ".pdf")
+    for path in sorted(paths, key=lambda path: (path == archive, path)):
         relative = path.relative_to(DEMO)
         owner = OWNERS[relative.parts[0]]
         folder = relative.parent.as_posix()
         data = path.read_bytes()
         row = existing.get((folder, path.name))
-        if row is None:
-            pipeline.add(owner, folder, path.name, data, embedder)
-            loaded += 1
-        elif row["fingerprint"] == sha256(data).hexdigest():
+        if row is not None and row["fingerprint"] == sha256(data).hexdigest():
             skipped += 1
-        else:
-            pipeline.replace(owner, row["id"], data, embedder)
-            replaced += 1
+            continue
+        with _archive_add_rule(settings, users) if path == archive else nullcontext():
+            if row is None:
+                pipeline.add(owner, folder, path.name, data, embedder)
+                loaded += 1
+            else:
+                pipeline.replace(owner, row["id"], data, embedder)
+                replaced += 1
 
     if loaded or replaced:
         index.compact()
