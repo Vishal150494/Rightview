@@ -4,6 +4,7 @@ import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-rout
 import { api, ApiError, getHealth, sessionKey } from './api/client'
 import Access from './Access'
 import Audit from './Audit'
+import LeakReport from './LeakReport'
 import Users from './Users'
 import { Button } from './components/ui/button'
 import Chat from './Chat'
@@ -30,6 +31,7 @@ function Layout({ username, admin, canUpload }: { username: string, admin: boole
             <Link to="/admin" className="underline">Access</Link>
             <Link to="/admin/users" className="underline">Users</Link>
             <Link to="/admin/audit" className="underline">Audit</Link>
+            <Link to="/admin/leaks" className="underline">Leak report</Link>
           </nav>}
           {!admin && <nav aria-label="Main" className="flex gap-3 text-sm"><Link to="/" className="underline">Chat</Link>{canUpload && <Link to="/upload" className="underline">Upload</Link>}</nav>}
           <span className="ml-auto truncate text-sm">{username}</span>
@@ -78,6 +80,7 @@ function SessionRoutes() {
         {admin && <Route path="admin" element={<Access />} />}
         {admin && <Route path="admin/users" element={<Users />} />}
         {admin && <Route path="admin/audit" element={<Audit />} />}
+        {admin && <Route path="admin/leaks" element={<LeakReport />} />}
         <Route path="*" element={notFound} />
       </Route>
     </Routes>
