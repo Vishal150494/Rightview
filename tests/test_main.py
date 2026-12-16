@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -32,13 +32,15 @@ def test_main_bounds_graceful_shutdown(monkeypatch, interrupt):
 
 def test_server_signals_queue_before_uvicorn_shutdown(monkeypatch, caplog):
     queue = AnswerQueue()
-    app = SimpleNamespace(state=SimpleNamespace(answer_queue=queue))
+    checks = SimpleNamespace(stop_running=AsyncMock())
+    app = SimpleNamespace(state=SimpleNamespace(answer_queue=queue, leak_checks=checks))
     server = __main__._Server(__main__.uvicorn.Config(app))
     parent_shutdown = Mock()
 
     async def shutdown(parent, sockets=None):
         assert parent is server and sockets == []
         assert queue.closed
+        checks.stop_running.assert_awaited_once()
         parent_shutdown(parent, sockets=sockets)
 
     monkeypatch.setattr(__main__.uvicorn.Server, "shutdown", shutdown)

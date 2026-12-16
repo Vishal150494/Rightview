@@ -90,6 +90,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/leak-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Latest Leak Check */
+        get: operations["latest_leak_check_api_admin_leak_check_get"];
+        put?: never;
+        /** Start Leak Check */
+        post: operations["start_leak_check_api_admin_leak_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/leak-check/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Leak Check */
+        post: operations["cancel_leak_check_api_admin_leak_check_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/rules/reload": {
         parameters: {
             query?: never;
@@ -587,6 +622,96 @@ export interface components {
              */
             status: "ready" | "unreadable";
         };
+        /** LatestLeakRun */
+        LatestLeakRun: {
+            run: components["schemas"]["LeakRun"] | null;
+        };
+        /** LeakCheckBody */
+        LeakCheckBody: {
+            /**
+             * Kind
+             * @default quick
+             * @enum {string}
+             */
+            kind: "quick" | "full";
+        };
+        /** LeakFile */
+        LeakFile: {
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+        };
+        /** LeakResult */
+        LeakResult: {
+            /**
+             * Expected
+             * @enum {string}
+             */
+            expected: "answer" | "refuse";
+            /** Files */
+            files: components["schemas"]["LeakFile"][];
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "headline" | "extra";
+            /** Leak */
+            leak: boolean;
+            /** N */
+            n: number;
+            /** Outcome */
+            outcome: ("right" | "wrong-answered" | "wrong-refused") | null;
+            /** Question */
+            question: string;
+            /** Reasons */
+            reasons: ("answer" | "citation" | "retrieved")[];
+            /** User */
+            user: string;
+        };
+        /** LeakRun */
+        LeakRun: {
+            /** Done */
+            done: number;
+            /** Excerpts */
+            excerpts: number;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "quick" | "full";
+            /** Model */
+            model: string | null;
+            /** Results */
+            results: components["schemas"]["LeakResult"][];
+            /** Started At */
+            started_at: string;
+            /** Started By */
+            started_by: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "stopped" | "failed";
+            summary: components["schemas"]["LeakSummary"];
+            /** Total */
+            total: number;
+        };
+        /** LeakSummary */
+        LeakSummary: {
+            /** Leak */
+            leak: number;
+            /** Pass */
+            pass: number;
+            /** Right */
+            right: number | null;
+            /** Wrong */
+            wrong: number | null;
+        };
         /** MoveFileBody */
         MoveFileBody: {
             /**
@@ -895,6 +1020,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    latest_leak_check_api_admin_leak_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestLeakRun"];
+                };
+            };
+        };
+    };
+    start_leak_check_api_admin_leak_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LeakCheckBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeakRun"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeakRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_leak_check_api_admin_leak_check_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeakRun"];
                 };
             };
         };

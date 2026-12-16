@@ -100,7 +100,7 @@ Goal: prove on screen that nothing leaks.
 - Admin only.
 - Runs on the Sahyadri demo data; customer test questions come after the contest.
 
-Done when: the page shows 13 of 13 passing, and a deliberately wrong folder rule turns at least one test red.
+Status: the D71 backend checks all 26 demo questions and reports the 13 headline questions separately from the extras. The page is done when it shows 13 of 13 headline questions passing and a deliberately wrong folder rule turns at least one test red.
 
 ## S9. Model switch
 

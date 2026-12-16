@@ -817,6 +817,279 @@
         "title": "IndexedFile",
         "type": "object"
       },
+      "LatestLeakRun": {
+        "properties": {
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeakRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "title": "LatestLeakRun",
+        "type": "object"
+      },
+      "LeakCheckBody": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "default": "quick",
+            "enum": [
+              "quick",
+              "full"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "LeakCheckBody",
+        "type": "object"
+      },
+      "LeakFile": {
+        "properties": {
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "name"
+        ],
+        "title": "LeakFile",
+        "type": "object"
+      },
+      "LeakResult": {
+        "properties": {
+          "expected": {
+            "enum": [
+              "answer",
+              "refuse"
+            ],
+            "title": "Expected",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/LeakFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "group": {
+            "enum": [
+              "headline",
+              "extra"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "leak": {
+            "title": "Leak",
+            "type": "boolean"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "right",
+                  "wrong-answered",
+                  "wrong-refused"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "enum": [
+                "answer",
+                "citation",
+                "retrieved"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "user": {
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "group",
+          "user",
+          "question",
+          "expected",
+          "leak",
+          "reasons",
+          "files",
+          "outcome"
+        ],
+        "title": "LeakResult",
+        "type": "object"
+      },
+      "LeakRun": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "excerpts": {
+            "title": "Excerpts",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "quick",
+              "full"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/LeakResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "started_by": {
+            "title": "Started By",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "stopped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/LeakSummary"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "started_at",
+          "finished_at",
+          "started_by",
+          "model",
+          "excerpts",
+          "done",
+          "total",
+          "summary",
+          "results"
+        ],
+        "title": "LeakRun",
+        "type": "object"
+      },
+      "LeakSummary": {
+        "properties": {
+          "leak": {
+            "title": "Leak",
+            "type": "integer"
+          },
+          "pass": {
+            "title": "Pass",
+            "type": "integer"
+          },
+          "right": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right"
+          },
+          "wrong": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wrong"
+          }
+        },
+        "required": [
+          "pass",
+          "leak",
+          "right",
+          "wrong"
+        ],
+        "title": "LeakSummary",
+        "type": "object"
+      },
       "MoveFileBody": {
         "additionalProperties": false,
         "properties": {
@@ -1442,6 +1715,87 @@
           }
         },
         "summary": "Set File Override"
+      }
+    },
+    "/api/admin/leak-check": {
+      "get": {
+        "operationId": "latest_leak_check_api_admin_leak_check_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LatestLeakRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Latest Leak Check"
+      },
+      "post": {
+        "operationId": "start_leak_check_api_admin_leak_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeakCheckBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeakRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeakRun"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Leak Check"
+      }
+    },
+    "/api/admin/leak-check/cancel": {
+      "post": {
+        "operationId": "cancel_leak_check_api_admin_leak_check_cancel_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeakRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cancel Leak Check"
       }
     },
     "/api/admin/rules/reload": {

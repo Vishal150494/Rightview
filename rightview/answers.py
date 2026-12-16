@@ -136,13 +136,15 @@ def _complete(model, messages):
         raise ModelError(MODEL_FAILURE) from None
 
 
-def answer(username, question, embedder, model, personal, named=None, *, excerpts=3, row_id=None):
+def answer(username, question, embedder, model, personal, named=None, *, excerpts=3, row_id=None, on_sent=None):
     if row_id is None:
         row_id = store.begin_question(username, question, personal)
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:
         sent, catalog, folder, counts = _prepare(username, question, embedder, personal, named, excerpts)
+        if on_sent is not None:
+            on_sent(sent)
         result, outcome = _refusal(), "refused"
         if sent:
             reply = _complete(model, _messages(username, folder, sent, question))

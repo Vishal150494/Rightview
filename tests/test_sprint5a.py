@@ -35,13 +35,13 @@ def test_access_keeps_raw_grants_and_user_snapshot():
     assert not access.is_admin("rohan")
 
 
-def test_catalog_v2_accepts_new_audit_actions(root):
+def test_catalog_accepts_new_audit_actions(root):
     store.ensure_catalog()
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
         for action in ("remove", "override_set", "override_remove", "rules_reload", "audit_clear"):
             db.execute("INSERT INTO audit (occurred_at, username, action) VALUES (CURRENT_TIMESTAMP, 'admin', ?)",
                        (action,))
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_override_search_admin_cap_and_empty(loaded):
@@ -229,7 +229,7 @@ def test_sprint4_catalog_upgrades_once_at_startup(loaded):
     assert [(row["id"], row["action"]) for row in rows] == [(5, "add"), (8, "question")]
     assert all(row["details"] is None for row in rows)
     with closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     store.set_override("admin", file_id(1), [])
     assert audit_rows(store.data_dir())[-1]["id"] == 21
     before = audit_rows(store.data_dir())
@@ -237,14 +237,14 @@ def test_sprint4_catalog_upgrades_once_at_startup(loaded):
         pass
     assert audit_rows(store.data_dir()) == before
     with closing(sqlite3.connect(catalog)) as db, db:
-        db.execute("PRAGMA user_version = 3")
+        db.execute("PRAGMA user_version = 4")
     with pytest.raises(store.StoreError, match="Invalid Rightview catalog"), TestClient(
         server.create_app(loaded, SETTINGS)):
         pytest.fail("Server started with a future catalog")
 
 
-@pytest.mark.parametrize("table", ["audit", "overrides"])
-def test_invalid_v2_schemas_stop_startup(loaded, table):
+@pytest.mark.parametrize("table", ["audit", "overrides", "leak_runs"])
+def test_invalid_schemas_stop_startup(loaded, table):
     catalog = store.data_dir() / "catalog.sqlite3"
     with closing(sqlite3.connect(catalog)) as db, db:
         db.execute(f"DROP TABLE {table}")
