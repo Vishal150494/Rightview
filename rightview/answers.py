@@ -1,7 +1,7 @@
 import logging
 import re
 
-from . import accounts, search, store
+from . import access, accounts, search, store
 from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError
 
@@ -45,12 +45,25 @@ def _messages(username, folder, hits, question):
 def _prepare(username, question, embedder, personal, named, excerpts=3):
     vector = embedder.embed_query(question)
     with shared_lock:
-        hits, catalog, counts = search.retrieve_with_counts(
-            username, question, vector, excerpts, personal, named, RELEVANCE_FLOOR)
-        sent = [hit for hit in hits if hit["score"] >= RELEVANCE_FLOOR]
-        user = accounts.get_user(username) if sent else None
-        if user is None:
+        user = accounts.get_user(username) if personal else None
+        reserve_personal = bool(user and user["employee_folder"])
+        limit = max(10, excerpts * 3) if reserve_personal else excerpts
+        hits, catalog = search.retrieve(username, question, vector, limit, personal, named)
+        top_hits = hits[:excerpts]
+        counts = search._retrieval_counts(top_hits, catalog, RELEVANCE_FLOOR)
+        sent = [hit for hit in top_hits if hit["score"] >= RELEVANCE_FLOOR]
+        if sent and not personal:
+            user = accounts.get_user(username)
+        if not sent or user is None:
             return [], catalog, None, counts
+        if reserve_personal:
+            for rank, hit in enumerate(hits):
+                if hit["score"] < RELEVANCE_FLOOR:
+                    break
+                if access.personal_owner(f"{hit['folder']}/{hit['name']}") is not None:
+                    if rank >= excerpts:
+                        sent[-1] = hit
+                    break
         return sent, catalog, user["employee_folder"], counts
 
 

@@ -103,6 +103,67 @@ def test_answer_excerpt_limit(demo):
     ]
 
 
+@pytest.fixture
+def ranked_hits(monkeypatch):
+    hits = [
+        {"file_id": number, "folder": "Policies", "name": f"{number}.pdf", "score": score}
+        for number, score in enumerate((0.56, 0.55, 0.53, 0.52, 0.40), 1)
+    ]
+    hits[3]["folder"] = "HR/Payslips/Rohan"
+    catalog = {hit["file_id"]: {"id": hit["file_id"]} for hit in hits}
+    monkeypatch.setattr(store, "ready_chunk_counts", lambda: [{"id": 6, "chunk_count": 2}])
+    retrieve = Mock(side_effect=lambda username, query, vector, limit, personal, named:
+                    (hits[:limit], catalog))
+    monkeypatch.setattr(search, "retrieve", retrieve)
+    return hits, retrieve
+
+
+@pytest.mark.parametrize(
+    "personal, employee_folder, payslip_score, payslip_rank, expected, limit",
+    [
+        (True, "Rohan", 0.52, 3, [1, 2, 4], 10),
+        (True, "Rohan", 0.45, 3, [1, 2, 4], 10),
+        (True, "Rohan", 0.44, 3, [1, 2, 3], 10),
+        (True, "Rohan", 0.54, 2, [1, 2, 4], 10),
+        (False, "Rohan", 0.52, 3, [1, 2, 3], 3),
+        (True, None, 0.52, 3, [1, 2, 3], 3),
+    ],
+    ids=["reserve", "at-floor", "below-floor", "already-selected", "non-personal", "no-employee-folder"],
+)
+def test_prepare_reserves_personal_excerpt(
+    ranked_hits, monkeypatch, personal, employee_folder, payslip_score, payslip_rank, expected, limit,
+):
+    hits, retrieve = ranked_hits
+    payslip = hits.pop(3)
+    payslip["score"] = payslip_score
+    hits.insert(payslip_rank, payslip)
+    monkeypatch.setattr(accounts, "get_user", lambda username: {"employee_folder": employee_folder})
+    embedder = SimpleNamespace(embed_query=lambda query: [1.0])
+    username = "rohan" if employee_folder else "meera"
+    question = "my pay" if personal else "net pay"
+    named = None if employee_folder else {"Rohan"}
+    sent, _, _, _ = answers._prepare(username, question, embedder, personal, named)
+
+    assert [hit["file_id"] for hit in sent] == expected
+    retrieve.assert_called_once_with(username, question, [1.0], limit, personal, named)
+
+
+def test_prepare_counts_only_original_top_hits(ranked_hits, monkeypatch):
+    hits, retrieve = ranked_hits
+    hits[2]["score"] = 0.44
+    hits[3]["score"] = 0.43
+    monkeypatch.setattr(accounts, "get_user", lambda username: {"employee_folder": "Rohan"})
+    embedder = SimpleNamespace(embed_query=lambda query: [1.0])
+    _, _, before = search.retrieve_with_counts("rohan", "my pay", [1.0], 3, True, None, answers.RELEVANCE_FLOOR)
+    retrieve.reset_mock()
+
+    sent, _, _, counts = answers._prepare("rohan", "my pay", embedder, True, None)
+
+    assert [hit["file_id"] for hit in sent] == [1, 2]
+    assert counts == before == {"scope_file_count": 5, "excluded_chunk_count": 2, "below_floor_count": 1}
+    retrieve.assert_called_once_with("rohan", "my pay", [1.0], 10, True, None)
+
+
 def test_citations_and_refusals(demo):
     catalog = {row["name"][:2]: row for row in store.ready_files()}
     # This query ranks policy 01, policy 02, then another chunk of the same page of 01.
