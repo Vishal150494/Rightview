@@ -89,7 +89,7 @@ Goal: a polished, responsive web app (React + TypeScript, D22) on top of the API
 - Admin: the access map (folder tree, who sees and who may add, overrides marked), users, unreadable files, the audit log, and a remove button for any file. It shows file names, never file contents.
 - Folder rules are edited in the settings file for the MVP. The admin screen shows them and handles overrides.
 
-Done when: the admin can find out who can read any file in two clicks, and a Playwright run of the 13 questions through the UI passes.
+Done when: the admin can find out who can read any file in two clicks, and a Playwright run of all 26 questions through the UI passes.
 
 ## S8. Leak report page
 
@@ -100,7 +100,7 @@ Goal: prove on screen that nothing leaks.
 - Admin only.
 - Runs on the Sahyadri demo data; customer test questions come after the contest.
 
-Status: the D71 backend checks all 26 demo questions and reports the 13 headline questions separately from the extras. The page is done when it shows 13 of 13 headline questions passing and a deliberately wrong folder rule turns at least one test red.
+Status: the leak report page checks all 26 demo questions and reports the 13 headline questions separately from the extras. A deliberately wrong folder rule turns affected questions red.
 
 ## S9. Model switch
 
