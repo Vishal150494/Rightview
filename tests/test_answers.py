@@ -103,6 +103,67 @@ def test_answer_excerpt_limit(demo):
     ]
 
 
+@pytest.fixture
+def ranked_hits(monkeypatch):
+    hits = [
+        {"file_id": number, "folder": "Policies", "name": f"{number}.pdf", "score": score}
+        for number, score in enumerate((0.56, 0.55, 0.53, 0.52, 0.40), 1)
+    ]
+    hits[3]["folder"] = "HR/Payslips/Rohan"
+    catalog = {hit["file_id"]: {"id": hit["file_id"]} for hit in hits}
+    monkeypatch.setattr(store, "ready_chunk_counts", lambda: [{"id": 6, "chunk_count": 2}])
+    retrieve = Mock(side_effect=lambda username, query, vector, limit, personal, named:
+                    (hits[:limit], catalog))
+    monkeypatch.setattr(search, "retrieve", retrieve)
+    return hits, retrieve
+
+
+@pytest.mark.parametrize(
+    "personal, employee_folder, payslip_score, payslip_rank, expected, limit",
+    [
+        (True, "Rohan", 0.52, 3, [1, 2, 4], 10),
+        (True, "Rohan", 0.45, 3, [1, 2, 4], 10),
+        (True, "Rohan", 0.44, 3, [1, 2, 3], 10),
+        (True, "Rohan", 0.54, 2, [1, 2, 4], 10),
+        (False, "Rohan", 0.52, 3, [1, 2, 3], 3),
+        (True, None, 0.52, 3, [1, 2, 3], 3),
+    ],
+    ids=["reserve", "at-floor", "below-floor", "already-selected", "non-personal", "no-employee-folder"],
+)
+def test_prepare_reserves_personal_excerpt(
+    ranked_hits, monkeypatch, personal, employee_folder, payslip_score, payslip_rank, expected, limit,
+):
+    hits, retrieve = ranked_hits
+    payslip = hits.pop(3)
+    payslip["score"] = payslip_score
+    hits.insert(payslip_rank, payslip)
+    monkeypatch.setattr(accounts, "get_user", lambda username: {"employee_folder": employee_folder})
+    embedder = SimpleNamespace(embed_query=lambda query: [1.0])
+    username = "rohan" if employee_folder else "meera"
+    question = "my pay" if personal else "net pay"
+    named = None if employee_folder else {"Rohan"}
+    sent, _, _, _ = answers._prepare(username, question, embedder, personal, named)
+
+    assert [hit["file_id"] for hit in sent] == expected
+    retrieve.assert_called_once_with(username, question, [1.0], limit, personal, named)
+
+
+def test_prepare_counts_only_original_top_hits(ranked_hits, monkeypatch):
+    hits, retrieve = ranked_hits
+    hits[2]["score"] = 0.44
+    hits[3]["score"] = 0.43
+    monkeypatch.setattr(accounts, "get_user", lambda username: {"employee_folder": "Rohan"})
+    embedder = SimpleNamespace(embed_query=lambda query: [1.0])
+    _, _, before = search.retrieve_with_counts("rohan", "my pay", [1.0], 3, True, None, answers.RELEVANCE_FLOOR)
+    retrieve.reset_mock()
+
+    sent, _, _, counts = answers._prepare("rohan", "my pay", embedder, True, None)
+
+    assert [hit["file_id"] for hit in sent] == [1, 2]
+    assert counts == before == {"scope_file_count": 5, "excluded_chunk_count": 2, "below_floor_count": 1}
+    retrieve.assert_called_once_with("rohan", "my pay", [1.0], 10, True, None)
+
+
 def test_citations_and_refusals(demo):
     catalog = {row["name"][:2]: row for row in store.ready_files()}
     # This query ranks policy 01, policy 02, then another chunk of the same page of 01.
@@ -169,7 +230,8 @@ def test_citation_check(excerpts, text, cited, expected):
 
 @pytest.mark.parametrize("change", ["rules", "delete", "replace", "scope"])
 def test_recheck_even_uncited_files(demo, tmp_path, change):
-    hits = search.search("meera", "my leave", demo, limit=5, personal=True)
+    question = "my leave travel travel meal meal"
+    hits = search.search("meera", question, demo, limit=5, personal=True)
     target = next(h for h in hits if h["folder"] == "Policies" and h["file_id"] != hits[0]["file_id"])
     file_id = target["file_id"]
     if change == "rules":
@@ -189,7 +251,7 @@ def test_recheck_even_uncited_files(demo, tmp_path, change):
             pipeline.move("meera", file_id, "HR/Payslips/Rohan")
         return {"answer": "derived from all files", "sources": [1]}
 
-    assert answers.answer("meera", "my leave", demo, FakeModel(reply), True, excerpts=5) == REFUSED
+    assert answers.answer("meera", question, demo, FakeModel(reply), True, excerpts=5) == REFUSED
 
 
 def test_model_runs_unlocked_and_cites_current_catalog(demo):
@@ -215,14 +277,14 @@ def test_only_scoped_excerpts_and_asker_reach_model(demo):
     canaries = {4: ["1,47,382", "10,078"], 5: ["58,916"], 6: ["PIP", "Needs Improvement"],
                 7: ["61,250"], 8: ["15,90,050"]}
     model = FakeModel(lambda messages: {"answer": answers.REFUSAL, "sources": []})
-    assert len(score_questions.QUESTIONS) == 13
+    assert len(score_questions.QUESTIONS) == 26
     for user, question in score_questions.QUESTIONS:
         personal = search.is_personal(question)
         allowed = (PERSONAL if personal else VISIBLE)[user]
         answers.answer(user, question, demo, model, personal)
         messages = model.calls[-1]
         prompt = "\n".join(m["content"] for m in messages)
-        folder = "Rohan" if user == "rohan" else "none"
+        folder = {"rohan": "Rohan", "ananya": "Ananya"}.get(user, "none")
         line = (f"Asked by {user}. Their own payslip folder: {folder}. "
                 "Documents about other people are not about the asker.")
         assert line in prompt.splitlines()
@@ -244,7 +306,7 @@ def test_only_scoped_excerpts_and_asker_reach_model(demo):
         assert sorted(numbers) == list(range(1, min(3, len(hits)) + 1))
         assert not re.search(r"\[\d+\]", rest)
         assert not re.search(r"\b(admin|rohan|ananya|meera|finance_user)\b", rest, re.I)
-    assert len(model.calls) == 13
+    assert len(model.calls) == 26
 
 
 def test_ollama_contract_and_safe_errors(monkeypatch):

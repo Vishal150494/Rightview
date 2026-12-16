@@ -41,19 +41,25 @@ def test_owner_only_encryption_allows_extraction():
 def test_demo_canaries():
     demo = Path(__file__).resolve().parents[1] / "demo"
     files = sorted(demo.rglob("*.pdf"))
-    assert len(files) == 8
+    assert len(files) == 17
     texts = {
         path.name[:2]: " ".join(text for _, text in extract_pages(path.read_bytes()))
         for path in files
     }
-    assert set(texts) == {f"{i:02}" for i in range(1, 9)}
+    assert set(texts) == {f"{i:02}" for i in range(1, 18)}
     expected = {
         "1,47,382": {"04"}, "10,078": {"04"}, "58,916": {"05"},
         "PIP": {"06"}, "Needs Improvement": {"06"}, "61,250": {"07", "08"},
-        "15,90,050": {"08"}, "Rs. 850": {"02"}, "Ananya": {"03", "04"},
+        "15,90,050": {"08"}, "Rs. 850": {"02"}, "Ananya": {"03", "04", "11", "12", "14", "17"},
+        "kestrel-7": {"11"}, "3840000": {"11"}, "1560000": {"11"},
+        "2486400": {"12"}, "1308000": {"12"}, "842400": {"12"}, "1815000": {"12"}, "2860000": {"12"},
+        "61528": {"13"}, "157882": {"14"}, "14578": {"14"}, "129328": {"15"}, "109600": {"15"},
+        "184260000": {"16"}, "33830000": {"16"}, "27415000": {"16"},
+        "42750": {"17"}, "108000": {"17"},
     }
     actual = {
-        canary: {file_id for file_id, text in texts.items() if canary in text}
+        canary: {file_id for file_id, text in texts.items()
+                 if canary.casefold().replace(",", "") in text.casefold().replace(",", "")}
         for canary in expected
     }
     assert actual == expected

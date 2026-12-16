@@ -54,4 +54,4 @@ def test_flow_and_startup_logs(loaded, monkeypatch, caplog):
     sensitive.extend(m["content"] for call in model.calls for m in call)
     assert not any(value in caplog.text for value in sensitive)
     summaries = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Rightview ready")]
-    assert summaries == ["Rightview ready: 8 ready, 0 problems"]
+    assert summaries == ["Rightview ready: 17 ready, 0 problems"]

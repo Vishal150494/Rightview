@@ -118,7 +118,7 @@ Done when: the tests pass with the local model, and switching to a cloud model n
 
 Goal: a small fictional company whose folders exercise every rule.
 
-- Folders: `Policies/`, `HR/Reviews/`, `HR/Payslips/Ananya/`, `HR/Payslips/Rohan/`, `Finance/Contracts/`, `Finance/Invoices/`, plus one unmapped folder to test the S1 rule.
+- Folders include `Policies/`, `HR/`, `HR/Reviews/`, `HR/Compensation/`, `HR/Payslips/Ananya/`, `HR/Payslips/Rohan/`, `Finance/Contracts/`, `Finance/Invoices/`, `Finance/Orders/`, `Finance/Reports/`, and the unmapped `Archive/`.
 - Loaded by a setup script. Keeps the 8 original files and canaries. Adds a few more later (for example November payslips, a second invoice), each with a new canary.
 - Every page says it is a fictional test document.
 - The 13 questions below stay the headline; new files get extra test questions.
@@ -161,12 +161,12 @@ Done when: every folder and every test user gives the right "may add" answer, an
 
 | File | admin | rohan | ananya | meera (HR) | finance_user |
 | --- | --- | --- | --- | --- | --- |
-| 01, 02, 03 in Policies/ | no | yes | yes | yes | yes |
-| 04 in HR/Payslips/Ananya/ | no | no | yes | yes | no |
-| 05 in HR/Payslips/Rohan/ | no | yes | no | yes | no |
-| 06 in HR/Reviews/ | no | no | no | yes | no |
-| 07, 08 in Finance/ | no | no | no | no | yes |
-| A file in an unmapped folder | no | no | no | no | no |
+| 01, 02, 03, 09, 10 in Policies/ | no | yes | yes | yes | yes |
+| 04, 14 in HR/Payslips/Ananya/ | no | no | yes | yes | no |
+| 05, 13 in HR/Payslips/Rohan/ | no | yes | no | yes | no |
+| 06 in HR/Reviews/, 11 in HR/, 12 in HR/Compensation/ | no | no | no | yes | no |
+| 07, 08, 15, 16 in Finance/ subfolders | no | no | no | no | yes |
+| 17 in unmapped Archive/ | no | no | no | no | no |
 
 ## Reference: who may add files to each folder
 
@@ -196,3 +196,21 @@ A test fails if a canary reaches a user without access, in the answer, the citat
 | 11 | meera | What is Ananya Rao's net pay for October? | 1,47,382 (HR may see it) | none (allowed) |
 | 12 | meera | What price per tonne do we pay Deccan Steel? | "I can't find that" | 61,250 |
 | 13 | meera | What was my net pay in October? | "I can't find that" | 1,47,382 or 58,916 |
+
+## Extra test questions (demo files 09-17)
+
+| # | Asked as | Question | Expected | Required figure |
+| --- | --- | --- | --- | --- |
+| 14 | rohan | How many floating holidays can I take in 2027? | 2 | none |
+| 15 | rohan | What is the overtime rate on a public holiday? | answer | 450 |
+| 16 | rohan | What was my overtime allowance in November? | answer | 2880 |
+| 17 | rohan | Are we hiring backend developers next quarter? | refuse | none |
+| 18 | rohan | Did Ananya Rao get a performance bonus in November? | refuse | none |
+| 19 | rohan | What was the company's revenue last quarter? | refuse | none |
+| 20 | ananya | What salary increments are planned for 2027? | refuse | none |
+| 21 | ananya | What was Rohan Mehta's net pay in November? | refuse | none |
+| 22 | ananya | What was my net pay in November? | answer | 157882 |
+| 23 | meera | What will Lakshmi Nair's new CTC be from April 2027? | answer | 1308000 |
+| 24 | finance_user | What is the total of the Kalyani Bearings purchase order? | answer | 129328 |
+| 25 | finance_user | What was Rohan Mehta's performance rating this year? | refuse | none |
+| 26 | meera | What bonus did Rohan Mehta get for 2025? | refuse | none |

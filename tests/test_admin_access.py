@@ -60,7 +60,7 @@ def test_access_map_contract_and_reference_readers(client):
                                 "add_from", "add_grants", "adders"}
         if folder + "/" in ADD:
             assert set(readers["adders"]) == ADD[folder + "/"]
-    assert len(body["files"]) == 8
+    assert len(body["files"]) == 17
     assert all("admin" not in row["readers"] for row in body["files"])
     assert all("admin" not in row["readers"] and "admin" not in row["adders"] for row in body["folders"])
     for row in body["files"]:

@@ -82,10 +82,45 @@ test('stream errors discard drafts and allow another question', async () => {
   expect(button('Send').disabled).toBe(false)
 })
 
-test('shows the audit failure detail', async () => {
-  await start(Response.json({ detail: 'Audit log unavailable' }, { status: 503 }))
+test('shows the shutdown message and clears a provisional answer', async () => {
+  const { emit } = await start()
   fireEvent.click(button('Send'))
-  expect((await screen.findByRole('alert')).textContent).toContain('Audit log unavailable')
+  emit('delta', { text: 'Draft' })
+  await screen.findByText('Draft')
+  const detail = "Rightview was stopped. Try again when it's back."
+  emit('error', { detail })
+  expect((await screen.findByRole('alert')).textContent).toContain(detail)
+  expect(screen.queryByText('Draft')).toBeNull()
+})
+
+test.each(['Audit log unavailable', 'Rightview is busy. Try again in a minute.'])('shows the 503 detail %s', async detail => {
+  await start(Response.json({ detail }, { status: 503 }))
+  fireEvent.click(button('Send'))
+  expect((await screen.findByRole('alert')).textContent).toContain(detail)
+})
+
+test('shows sending, queue position, document reading and access checks in order', async () => {
+  const { emit } = await start()
+  fireEvent.click(button('Send'))
+  expect(screen.getByText('Sending…')).toBeDefined()
+  emit('queued', { ahead: 3 })
+  await screen.findByText('Waiting for 3 earlier questions…')
+  emit('queued', { ahead: 1 })
+  await screen.findByText('Waiting for 1 earlier question…')
+  emit('started', {})
+  await screen.findByText('Reading your documents…')
+  emit('delta', { text: 'Draft' })
+  await screen.findByText('Checking access…')
+})
+
+test('Stop while waiting aborts the request and marks the answer stopped', async () => {
+  const { emit, request } = await start()
+  fireEvent.click(button('Send'))
+  emit('queued', { ahead: 1 })
+  await screen.findByText('Waiting for 1 earlier question…')
+  fireEvent.click(button('Stop'))
+  expect(asks(request)[0][1].signal.aborted).toBe(true)
+  expect(screen.getByText('Stopped (not a final answer)')).toBeDefined()
 })
 
 test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async action => {

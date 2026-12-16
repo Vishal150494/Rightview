@@ -16,10 +16,10 @@ from test_store import root
 
 VISIBLE = {
     "admin": set(),
-    "rohan": {1, 2, 3, 5},
-    "ananya": {1, 2, 3, 4},
-    "meera": {1, 2, 3, 4, 5, 6},
-    "finance_user": {1, 2, 3, 7, 8},
+    "rohan": {1, 2, 3, 5, 9, 10, 13},
+    "ananya": {1, 2, 3, 4, 9, 10, 14},
+    "meera": {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14},
+    "finance_user": {1, 2, 3, 7, 8, 9, 10, 15, 16},
 }
 CANARIES = ["1,47,382", "10,078", "58,916", "PIP", "Needs Improvement",
             "61,250", "15,90,050", "Ananya"]
@@ -37,11 +37,13 @@ def demo_store(tmp_path_factory):
             folder = path.parent.relative_to(demo).as_posix()
             owner = "finance_user" if folder.startswith("Finance/") else "meera"
             number = int(path.name[:2])
+            if number == 17:  # Setup tests exercise the removal of the Archive rule.
+                continue
             data = path.read_bytes()
             ids[number] = pipeline.add(owner, folder, path.name, data, FakeEmbedder())
             texts[number] = [c.text for c in chunk_pages(extract_pages(data))]
             assert index.count(ids[number]) == len(texts[number]) > 0
-    assert set(ids) == set(range(1, 9))
+    assert set(ids) == set(range(1, 17))
     return directory, ids, texts
 
 
@@ -101,7 +103,7 @@ def test_rule_reload_changes_results_without_reindexing(demo, tmp_path, monkeypa
     monkeypatch.setattr(embedder, "embed_documents", Mock(side_effect=AssertionError))
     monkeypatch.setattr(index, "add_chunks", Mock(side_effect=AssertionError))
     monkeypatch.setattr(index, "delete_file", Mock(side_effect=AssertionError))
-    for settings, expected in [(rules, {5}), (SETTINGS, VISIBLE["rohan"])]:
+    for settings, expected in [(rules, {5, 13}), (SETTINGS, VISIBLE["rohan"])]:
         access.load_rules(settings, USERS)
         hits = search("rohan", "leave", embedder, limit=100)
         assert {hit["file_id"] for hit in hits} == {ids[n] for n in expected}

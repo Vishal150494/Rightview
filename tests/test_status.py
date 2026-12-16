@@ -33,7 +33,7 @@ def test_status_permissions_and_clean_counts(loaded):
         assert counts["embedding_errors"] == 0 and not any(counts.values())
         assert result == {
             "startup": counts,
-            "files": dict(ready=8, pending=0, unreadable=0, missing=0, changed=0),
+            "files": dict(ready=17, pending=0, unreadable=0, missing=0, changed=0),
             "problems": [],
             "rules_valid": True,
             "rules_error": None,
@@ -65,7 +65,7 @@ def test_repairs_and_live_problems(loaded, monkeypatch):
         response = client.get(PATH)
         result = response.json()
         assert result["startup"] == before["startup"]
-        assert result["files"] == dict(ready=5, pending=1, unreadable=1, missing=1, changed=1)
+        assert result["files"] == dict(ready=14, pending=1, unreadable=1, missing=1, changed=1)
         assert result["problems"] == [
             dict(file_id=row["id"], folder=row["folder"], name=row["name"], status=status)
             for row, status in [(missing, "missing"), (changed, "changed"), (pending, "pending"),
