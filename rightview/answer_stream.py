@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from . import answers, store
-from .answer_queue import BUSY, QueueBusy
+from .answer_queue import BUSY, STOPPED, QueueBusy, QueueStopped
 from .embeddings import EmbeddingError
 from .lock import locked
 from .models import MODEL_FAILURE, ModelError
@@ -25,7 +25,7 @@ def _event(name, payload):
 
 
 @locked
-def _finalize(row_id, sent, counts, reply, recheck):
+def _finalize(queue, row_id, sent, counts, reply, recheck):
     result, outcome = answers._refusal(), "refused"
     if sent:
         current = recheck() if reply is not None else None
@@ -34,6 +34,8 @@ def _finalize(row_id, sent, counts, reply, recheck):
         else:
             result = answers._finish(reply, sent, current)
             outcome = "refused" if result["refused"] else "answered"
+    if queue.closed:
+        raise QueueStopped
     store.finish_question(row_id, outcome, sent_files=sent, cited_files=result["sources"], **counts)
     return result
 
@@ -85,7 +87,9 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             finally:
                 with CancelScope(shield=True):
                     await fragments.aclose()
-        result = await to_thread.run_sync(_finalize, row_id, sent, counts, reply, recheck)
+        result = await to_thread.run_sync(_finalize, queue, row_id, sent, counts, reply, recheck)
+    except QueueStopped:
+        return
     except store.AuditError:
         yield _event("error", {"detail": store.AUDIT_FAILURE})
         return
@@ -102,6 +106,8 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
         yield _event("final", result)
         return
 
+    if queue.closed:
+        return
     try:
         await to_thread.run_sync(partial(
             store.finish_question, row_id, "failed", sent_files=sent, cited_files=[], **counts))
@@ -129,6 +135,29 @@ async def _cleanup(body, queue, ticket, row_id):
 
 
 class _AnswerResponse(StreamingResponse):
+    def __init__(self, queue, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.queue = queue
+
+    async def _stream_until_shutdown(self, send, tasks):
+        await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
+        terminal = ""
+        with CancelScope() as generation:
+            async def stop_on_shutdown():
+                await self.queue.wait_closed()
+                generation.cancel()
+
+            tasks.start_soon(stop_on_shutdown)
+            async for frame in self.body_iterator:
+                if frame.startswith(("event: final\n", "event: error\n")):
+                    terminal = frame
+                    break
+                await send({"type": "http.response.body", "body": frame.encode(), "more_body": True})
+        if self.queue.closed and not terminal:
+            terminal = _event("error", {"detail": STOPPED})
+        # Keep the one terminal send outside the generation cancellation scope.
+        await send({"type": "http.response.body", "body": terminal.encode(), "more_body": False})
+
     async def __call__(self, scope, receive, send):
         try:
             # Listen even on ASGI 2.4, when a queued stream may have nothing to send.
@@ -139,7 +168,7 @@ class _AnswerResponse(StreamingResponse):
 
                 tasks.start_soon(disconnect)
                 try:
-                    await self.stream_response(send)
+                    await self._stream_until_shutdown(send, tasks)
                 except OSError:
                     pass  # The transport closed while sending.
                 finally:
@@ -150,6 +179,6 @@ class _AnswerResponse(StreamingResponse):
 
 def response(queue, ticket, row_id, username, question, personal, embedder, model, *, excerpts=3):
     body = _events(queue, ticket, row_id, username, question, personal, embedder, model, excerpts)
-    return _AnswerResponse(body, media_type="text/event-stream",
+    return _AnswerResponse(queue, body, media_type="text/event-stream",
                            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
                            background=BackgroundTask(_cleanup, body, queue, ticket, row_id))

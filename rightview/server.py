@@ -18,7 +18,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import access, accounts, answer_stream, answers, index, pipeline, search, store
-from .answer_queue import BUSY, AnswerQueue, QueueBusy
+from .answer_queue import BUSY, STOPPED, AnswerQueue, QueueBusy, QueueStopped
 from .embeddings import EmbeddingError
 from .instance import instance_lock
 from .lock import shared_lock
@@ -600,6 +600,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         queue = app.state.answer_queue
         try:
             return queue, queue.join()
+        except QueueStopped:
+            raise HTTPException(503, STOPPED) from None
         except QueueBusy:
             raise HTTPException(503, BUSY) from None
 
@@ -660,6 +662,9 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             try:
                 async for _ in queue.positions(ticket):
                     pass
+            except QueueStopped:
+                await answer_stream.stop_question(row_id)
+                raise HTTPException(503, STOPPED) from None
             except QueueBusy:
                 await to_thread.run_sync(partial(
                     store.finish_question, row_id, "failed", sent_files=None, cited_files=[],
@@ -668,6 +673,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             except get_cancelled_exc_class():
                 await answer_stream.stop_question(row_id)
                 raise
+            ticket.running_json = True
             return await to_thread.run_sync(partial(
                 answers.answer, user.username, question, embedder, model, personal,
                 excerpts=app.state.excerpts, row_id=row_id))

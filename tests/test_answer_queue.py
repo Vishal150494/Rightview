@@ -12,6 +12,7 @@ from test_search_api import sign_in
 
 
 BUSY = {"detail": "Rightview is busy. Try again in a minute."}
+STOPPED = {"detail": "Rightview was stopped. Try again when it's back."}
 
 
 class Request:
@@ -73,6 +74,96 @@ def hold_first(model, error=None):
 
     model.before_fragment = hold
     return entered, release
+
+
+def test_shutdown_stops_running_and_waiting_streams(client, model, caplog):
+    sign_in(client, "rohan")
+
+    async def scenario():
+        entered, _ = hold_first(model)
+        first = Request(client, QUESTION)
+        await first.expect("started", {})
+        await entered.wait()
+        second = Request(client, QUESTION + " waiting")
+        await second.expect("queued", {"ahead": 1})
+        queue = client.app.state.answer_queue
+        assert queue.close() == 2
+        for request in (first, second):
+            await request.expect("error", STOPPED)
+            assert await request.finish() == 200
+            assert request.frames.empty()
+        assert not queue._tickets
+        assert [row["outcome"] for row in rows()] == ["stopped", "stopped"]
+        assert len(model.calls) == 1 and model.closed
+        assert not [record for record in caplog.records if record.levelno >= 40]
+
+    run(scenario)
+
+
+def test_shutdown_refuses_waiting_json_and_late_questions(client, model, monkeypatch):
+    sign_in(client, "rohan")
+    begin = store.begin_question
+    waiting_question = QUESTION + " JSON"
+
+    async def scenario():
+        entered, _ = hold_first(model)
+        accepted = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def record(username, question, personal, *args):
+            row_id = begin(username, question, personal, *args)
+            if question == waiting_question:
+                loop.call_soon_threadsafe(accepted.set)
+            return row_id
+
+        monkeypatch.setattr(store, "begin_question", record)
+        first = Request(client, QUESTION)
+        await entered.wait()
+        waiting = Request(client, waiting_question, "/api/ask")
+        await accepted.wait()
+        assert client.app.state.answer_queue.close() == 2
+        for request in (waiting, Request(client, "Late"), Request(client, "Late JSON", "/api/ask")):
+            assert await request.finish() == 503
+            assert json.loads(b"".join(request.body)) == STOPPED
+        await first.finish()
+        assert [row["outcome"] for row in rows()] == ["stopped", "stopped"]
+        assert len(model.calls) == 1
+
+    run(scenario)
+
+
+def test_shutdown_leaves_running_json_to_finish(client, model):
+    from threading import Event
+
+    sign_in(client, "rohan")
+
+    async def scenario():
+        entered = asyncio.Event()
+        release = Event()
+        loop = asyncio.get_running_loop()
+        reply = model.reply
+
+        def hold(messages):
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(timeout=5)
+            return reply(messages)
+
+        model.reply = hold
+        running = Request(client, QUESTION, "/api/ask")
+        await entered.wait()
+        try:
+            waiting = Request(client, QUESTION + " waiting")
+            await waiting.expect("queued", {"ahead": 1})
+            assert client.app.state.answer_queue.close() == 1
+            await waiting.expect("error", STOPPED)
+            await waiting.finish()
+            assert not running.task.done()
+        finally:
+            release.set()
+        assert await running.finish() == 200
+        assert [row["outcome"] for row in rows()] == ["answered", "stopped"]
+
+    run(scenario)
 
 
 @pytest.mark.parametrize("ending", ["final", "error", "revoked", "disconnect"])

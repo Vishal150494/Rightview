@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError } from './api/client'
-import { askStream } from './api/stream'
+import { CONNECTION_LOST, askStream } from './api/stream'
 import type { FinalPayload } from './api/streamEvents'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
@@ -103,7 +103,7 @@ export default function Chat() {
         onError: fail,
       })
     } catch (error) {
-      if (!controller.signal.aborted) fail(error instanceof ApiError ? error.detail : 'Something went wrong')
+      if (!controller.signal.aborted) fail(error instanceof ApiError ? error.detail : CONNECTION_LOST)
     } finally {
       if (active.current === controller) {
         active.current = null

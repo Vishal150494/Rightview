@@ -143,11 +143,11 @@ def test_main_holds_lock_and_runs_checks_once(project, monkeypatch, caplog):
         calls.append(1)
         return original(embedder)
 
-    def serve(app, **options):
+    def serve(uvicorn_server):
         with pytest.raises(InstanceBusy), instance_lock(project):
             pytest.fail("Instance lock released before serving")
-        assert options["lifespan"] == "off"
-        assert options.get("access_log", True)
+        assert uvicorn_server.config.lifespan == "off"
+        assert uvicorn_server.config.access_log
         for name in ("httpx", "httpcore", "ollama"):
             assert logging.getLogger(name).level == logging.WARNING
         record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s %s %s %s %s",
@@ -158,9 +158,10 @@ def test_main_holds_lock_and_runs_checks_once(project, monkeypatch, caplog):
         with caplog.at_level(logging.DEBUG):
             pipeline.add("meera", "Policies", "broken.pdf", b"QZ917 invalid PDF", FakeEmbedder())
         assert "QZ917" not in caplog.text
+        uvicorn_server.started = True
 
     monkeypatch.setattr(server, "reconcile", reconcile)
-    monkeypatch.setattr(__main__.uvicorn, "run", serve)
+    monkeypatch.setattr(__main__._Server, "run", serve)
     __main__.main()
     assert calls == [1]
     with instance_lock(project):

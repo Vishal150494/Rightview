@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { api } from './client'
+import { ApiError, api } from './client'
 import type { DeltaEvent, ErrorEvent, FinalPayload, QueuedEvent, StartedEvent } from './streamEvents'
 
 type Handlers = {
@@ -9,6 +9,8 @@ type Handlers = {
   onFinal: (answer: FinalPayload) => void
   onError: (detail: ErrorEvent['detail']) => void
 }
+
+export const CONNECTION_LOST = 'Lost connection to Rightview. Try again in a minute.'
 
 function isStarted(value: unknown): value is StartedEvent {
   return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0
@@ -77,9 +79,11 @@ export async function askStream(cache: QueryClient, question: string, signal: Ab
         if (signal.aborted || dispatch(frame, handlers)) return
       }
     }
-    if (!signal.aborted) handlers.onError('The answer stopped early')
+    if (!signal.aborted) handlers.onError(CONNECTION_LOST)
   } catch (error) {
-    if (!signal.aborted && !(error instanceof Error && error.name === 'AbortError')) throw error
+    if (signal.aborted) return
+    if (error instanceof ApiError) throw error
+    handlers.onError(CONNECTION_LOST)
   } finally {
     signal.removeEventListener('abort', cancel)
     cancel()

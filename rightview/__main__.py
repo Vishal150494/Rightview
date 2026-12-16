@@ -14,6 +14,15 @@ from .models import FakeModel, OllamaModel, quote_first
 from .server import create_app
 
 
+class _Server(uvicorn.Server):
+    async def shutdown(self, sockets=None):
+        queue = self.config.app.state.answer_queue
+        if not queue.closed:
+            count = queue.close()
+            logging.getLogger("rightview").info("Stopping: ended %d open questions", count)
+        await super().shutdown(sockets=sockets)
+
+
 def _path_only(record):
     # Uvicorn includes the query string in the third access log argument.
     if not isinstance(record.args, tuple) or len(record.args) != 5:
@@ -92,8 +101,14 @@ def main():
             raise SystemExit(1) from None
 
         # A Windows proactor socket reset can leave wait_closed() stuck.
-        uvicorn.run(app, host=os.environ.get("RIGHTVIEW_HOST") or "127.0.0.1",
-                    port=port, workers=1, lifespan="off", timeout_graceful_shutdown=5)
+        server = _Server(uvicorn.Config(app, host=os.environ.get("RIGHTVIEW_HOST") or "127.0.0.1",
+                                       port=port, workers=1, lifespan="off", timeout_graceful_shutdown=5))
+        try:
+            server.run()
+        except KeyboardInterrupt:
+            pass  # Uvicorn replays Ctrl+C after its shutdown finishes.
+        if not server.started:
+            raise SystemExit(uvicorn.config.STARTUP_FAILURE)
 
 
 if __name__ == "__main__":

@@ -6,9 +6,14 @@ from anyio import Event, current_time, move_on_after
 MAX_WAITING = 4
 QUEUE_TIMEOUT = 300
 BUSY = "Rightview is busy. Try again in a minute."
+STOPPED = "Rightview was stopped. Try again when it's back."
 
 
 class QueueBusy(Exception):
+    pass
+
+
+class QueueStopped(Exception):
     pass
 
 
@@ -16,6 +21,7 @@ class QueueBusy(Exception):
 class _Ticket:
     expires_at: float
     ready_at: float | None = None
+    running_json: bool = False
 
 
 class AnswerQueue:
@@ -24,8 +30,11 @@ class AnswerQueue:
     def __init__(self):
         self._tickets = []
         self._changed = None
+        self.closed = False
 
     def join(self):
+        if self.closed:
+            raise QueueStopped
         if len(self._tickets) >= 1 + MAX_WAITING:
             raise QueueBusy
         now = current_time()
@@ -35,6 +44,16 @@ class AnswerQueue:
             self._changed = Event()
         self._tickets.append(ticket)
         return ticket
+
+    def close(self):
+        self.closed = True
+        if self._changed is not None:
+            self._changed.set()
+        return sum(not ticket.running_json for ticket in self._tickets)
+
+    async def wait_closed(self):
+        while not self.closed:
+            await self._changed.wait()
 
     def leave(self, ticket):
         if ticket not in self._tickets:
@@ -49,6 +68,8 @@ class AnswerQueue:
     async def positions(self, ticket):
         last = None
         while True:
+            if self.closed:
+                raise QueueStopped
             ahead = self._tickets.index(ticket)
             if ahead == 0 and ticket.ready_at <= ticket.expires_at:
                 return

@@ -55,7 +55,22 @@ test.each(['final\ndata: bad', 'error\ndata: {}', 'final\ndata: {"answer":"parti
 test('reports an incomplete stream', async () => {
   const { handlers, run } = setup(new Response('event: final\ndata: {'))
   await run()
-  expect(handlers.onError.mock.calls).toEqual([['The answer stopped early']])
+  expect(handlers.onError.mock.calls).toEqual([['Lost connection to Rightview. Try again in a minute.']])
+})
+
+test('reports a dropped connection while reading the stream', async () => {
+  const { handlers, run } = setup(new Response(new ReadableStream({
+    start(stream) { stream.error(new TypeError('read failed')) },
+  })))
+  await run()
+  expect(handlers.onError.mock.calls).toEqual([['Lost connection to Rightview. Try again in a minute.']])
+})
+
+test('reports a failed fetch before the stream opens', async () => {
+  const { handlers, run } = setup(new Response(''))
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')))
+  await run()
+  expect(handlers.onError.mock.calls).toEqual([['Lost connection to Rightview. Try again in a minute.']])
 })
 
 test('abort during a pending read is silent', async () => {

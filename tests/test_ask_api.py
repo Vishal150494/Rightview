@@ -56,11 +56,13 @@ def test_fake_server_quotes_first_sentence(loaded, monkeypatch):
                         create_app(embedder, SETTINGS, model))
     apps = []
 
-    def run(app, **kwargs):
+    def run(server):
+        app = server.config.app
         assert app.state.excerpts == 2
         apps.append(app)
+        server.started = True
 
-    monkeypatch.setattr(__main__.uvicorn, "run", run)
+    monkeypatch.setattr(__main__._Server, "run", run)
     __main__.main()
     with TestClient(apps[0]) as client:
         sign_in(client, "rohan")

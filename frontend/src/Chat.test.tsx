@@ -82,6 +82,17 @@ test('stream errors discard drafts and allow another question', async () => {
   expect(button('Send').disabled).toBe(false)
 })
 
+test('shows the shutdown message and clears a provisional answer', async () => {
+  const { emit } = await start()
+  fireEvent.click(button('Send'))
+  emit('delta', { text: 'Draft' })
+  await screen.findByText('Draft')
+  const detail = "Rightview was stopped. Try again when it's back."
+  emit('error', { detail })
+  expect((await screen.findByRole('alert')).textContent).toContain(detail)
+  expect(screen.queryByText('Draft')).toBeNull()
+})
+
 test.each(['Audit log unavailable', 'Rightview is busy. Try again in a minute.'])('shows the 503 detail %s', async detail => {
   await start(Response.json({ detail }, { status: 503 }))
   fireEvent.click(button('Send'))
