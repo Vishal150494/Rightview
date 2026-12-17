@@ -205,10 +205,11 @@ def test_generation_deadline_excludes_time_waiting(client, model, monkeypatch):
         entered, release = hold_first(model)
         first = Request(client, QUESTION)
         await entered.wait()
-        monkeypatch.setattr(answer_stream, "GENERATION_TIMEOUT", 0.2)
+        # Wait longer than the deadline while queued; 1 s leaves slow runners time to answer.
+        monkeypatch.setattr(answer_stream, "GENERATION_TIMEOUT", 1.0)
         second = Request(client, QUESTION + " again")
         await second.expect("queued", {"ahead": 1})
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(1.2)
         release.set()
         await first.finish()
         await second.expect("started", {})
@@ -256,7 +257,9 @@ def test_capacity_and_disconnect_while_waiting(client, model):
 @pytest.mark.parametrize("path", ["/api/ask/stream", "/api/ask"])
 def test_wait_timeout(client, model, monkeypatch, path):
     sign_in(client, "rohan")
-    monkeypatch.setattr(answer_queue, "QUEUE_TIMEOUT", 0.15)
+    # 1 s, not less: the ticket's clock starts at join, before the stream sends its first
+    # "queued" frame, and slow Windows runners took over 0.15 s for that (Dec 17).
+    monkeypatch.setattr(answer_queue, "QUEUE_TIMEOUT", 1.0)
 
     async def scenario():
         entered, release = hold_first(model)
