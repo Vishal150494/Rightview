@@ -22,7 +22,8 @@ type Available<P extends keyof paths> = { [M in Method]: paths[P][M] extends und
 type Operation<P extends keyof paths, M extends Available<P>> = NonNullable<paths[P][M]>
 type PathArgs<O> = O extends { parameters: { path: infer Params } } ? [params: Params] : []
 type BodyArgs<O> = O extends { requestBody: { content: { 'application/json': infer Body } } }
-  ? [body: Body, signal?: AbortSignal] : [body?: undefined, signal?: AbortSignal]
+  ? [body: Body, signal?: AbortSignal] : O extends { requestBody?: { content: { 'application/json': infer Body } } }
+    ? [body?: Body, signal?: AbortSignal] : [body?: undefined, signal?: AbortSignal]
 type Options<P extends keyof paths> = {
   [M in Available<P>]: M extends 'get'
     ? [method?: 'GET', query?: Operation<P, M> extends { parameters: { query?: infer Q } } ? Q : undefined, signal?: AbortSignal]
@@ -31,6 +32,9 @@ type Options<P extends keyof paths> = {
 type JsonResult<O> = O extends { responses: { 200: { content: { 'application/json': infer Data } } } } ? Data : Response
 type Result<P extends keyof paths> = JsonResult<Operation<P, Available<P>>>
 
+export function api(cache: QueryClient, path: '/api/admin/leak-check', method?: 'GET'): Promise<components['schemas']['LatestLeakRun']>
+export function api(cache: QueryClient, path: '/api/admin/leak-check', method: 'POST', body: components['schemas']['LeakCheckBody']): Promise<components['schemas']['LeakRun']>
+export function api<P extends keyof paths>(cache: QueryClient, path: P, ...options: Options<P>): Promise<Result<P>>
 export async function api<P extends keyof paths>(
   cache: QueryClient, path: P, ...options: Options<P>
 ): Promise<Result<P>> {

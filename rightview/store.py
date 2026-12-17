@@ -53,10 +53,12 @@ _AUDIT_SCHEMA_V1 = """
     )
 """
 
-_AUDIT_SCHEMA = (_AUDIT_SCHEMA_V1
+_AUDIT_SCHEMA_V2 = (_AUDIT_SCHEMA_V1
     .replace("'delete', 'move', 'question'", "'delete', 'move', 'question', 'remove', "
              "'override_set', 'override_remove', 'rules_reload', 'audit_clear'")
     .replace("        question TEXT,", "        details TEXT,\n        question TEXT,"))
+
+_AUDIT_SCHEMA = _AUDIT_SCHEMA_V2.replace("'audit_clear'", "'audit_clear', 'leak_check'")
 
 _OVERRIDES_SCHEMA = """
     CREATE TABLE IF NOT EXISTS overrides (
@@ -65,8 +67,22 @@ _OVERRIDES_SCHEMA = """
     )
 """
 
+_LEAK_RUNS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS leak_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('quick', 'full')),
+        status TEXT NOT NULL CHECK (status IN ('running', 'done', 'stopped', 'failed')),
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        started_by TEXT NOT NULL,
+        model TEXT,
+        excerpts INTEGER NOT NULL,
+        results TEXT NOT NULL
+    )
+"""
+
 AUDIT_ACTIONS = ("add", "replace", "delete", "move", "question", "remove",
-                 "override_set", "override_remove", "rules_reload", "audit_clear")
+                 "override_set", "override_remove", "rules_reload", "audit_clear", "leak_check")
 
 
 class StoreError(ValueError):
@@ -121,36 +137,47 @@ def _schema_matches(db, name, expected):
     return row is not None and row[0].split() == expected.replace("IF NOT EXISTS ", "").split()
 
 
-def _upgrade_catalog(db):
-    _checked_files(db)
-    if db.execute("PRAGMA user_version").fetchone()[0] != 0:
+def _replace_audit(db, old_schema, extra_columns=""):
+    if not _schema_matches(db, "audit", old_schema):
         raise StoreError("Invalid Rightview catalog")
-    audit = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='audit'").fetchone()
-    if audit:
-        if not _schema_matches(db, "audit", _AUDIT_SCHEMA_V1):
-            raise StoreError("Invalid Rightview catalog")
-        old_sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name='audit'").fetchone()
-        db.execute("ALTER TABLE audit RENAME TO audit_old")
-        db.execute(_AUDIT_SCHEMA)
-        columns = ("id, occurred_at, username, action, file_id, folder, name, fingerprint, "
-                   "new_folder, question, personal, sent_files, scope_file_count, "
-                   "excluded_chunk_count, below_floor_count, cited_files, outcome")
-        db.execute(f"INSERT INTO audit ({columns}) SELECT {columns} FROM audit_old")
-        db.execute("DROP TABLE audit_old")
-        if old_sequence:
-            db.execute("UPDATE sqlite_sequence SET seq=? WHERE name='audit'", (old_sequence[0],))
+    old_sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name='audit'").fetchone()
+    db.execute("ALTER TABLE audit RENAME TO audit_old")
+    db.execute(_AUDIT_SCHEMA)
+    columns = ("id, occurred_at, username, action, file_id, folder, name, fingerprint, "
+               "new_folder, question, personal, sent_files, scope_file_count, "
+               "excluded_chunk_count, below_floor_count, cited_files, outcome" + extra_columns)
+    db.execute(f"INSERT INTO audit ({columns}) SELECT {columns} FROM audit_old")
+    db.execute("DROP TABLE audit_old")
+    if old_sequence:
+        db.execute("DELETE FROM sqlite_sequence WHERE name='audit'")
+        db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('audit', ?)", (old_sequence[0],))
+
+
+def _upgrade_catalog(db, version):
+    _checked_files(db)
+    if version == 0:
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='audit'").fetchone():
+            _replace_audit(db, _AUDIT_SCHEMA_V1)
+        else:
+            db.execute(_AUDIT_SCHEMA)
+        db.execute(_OVERRIDES_SCHEMA)
     else:
-        db.execute(_AUDIT_SCHEMA)
-    db.execute(_OVERRIDES_SCHEMA)
-    db.execute("PRAGMA user_version = 2")
+        if not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA):
+            raise StoreError("Invalid Rightview catalog")
+        _replace_audit(db, _AUDIT_SCHEMA_V2, ", details")
+    db.execute(_LEAK_RUNS_SCHEMA)
+    if not _schema_matches(db, "leak_runs", _LEAK_RUNS_SCHEMA):
+        raise StoreError("Invalid Rightview catalog")
+    db.execute("PRAGMA user_version = 3")
 
 
-def _create_v2(db):
+def _create_catalog(db):
     db.execute("BEGIN IMMEDIATE")
     db.execute(_FILES_SCHEMA)
     db.execute(_AUDIT_SCHEMA)
     db.execute(_OVERRIDES_SCHEMA)
-    db.execute("PRAGMA user_version = 2")
+    db.execute(_LEAK_RUNS_SCHEMA)
+    db.execute("PRAGMA user_version = 3")
     db.commit()
 
 
@@ -169,14 +196,16 @@ def _catalog(create=False, upgrade=False):
             db.execute("PRAGMA secure_delete = ON")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if create and new:
-                _create_v2(db)
-            elif upgrade and version == 0:
-                if db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
-                    _create_v2(db)
+                _create_catalog(db)
+            elif upgrade and version in (0, 2):
+                if version == 0 and db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
+                    _create_catalog(db)
                 else:
                     db.execute("BEGIN IMMEDIATE")
-                    _upgrade_catalog(db)
-            elif version != 2 or not _schema_matches(db, "audit", _AUDIT_SCHEMA) or not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA):
+                    _upgrade_catalog(db, version)
+            elif (version != 3 or not _schema_matches(db, "audit", _AUDIT_SCHEMA)
+                  or not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA)
+                  or not _schema_matches(db, "leak_runs", _LEAK_RUNS_SCHEMA)):
                 raise StoreError("Invalid Rightview catalog")
             yield db, files
     except sqlite3.IntegrityError:
@@ -367,6 +396,18 @@ def begin_question(username, question, personal, action="question"):
         return cursor.lastrowid
 
 
+def begin_leak_question(run, username, question, personal):
+    details = {"run_id": run["id"], "by": run["started_by"], "kind": run["kind"]}
+    with _audit_catalog() as db:
+        row = db.execute(
+            """INSERT INTO audit (occurred_at, username, action, question, personal, details)
+               SELECT ?, ?, 'leak_check', ?, ?, ? FROM leak_runs WHERE id = ? AND status = 'running'
+               RETURNING id""",
+            (datetime.now(UTC).isoformat(), username, question, personal, json.dumps(details), run["id"]),
+        ).fetchone()
+        return row["id"] if row else None
+
+
 def _file_snapshots(files):
     if files is None:
         return None
@@ -381,7 +422,7 @@ def finish_question(row_id, outcome, *, sent_files, scope_file_count, excluded_c
         result = db.execute(
             """UPDATE audit SET outcome = ?, sent_files = ?, scope_file_count = ?,
                excluded_chunk_count = ?, below_floor_count = ?, cited_files = ?
-               WHERE id = ? AND action = 'question' AND outcome IS NULL""",
+               WHERE id = ? AND action IN ('question', 'leak_check') AND outcome IS NULL""",
             (outcome, _file_snapshots(sent_files), scope_file_count, excluded_chunk_count,
              below_floor_count, _file_snapshots(cited_files), row_id),
         )
@@ -391,13 +432,65 @@ def finish_question(row_id, outcome, *, sent_files, scope_file_count, excluded_c
 
 def mark_unfinished_questions_stopped():
     with _audit_catalog() as db:
-        db.execute("UPDATE audit SET outcome = 'stopped' WHERE action = 'question' AND outcome IS NULL")
+        db.execute("""UPDATE audit SET outcome = 'stopped'
+                      WHERE action IN ('question', 'leak_check') AND outcome IS NULL""")
 
 
 def stop_question(row_id):
     with _audit_catalog() as db:
         db.execute("""UPDATE audit SET outcome = 'stopped'
                       WHERE id = ? AND action = 'question' AND outcome IS NULL""", (row_id,))
+
+
+def latest_leak_run():
+    with _audit_catalog() as db:
+        row = db.execute("SELECT * FROM leak_runs ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+
+def begin_leak_run(kind, started_by, model, excerpts):
+    with _audit_catalog() as db:
+        row = db.execute(
+            """INSERT INTO leak_runs (kind, status, started_at, started_by, model, excerpts, results)
+               SELECT ?, 'running', ?, ?, ?, ?, '[]'
+               WHERE NOT EXISTS (SELECT 1 FROM leak_runs WHERE status = 'running')
+               RETURNING *""",
+            (kind, datetime.now(UTC).isoformat(), started_by, model, excerpts),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def append_leak_result(run_id, result):
+    with _audit_catalog() as db:
+        return db.execute(
+            """UPDATE leak_runs SET results = json_insert(results, '$[#]', json(?))
+               WHERE id = ? AND status = 'running'""",
+            (json.dumps(result), run_id),
+        ).rowcount == 1
+
+
+def finish_leak_run(run_id, status):
+    with _audit_catalog() as db:
+        db.execute("""UPDATE leak_runs SET status = ?, finished_at = ?
+                      WHERE id = ? AND status = 'running'""",
+                   (status, datetime.now(UTC).isoformat(), run_id))
+        return dict(db.execute("SELECT * FROM leak_runs WHERE id = ?", (run_id,)).fetchone())
+
+
+def cancel_leak_run():
+    with _audit_catalog() as db:
+        row = db.execute(
+            """UPDATE leak_runs SET status = 'stopped', finished_at = ?
+               WHERE kind = 'full' AND status = 'running' RETURNING *""",
+            (datetime.now(UTC).isoformat(),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def mark_unfinished_leak_runs_stopped():
+    with _audit_catalog() as db:
+        db.execute("""UPDATE leak_runs SET status = 'stopped', finished_at = ?
+                      WHERE status = 'running'""", (datetime.now(UTC).isoformat(),))
 
 
 def record_rules_reload(username, ok, folders, files):
@@ -440,7 +533,7 @@ def clear_audit(username, up_to_id):
     with _audit_catalog() as db:
         deleted = db.execute(
             """DELETE FROM audit WHERE id <= ?
-               AND NOT (action = 'question' AND outcome IS NULL)""", (up_to_id,)
+               AND NOT (action IN ('question', 'leak_check') AND outcome IS NULL)""", (up_to_id,)
         ).rowcount
         db.execute("""INSERT INTO audit (occurred_at, username, action, details)
                       VALUES (?, ?, 'audit_clear', ?)""",

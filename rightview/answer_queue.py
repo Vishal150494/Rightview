@@ -30,6 +30,7 @@ class AnswerQueue:
     def __init__(self):
         self._tickets = []
         self._changed = None
+        self._closed_signal = None
         self.closed = False
 
     def join(self):
@@ -49,11 +50,15 @@ class AnswerQueue:
         self.closed = True
         if self._changed is not None:
             self._changed.set()
+        if self._closed_signal is not None:
+            self._closed_signal.set()
         return sum(not ticket.running_json for ticket in self._tickets)
 
     async def wait_closed(self):
-        while not self.closed:
-            await self._changed.wait()
+        if not self.closed:
+            if self._closed_signal is None:
+                self._closed_signal = Event()
+            await self._closed_signal.wait()
 
     def leave(self, ticket):
         if ticket not in self._tickets:

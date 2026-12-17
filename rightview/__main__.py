@@ -20,6 +20,10 @@ class _Server(uvicorn.Server):
         if not queue.closed:
             count = queue.close()
             logging.getLogger("rightview").info("Stopping: ended %d open questions", count)
+        try:
+            await self.config.app.state.leak_checks.stop_running()
+        except store.AuditError:
+            logging.getLogger("rightview").error(store.AUDIT_FAILURE)
         await super().shutdown(sockets=sockets)
 
 

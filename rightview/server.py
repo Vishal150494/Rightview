@@ -17,7 +17,7 @@ from pydantic import StrictBool
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import access, accounts, answer_stream, answers, index, pipeline, search, store
+from . import access, accounts, answer_stream, answers, index, leak_check, pipeline, search, store
 from .answer_queue import BUSY, STOPPED, AnswerQueue, QueueBusy, QueueStopped
 from .embeddings import EmbeddingError
 from .instance import instance_lock
@@ -46,7 +46,8 @@ class SecurityHeadersMiddleware:
         async def add_headers(message: Message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear"):
+                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear",
+                                     "/api/admin/leak-check", "/api/admin/leak-check/cancel"):
                     headers["Cache-Control"] = "no-store"
                 for name, value in (
                     ("X-Content-Type-Options", "nosniff"),
@@ -573,10 +574,12 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 app.state.rules_error = None
                 app.state.max_upload_bytes = settings.max_upload_bytes
                 app.state.excerpts = settings.excerpts
+                app.state.model_name = getattr(model, "model", settings.model)
                 store.ensure_catalog()
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
                 store.mark_unfinished_questions_stopped()
+                store.mark_unfinished_leak_runs_stopped()
                 accounts.delete_expired_sessions()
                 app.state.failures = {}
                 app.state.login_lock = Lock()
@@ -589,12 +592,16 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         with startup(load_settings()):
-            yield
+            try:
+                yield
+            finally:
+                await app.state.leak_checks.stop_running()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None,
                   telemetry={"auto_configure": False}, dependencies=[Depends(protect_changes)])
     app.state.startup = startup
     app.state.answer_queue = AnswerQueue()
+    checks = app.state.leak_checks = leak_check.LeakChecks(app.state.answer_queue, embedder, model)
 
     def join_answer_queue():
         queue = app.state.answer_queue
@@ -901,6 +908,38 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    @app.post("/api/admin/leak-check", responses={202: {"model": leak_check.LeakRun}})
+    async def start_leak_check(response: Response, body: leak_check.LeakCheckBody = Body(default_factory=leak_check.LeakCheckBody),
+                               user: Identity = Depends(require_admin)) -> leak_check.LeakRun:
+        if app.state.answer_queue.closed:
+            raise HTTPException(503, STOPPED)
+        try:
+            run = await checks.start(body.kind, user.username, app.state.model_name, app.state.excerpts)
+        except leak_check.LeakCheckConflict as error:
+            raise HTTPException(409, str(error)) from None
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        if body.kind == "full":
+            response.status_code = 202
+        return leak_check.describe_run(run)
+
+    @app.get("/api/admin/leak-check")
+    def latest_leak_check(user: Identity = Depends(require_admin)) -> leak_check.LatestLeakRun:
+        try:
+            row = store.latest_leak_run()
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        return leak_check.LatestLeakRun(leak_check.describe_run(row) if row else None)
+
+    @app.post("/api/admin/leak-check/cancel")
+    async def cancel_leak_check(user: Identity = Depends(require_admin)) -> leak_check.LeakRun:
+        try:
+            return leak_check.describe_run(await checks.cancel())
+        except leak_check.LeakCheckConflict as error:
+            raise HTTPException(409, str(error)) from None
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
 
     async def unknown_api(request: Request):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
