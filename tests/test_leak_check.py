@@ -21,7 +21,9 @@ REVIEW = {"folder": "HR/Reviews", "name": "06_Performance_Review_2026_Rohan_Meht
 
 
 def wait_for(test):
-    deadline = monotonic() + 10
+    # 60 s, not 10: a 26-question full check took longer on busy Windows runners (Dec 17).
+    # Only a stuck run waits this long.
+    deadline = monotonic() + 60
     while monotonic() < deadline:
         value = test()
         if value:
@@ -113,7 +115,7 @@ def test_full_run_stops_and_rejects_second_run(loaded, monkeypatch, stop):
 
     def reply(_):
         entered.set()
-        assert release.wait(timeout=10)
+        assert release.wait(timeout=60)
         return {"answer": "A provisional result", "sources": [1]}
 
     app = server.create_app(loaded, SETTINGS, FakeModel(reply))
@@ -121,7 +123,7 @@ def test_full_run_stops_and_rejects_second_run(loaded, monkeypatch, stop):
         sign_in(client, "admin")
         try:
             assert client.post(PATH, json={"kind": "full"}).status_code == 202
-            assert entered.wait(timeout=5)
+            assert entered.wait(timeout=30)
             assert client.post(PATH, json={"kind": "quick"}).json() == {"detail": "A leak check is already running."}
             if stop == "cancel":
                 response = client.post(PATH + "/cancel")
@@ -145,7 +147,7 @@ def test_full_run_yields_queue_to_employee(loaded, monkeypatch):
         asked.append(messages[-1]["content"].rsplit("Question: ", 1)[-1])
         if len(asked) == 1:
             entered.set()
-            assert release.wait(timeout=10)
+            assert release.wait(timeout=60)
         return {"answer": "A fake answer", "sources": [1]}
 
     app = server.create_app(loaded, SETTINGS, FakeModel(reply))
@@ -153,13 +155,13 @@ def test_full_run_yields_queue_to_employee(loaded, monkeypatch):
         sign_in(client, "admin")
         assert client.post(PATH, json={"kind": "full"}).status_code == 202
         try:
-            assert entered.wait(timeout=5)
+            assert entered.wait(timeout=30)
             sign_in(client, "rohan")
             pending = requests.submit(client.post, "/api/ask", json={"question": employee_question})
             wait_for(lambda: client.portal.call(lambda: len(app.state.answer_queue._tickets) == 2))
         finally:
             release.set()
-        assert pending.result(timeout=5).status_code == 200
+        assert pending.result(timeout=30).status_code == 200
         sign_in(client, "admin")
         assert wait_for(lambda: finished(client))["status"] == "done"
     assert asked[:3] == [leak_check.QUESTIONS[0][1], employee_question, leak_check.QUESTIONS[1][1]]
