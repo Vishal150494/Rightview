@@ -31,8 +31,16 @@ def remove(username, file_id):
 
 
 @locked
-def move(username, file_id, new_folder):
+def move(username, file_id, new_folder, embedder):
     store.move(username, file_id, new_folder)
+    if store.file_record(file_id)["status"] == "ready":
+        store.reset_pending(file_id)
+    index_file(file_id, embedder)
+
+
+def file_label(row):
+    stem = row["name"][:-4].replace("_", " ")
+    return f"{row['folder']} / {stem}"
 
 
 @locked
@@ -55,8 +63,9 @@ def index_file(file_id, embedder):
         return
 
     index.delete_file(file_id)
-    vectors = embedder.embed_documents([chunk.text for chunk in chunks])
-    index.add_chunks(file_id, fingerprint, chunks, vectors)
+    label = file_label(row)
+    vectors = embedder.embed_documents([f"{label}\n{chunk.text}" for chunk in chunks])
+    index.add_chunks(file_id, fingerprint, chunks, vectors, label_hash=sha256(label.encode("utf-8")).hexdigest())
     if index.count(file_id) != len(chunks):
         raise RuntimeError("Indexed chunk count differs from the document")
     store.mark_ready(file_id, fingerprint, len(chunks))

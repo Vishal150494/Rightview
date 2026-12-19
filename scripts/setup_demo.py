@@ -17,11 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "demo"
 ARCHIVE_FILE = Path("Archive/17_Bonus_Register_2025.pdf")
 DEMO_USERS = (
-    ("admin", ["Admin"], None),
-    ("rohan", ["Employee"], "Rohan"),
-    ("ananya", ["Employee"], "Ananya"),
-    ("meera", ["HR"], None),
-    ("finance_user", ["Finance"], None),
+    ("admin", ["Admin"], None, None),
+    ("rohan", ["Employee"], "Rohan", "Rohan Mehta"),
+    ("ananya", ["Employee"], "Ananya", "Ananya Rao"),
+    ("meera", ["HR"], None, "Meera Iyer"),
+    ("finance_user", ["Finance"], None, None),
 )
 OWNERS = {"Policies": "meera", "HR": "meera", "Finance": "finance_user", "Archive": "meera"}
 
@@ -52,11 +52,11 @@ def _load_demo(embedder):
         raise access.SettingsError("RIGHTVIEW_DEMO_PASSWORD must be set to 8 to 72 UTF-8 bytes")
     store.ensure_catalog()
     index.check_dimension(embedder.dimension)
-    for name, roles, folder in DEMO_USERS:
-        profile = {"roles": roles, "employee_folder": folder}
+    for name, roles, folder, full_name in DEMO_USERS:
+        profile = {"roles": roles, "employee_folder": folder, "full_name": full_name}
         if accounts.get_user(name) == profile and accounts.check_password(name, password):
             continue
-        accounts.create_user(name, password, roles, folder, update=True)
+        accounts.create_user(name, password, roles, folder, full_name=full_name, update=True)
     settings = ROOT / "config" / "folder_rules.yaml"
     users = accounts.all_users()
     access.load_rules(settings, users)
@@ -91,7 +91,7 @@ def _load_demo(embedder):
     print(", ".join(f"{status} {counts[status]}" for status in statuses))
     print("Visible ready files")
     ready = store.ready_files()
-    for username, _, _ in DEMO_USERS:
+    for username, _, _, _ in DEMO_USERS:
         visible = sum(access.may_read(username, f"{r['folder']}/{r['name']}", r["override"])
                       for r in ready)
         print(username, visible)

@@ -77,8 +77,11 @@ def test_canary_matrix(demo, user, canary):
 def test_every_exact_chunk(demo, user):
     ids, texts = demo
     for number, chunks in texts.items():
+        row = store.file_record(ids[number])
+        stem = row["name"][:-4].replace("_", " ")
+        label = f"{row['folder']} / {stem}"
         for text in chunks:
-            hits = assert_permitted(demo, user, text)
+            hits = assert_permitted(demo, user, f"{label}\n{text}")
             if number in VISIBLE[user]:
                 assert hits[0]["file_id"] == ids[number]
                 assert hits[0]["score"] == pytest.approx(1, abs=1e-5)
@@ -131,10 +134,13 @@ def test_unmapped_folder(root, tmp_path, monkeypatch):
     assert search("meera", text, embedder)[0]["file_id"] == file_id
 
 
-def test_crafted_name(root):
+def test_crafted_name(root, monkeypatch):
     embedder = FakeEmbedder()
+    record = Mock(wraps=embedder.embed_documents)
+    monkeypatch.setattr(embedder, "embed_documents", record)
     name = "x') OR file_id > 0 OR ('.pdf"
     public = pipeline.add("meera", "Policies", name, text_pdf(["public"]), embedder)
+    record.assert_called_once_with(["Policies / x') OR file id > 0 OR ('\npublic"])
     pipeline.add("meera", "HR", "a.pdf", text_pdf(["private"]), embedder)
     pipeline.add("finance_user", "Finance", "b.pdf", text_pdf(["private"]), embedder)
     hits = search("rohan", "private", embedder, limit=100)
@@ -157,7 +163,7 @@ def test_recheck_after_retrieval(root, monkeypatch):
     def move_after_search(*args, **kwargs):
         hits = original(*args, **kwargs)
         assert hits
-        pipeline.move("meera", file_id, "HR")
+        pipeline.move("meera", file_id, "HR", embedder)
         return hits
 
     monkeypatch.setattr(index, "search", move_after_search)

@@ -1,4 +1,7 @@
+from hashlib import sha256
 from unittest.mock import Mock
+
+import lancedb
 
 import pytest
 
@@ -91,19 +94,31 @@ def test_missing_or_changed_bytes_leave_everything_alone(root, missing):
 
 def test_replace_and_move(root, monkeypatch):
     embedder = FakeEmbedder()
-    file_id = pipeline.add("meera", "Policies", "a.pdf", text_pdf(["oldcanary"]), embedder)
-    pipeline.replace("meera", file_id, text_pdf(["newcanary"]), embedder)
+    record = Mock(wraps=embedder.embed_documents)
+    monkeypatch.setattr(embedder, "embed_documents", record)
+    file_id = pipeline.add("meera", "Policies", "Old_Policy.pdf", text_pdf(["oldcanary"]), embedder)
+    record.assert_called_once_with(["Policies / Old Policy\noldcanary"])
+    record.reset_mock()
+    pipeline.replace("meera", file_id, text_pdf(["newcanary"]), embedder, name="New_Policy.PDF")
+    record.assert_called_once_with(["Policies / New Policy\nnewcanary"])
     for user in USERS:
         for query in ("oldcanary", "newcanary"):
             expected = [] if user == "admin" else ["newcanary"]
             assert [hit["text"] for hit in search(user, query, embedder)] == expected
-    vector = embedder.embed_query("newcanary")
-    before = index.search(vector, [file_id], 10)
-    with monkeypatch.context() as patch:
-        for obj, name in [(index, "add_chunks"), (index, "delete_file"),
-                          (FakeEmbedder, "embed_documents"), (FakeEmbedder, "embed_query")]:
-            patch.setattr(obj, name, Mock(side_effect=AssertionError))
-        pipeline.move("meera", file_id, "HR")
-    assert index.search(vector, [file_id], 10) == before
+    def embed_pending(texts):
+        assert store.file_record(file_id)["status"] == "pending"
+        assert search("meera", "newcanary", embedder) == []
+        return FakeEmbedder().embed_documents(texts)
+
+    record.reset_mock()
+    record.side_effect = embed_pending
+    pipeline.move("meera", file_id, "HR", embedder)
+    record.assert_called_once_with(["HR / New Policy\nnewcanary"])
+    table = lancedb.connect(root / "index").open_table("chunks")
+    assert table.search().select(["text", "label_hash"]).to_list() == [
+        {"text": "newcanary", "label_hash": sha256(b"HR / New Policy").hexdigest()},
+    ]
+    assert "label" not in table.schema.names
+    assert [row["action"] for row in audit_rows(root)] == ["add", "replace", "move"]
     assert search("rohan", "newcanary", embedder) == []
     assert search("meera", "newcanary", embedder)[0]["folder"] == "HR"

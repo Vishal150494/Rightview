@@ -9,6 +9,7 @@ from .lock import locked
 def reconcile(embedder):
     """Repair the store and index before accepting searches or file changes."""
     rows = store.all_files()
+    index.drop_legacy_table()
     summary = index.chunk_summary()
     counts = dict(removed_files=0, removed_chunks=0, marked_missing=0, marked_changed=0,
                   rebuilt=0, indexed=0, marked_unreadable=0, embedding_errors=0)
@@ -22,7 +23,7 @@ def reconcile(embedder):
     for row in rows:
         file_id = row["id"]
         status = row["status"]
-        total, fingerprints, distinct = summary.pop(file_id, (0, set(), 0))
+        total, fingerprints, distinct, label_hashes = summary.pop(file_id, (0, set(), 0, set()))
         try:
             fingerprint = sha256(store.read_bytes(file_id)).hexdigest()
         except FileNotFoundError:
@@ -45,7 +46,9 @@ def reconcile(embedder):
             continue
 
         if status == "ready":
-            if total == row["chunk_count"] == distinct and fingerprints == {row["fingerprint"]}:
+            label_hash = sha256(pipeline.file_label(row).encode("utf-8")).hexdigest()
+            if (total == row["chunk_count"] == distinct and fingerprints == {row["fingerprint"]}
+                    and label_hashes == {label_hash}):
                 continue
             store.reset_pending(file_id)
             counts["rebuilt"] += 1
@@ -65,7 +68,7 @@ def reconcile(embedder):
         if status != "ready":
             report[status].append(file_id)
 
-    for file_id, (total, _, _) in summary.items():
+    for file_id, (total, _, _, _) in summary.items():
         index.delete_file(file_id)
         counts["removed_chunks"] += total
     index.compact()

@@ -81,7 +81,7 @@ def test_payslip_move_rechecks_user_grant(loaded):
     with pytest.raises(access.OverrideGrantError, match="user:ananya"):
         store.set_override("admin", slip, ["user:ananya"])
     store.set_override("admin", slip, ["role:HR", "user:rohan"])
-    pipeline.move("meera", slip, "HR/Payslips/Ananya")
+    pipeline.move("meera", slip, "HR/Payslips/Ananya", loaded)
     assert 5 not in numbers("rohan", "net pay October", loaded)
     assert 5 in numbers("meera", "net pay October", loaded)
 
