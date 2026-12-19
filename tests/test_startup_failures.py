@@ -7,15 +7,18 @@ from contextlib import closing
 from functools import partial
 from pathlib import Path
 
+import lancedb
 import pytest
 from fastapi.testclient import TestClient
 
-from rightview import __main__, accounts, pipeline, server, store
+from rightview import __main__, accounts, index, pipeline, server, store
 from rightview.embeddings import EmbeddingError, FakeEmbedder
 from rightview.instance import InstanceBusy, instance_lock
 from rightview.models import FakeModel, quote_first
 from scripts import setup_demo
 from test_access import SETTINGS
+from test_documents import text_pdf
+from test_reconcile import assert_complete
 from test_search_api import sign_in
 from test_store import audit_rows
 
@@ -126,6 +129,24 @@ def test_dimension_mismatch(project):
     embedder.dimension = 768
     setup_demo.setup(embedder)
     assert "rebuild" in failed_start("different embedding size").lower()
+
+
+def test_startup_rebuilds_legacy_index(project, accounts_only):
+    accounts_only.write_text("Policies: {read: [everyone], add: [user:rohan]}\n", encoding="utf-8")
+    access_users = accounts.all_users()
+    server.access.load_rules(accounts_only, access_users)
+    embedder = FakeEmbedder()
+    ids = [pipeline.add("rohan", "Policies", name, text_pdf([body]), embedder)
+           for name, body in [("a.pdf", "first"), ("b.pdf", "second")]]
+    db = lancedb.connect(project / "index")
+    db.open_table("chunks").drop_columns(["label_hash"])
+    query = embedder.embed_query("first")
+    assert index.search(query, ids, 5) == []
+    app = server.create_app(embedder, accounts_only)
+    with TestClient(app):
+        assert app.state.reconcile_report["counts"]["rebuilt"] == 2
+        assert_complete(project)
+        assert {hit["file_id"] for hit in index.search(query, ids, 5)} == set(ids)
 
 
 def test_bad_rules_do_not_echo_yaml(project):

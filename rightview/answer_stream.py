@@ -59,7 +59,7 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             yield _event("queued", {"ahead": ahead})
         deadline = current_time() + GENERATION_TIMEOUT
         yield _event("started", {})
-        sent, catalog, folder, counts = await to_thread.run_sync(
+        sent, catalog, user, counts = await to_thread.run_sync(
             answers._prepare, username, question, embedder, personal, None, excerpts)
         recheck = partial(answers._recheck, username, question, personal, None, sent, catalog)
         reply = None
@@ -68,7 +68,8 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             decoder = AnswerDecoder()
             buffer = []
             last_release = None
-            messages = answers._messages(username, folder, sent, question)
+            messages = answers._messages(username, user["employee_folder"], sent, question,
+                                         full_name=user["full_name"])
             fragments = model.stream(messages)
             try:
                 while (fragment := await _next_fragment(fragments, deadline)) is not None:

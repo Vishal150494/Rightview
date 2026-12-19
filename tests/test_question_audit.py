@@ -107,7 +107,7 @@ def test_move_revokes_answer(loaded, model):
     hit = search.search("meera", question, loaded, personal=True)[0]
 
     def move(messages):
-        pipeline.move("meera", hit["file_id"], "HR/Payslips/Rohan")
+        pipeline.move("meera", hit["file_id"], "HR/Payslips/Rohan", loaded)
         return quote_first(messages)
 
     model.reply = move

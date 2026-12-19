@@ -30,7 +30,11 @@ def _database():
         with closing(sqlite3.connect(root / "accounts.sqlite3")) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY, password_hash BLOB NOT NULL,
-                roles TEXT NOT NULL, employee_folder TEXT, created REAL NOT NULL)""")
+                roles TEXT NOT NULL, employee_folder TEXT, created REAL NOT NULL, full_name TEXT)""")
+            if not any(row[1] == "full_name" for row in db.execute("PRAGMA table_info(users)")):
+                db.execute("BEGIN IMMEDIATE")
+                if not any(row[1] == "full_name" for row in db.execute("PRAGMA table_info(users)")):
+                    db.execute("ALTER TABLE users ADD COLUMN full_name TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS sessions (
                 id_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
                 csrf_token TEXT NOT NULL, expires REAL NOT NULL)""")
@@ -50,7 +54,7 @@ def _password_bytes(password):
     return data
 
 
-def create_user(username, password, roles, employee_folder, *, update=False):
+def create_user(username, password, roles, employee_folder, *, full_name=None, update=False):
     if not re.fullmatch("[a-z0-9_]+", username):
         raise ValueError("Invalid username")
     if not isinstance(roles, list) or not roles or not set(roles) <= access.ROLES:
@@ -58,13 +62,13 @@ def create_user(username, password, roles, employee_folder, *, update=False):
     if "Admin" in roles and len(roles) > 1:
         raise ValueError("Admin must be the only role")
     hashed = bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt())
-    sql = """INSERT INTO users (username, password_hash, roles, employee_folder, created)
-             VALUES (?, ?, ?, ?, ?)"""
+    sql = """INSERT INTO users (username, password_hash, roles, employee_folder, created, full_name)
+             VALUES (?, ?, ?, ?, ?, ?)"""
     if update:
         sql += """ ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash,
-                   roles=excluded.roles, employee_folder=excluded.employee_folder"""
+                   roles=excluded.roles, employee_folder=excluded.employee_folder, full_name=excluded.full_name"""
     with _database() as db:
-        db.execute(sql, (username, hashed, json.dumps(roles), employee_folder, time()))
+        db.execute(sql, (username, hashed, json.dumps(roles), employee_folder, time(), full_name))
         if update:
             db.execute("DELETE FROM sessions WHERE username=?", (username,))
 
@@ -80,17 +84,19 @@ def set_password(username, password):
 
 def get_user(username):
     with _database() as db:
-        row = db.execute("SELECT roles, employee_folder FROM users WHERE username=?", (username,)).fetchone()
+        row = db.execute("SELECT roles, employee_folder, full_name FROM users WHERE username=?",
+                         (username,)).fetchone()
     if row is None:
         return None
-    return {"roles": json.loads(row[0]), "employee_folder": row[1]}
+    return {"roles": json.loads(row[0]), "employee_folder": row[1], "full_name": row[2]}
 
 
 def all_users():
     with _database() as db:
         return {
-            name: {"roles": json.loads(roles), "employee_folder": folder}
-            for name, roles, folder in db.execute("SELECT username, roles, employee_folder FROM users")
+            name: {"roles": json.loads(roles), "employee_folder": folder, "full_name": full_name}
+            for name, roles, folder, full_name
+            in db.execute("SELECT username, roles, employee_folder, full_name FROM users")
         }
 
 

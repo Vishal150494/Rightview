@@ -45,8 +45,9 @@ def _report_is_private(tmp_path):
 
 
 def test_accounts_and_storage(credentials, monkeypatch):
-    accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["Employee"], "Rohan")
-    profile = {"roles": ["Employee"], "employee_folder": "Rohan"}
+    accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["Employee"], "Rohan",
+                         full_name="Rohan Mehta")
+    profile = {"roles": ["Employee"], "employee_folder": "Rohan", "full_name": "Rohan Mehta"}
     assert accounts.get_user("rohan") == profile
     assert accounts.all_users() == {"rohan": profile}
     path = store.data_dir() / "accounts.sqlite3"
@@ -62,12 +63,23 @@ def test_accounts_and_storage(credentials, monkeypatch):
     assert updated and not old_valid, "Password change failed"
 
 
+def test_existing_accounts_gain_full_name(credentials):
+    accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["Employee"], "Rohan")
+    path = store.data_dir() / "accounts.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("ALTER TABLE users DROP COLUMN full_name")
+    profile = {"roles": ["Employee"], "employee_folder": "Rohan", "full_name": None}
+    assert accounts.all_users() == {"rohan": profile}
+    assert accounts.get_user("rohan") == profile
+    assert accounts.check_password("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"])
+
+
 def test_duplicate_username_keeps_original_account(credentials):
     password = os.environ["RIGHTVIEW_DEMO_PASSWORD"]
     accounts.create_user("rohan", password, ["Employee"], "Rohan")
     with pytest.raises(accounts.AccountsError, match="^Username already exists$"):
         accounts.create_user("rohan", password, ["Admin"], None, update=False)
-    assert accounts.get_user("rohan") == {"roles": ["Employee"], "employee_folder": "Rohan"}
+    assert accounts.get_user("rohan") == {"roles": ["Employee"], "employee_folder": "Rohan", "full_name": None}
 
 
 def test_validation(credentials, monkeypatch):
@@ -118,5 +130,9 @@ def test_demo_requires_password_and_updates_existing_users(credentials, monkeypa
     setup_demo.setup(FakeEmbedder())
     valid = accounts.check_password("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"])
     assert valid, "Demo password was not updated"
-    assert accounts.get_user("rohan") == {"roles": ["Employee"], "employee_folder": "Rohan"}
-    assert len(accounts.all_users()) == 5
+    users = accounts.all_users()
+    assert users["rohan"]["roles"] == ["Employee"] and users["rohan"]["employee_folder"] == "Rohan"
+    assert {name: profile["full_name"] for name, profile in users.items()} == {
+        "admin": None, "finance_user": None, "rohan": "Rohan Mehta",
+        "ananya": "Ananya Rao", "meera": "Meera Iyer",
+    }

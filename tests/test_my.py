@@ -91,7 +91,7 @@ def test_recheck_excludes_file_moved_to_unnamed_folder(loaded, monkeypatch):
     def move_after_retrieval(vector, allowed_ids, limit):
         assert {numbers[file_id] for file_id in allowed_ids} == PERSONAL["meera"]
         hits = original(vector, allowed_ids, limit)
-        pipeline.move("meera", hits[0]["file_id"], "HR/Payslips/Rohan")
+        pipeline.move("meera", hits[0]["file_id"], "HR/Payslips/Rohan", loaded)
         return hits
 
     monkeypatch.setattr(index, "search", move_after_retrieval)
