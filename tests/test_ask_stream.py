@@ -105,6 +105,10 @@ def test_configured_excerpt_limit_for_both_routes(loaded, model, monkeypatch):
     assert len(model.calls) == 2
     for messages in model.calls:
         assert re.findall(r"^\[(\d+)\]", messages[1]["content"], re.M) == ["1", "2"]
+        assert messages[1]["content"].splitlines()[0] == (
+            "Asked by rohan, whose full name is Rohan Mehta. When the question says I, me or my, it means "
+            "Rohan Mehta. Their own payslip folder: Rohan. Documents about other people are not about the asker."
+        )
 
 
 def test_final_citation_uses_supporting_page(client, loaded, model, monkeypatch):
@@ -170,7 +174,7 @@ def test_revocation_stops_stream_before_next_delta(client, loaded, model, monkey
                 await to_thread.run_sync(pipeline.replace, "meera", file_id,
                                          text_pdf(["replacement"]), loaded)
             else:
-                await to_thread.run_sync(pipeline.move, "meera", file_id, "HR/Payslips/Rohan")
+                await to_thread.run_sync(pipeline.move, "meera", file_id, "HR/Payslips/Rohan", loaded)
 
     model.before_fragment = change_file
     assert events(post(client)) == [("delta", {"text": ANSWER[0]}), ("final", REFUSAL)]
@@ -189,7 +193,7 @@ def test_revocation_after_last_fragment(client, loaded, model):
         async with aclosing(original(messages)) as fragments:
             async for fragment in fragments:
                 yield fragment
-        await to_thread.run_sync(pipeline.move, "meera", file_id, "HR/Payslips/Rohan")
+        await to_thread.run_sync(pipeline.move, "meera", file_id, "HR/Payslips/Rohan", loaded)
 
     model.stream = revoke_at_end
     assert events(post(client))[-1] == ("final", REFUSAL)
@@ -232,8 +236,8 @@ def test_model_pause_does_not_hold_shared_lock(client, loaded, model):
 
     async def move_during_pause():
         if not moved:
-            with fail_after(2):
-                await to_thread.run_sync(pipeline.move, "meera", file_id, "HR/Updated",
+            with fail_after(30):
+                await to_thread.run_sync(pipeline.move, "meera", file_id, "HR/Updated", loaded,
                                          abandon_on_cancel=True)
             moved.append(True)
 

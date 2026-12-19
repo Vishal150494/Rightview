@@ -43,7 +43,9 @@ def assert_complete(root):
         assert row["status"] == "ready"
         chunks = chunk_pages(extract_pages(data))
         assert len(chunks) == row["chunk_count"]
-        expected[file_id] = (len(chunks), {fingerprint}, len(chunks))
+        stem = row["name"][:-4].replace("_", " ")
+        label_hash = sha256(f"{row['folder']} / {stem}".encode("utf-8")).hexdigest()
+        expected[file_id] = (len(chunks), {fingerprint}, len(chunks), {label_hash})
         hits = index.search(FakeEmbedder().embed_query("one"), [file_id], 100)
         assert sorted((h["page"], h["chunk_no"], h["text"]) for h in hits) == chunks
     assert index.chunk_summary() == expected
@@ -177,7 +179,9 @@ def test_rebuild_damaged_ready_file(root, damage):
     else:
         fingerprint = "wrong"
     index.delete_file(file_id)
-    index.add_chunks(file_id, fingerprint, chunks, FakeEmbedder().embed_documents([c.text for c in chunks]))
+    vectors = FakeEmbedder().embed_documents([c.text for c in chunks])
+    index.add_chunks(file_id, fingerprint, chunks, vectors,
+                     label_hash=sha256(b"Policies / a").hexdigest())
     assert reconcile(FakeEmbedder())["counts"]["rebuilt"] == 1
     assert_complete(root)
     assert_stable(root)
@@ -192,10 +196,24 @@ def test_lost_index(root):
     assert_stable(root)
 
 
+def test_rebuild_ready_file_after_catalog_move(root):
+    file_id = add()
+    before = index.chunk_summary()[file_id]
+    store.move("meera", file_id, "HR")
+    assert store.file_record(file_id)["status"] == "ready"
+    assert index.chunk_summary()[file_id] == before
+    embedder = FakeEmbedder()
+    embedder.embed_documents = Mock(wraps=embedder.embed_documents)
+    assert reconcile(embedder)["counts"]["rebuilt"] == 1
+    embedder.embed_documents.assert_called_once_with(["HR / a\none", "HR / a\ntwo"])
+    assert_complete(root)
+    assert_stable(root)
+
+
 def test_unreadable_with_stray_chunks(root):
     file_id = add(pages=[""])
     chunks = chunk_pages([(1, "stray")])
-    index.add_chunks(file_id, "old", chunks, FakeEmbedder().embed_documents(["stray"]))
+    index.add_chunks(file_id, "old", chunks, FakeEmbedder().embed_documents(["stray"]), label_hash="old")
     report = reconcile(FakeEmbedder())
     assert report["unreadable"] == [file_id]
     assert store.file_record(file_id)["error"] == "no text found"

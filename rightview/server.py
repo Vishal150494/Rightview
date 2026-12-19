@@ -784,7 +784,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 raise HTTPException(403, "Moving files to this folder is not allowed")
             audience = _file_audience(user.username, body.folder, file_id)
             _confirm_audience(audience, body.confirm_everyone)
-            pipeline.move(user.username, file_id, body.folder)
+            pipeline.move(user.username, file_id, body.folder, embedder)
             moved = _current_access_file(file_id)
             has_override = moved.override is not None
             return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], has_override, audience)

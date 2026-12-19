@@ -181,7 +181,7 @@ def test_scores(loaded, model, monkeypatch, capsys):
     def reply(messages):
         if "Who earns the most" in messages[1]["content"]:
             return {"answer": "Ananya", "sources": [1]}
-        if "Asked by meera." in messages[1]["content"]:
+        if messages[1]["content"].startswith("Asked by meera,"):
             return {"answer": answers.REFUSAL, "sources": []}
         return {"answer": "private reply", "sources": [1]}
 
@@ -208,7 +208,8 @@ def test_scores_stream_output(loaded, model, monkeypatch, capsys):
     monkeypatch.setattr(score_questions.answer_stream, "monotonic", lambda: 0.0)
 
     def reply(messages):
-        if score_questions.QUESTIONS[12][1] in messages[1]["content"] and "Asked by meera." in messages[1]["content"]:
+        prompt = messages[1]["content"]
+        if prompt.startswith("Asked by meera,") and score_questions.QUESTIONS[12][1] in prompt:
             raise ModelError("private transport detail")
         return {"answer": "private reply", "sources": [1]}
 

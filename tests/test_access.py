@@ -10,7 +10,7 @@ from scripts.setup_demo import DEMO_USERS
 SETTINGS = Path(__file__).resolve().parents[1] / "config" / "folder_rules.yaml"
 USERS = {
     name: {"roles": roles, "employee_folder": folder}
-    for name, roles, folder in DEMO_USERS
+    for name, roles, folder, _ in DEMO_USERS
 }
 
 # Each row lists all allowed usernames. Every other demo user must be denied.

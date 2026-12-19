@@ -68,9 +68,9 @@ def inject(patch, point, embedder):
     elif point == "half":
         original = index.add_chunks
 
-        def half(file_id, fingerprint, chunks, vectors):
+        def half(file_id, fingerprint, chunks, vectors, *, label_hash):
             assert len(chunks) == 2
-            original(file_id, fingerprint, chunks[:1], vectors[:1])
+            original(file_id, fingerprint, chunks[:1], vectors[:1], label_hash=label_hash)
             raise Crash
 
         patch.setattr(index, "add_chunks", half)
@@ -182,7 +182,7 @@ def test_move_crash(root, monkeypatch, source, destination, point):
     file_id = pipeline.add("meera", source, "a.pdf", text_pdf(OLD), embedder)
     with monkeypatch.context() as patch, pytest.raises(Crash):
         inject(patch, point, embedder)
-        pipeline.move("meera", file_id, destination)
+        pipeline.move("meera", file_id, destination, embedder)
     folder = source if point == "before_commit" else destination
     assert_audience(folder, OLD)
     recover(root, folder, OLD)
@@ -196,6 +196,6 @@ def test_move_after_interrupted_replace(root, monkeypatch):
         pipeline.replace("meera", file_id, text_pdf(NEW), embedder)
     assert index.count(file_id) == 2
     assert_audience(HR, [])
-    pipeline.move("meera", file_id, PUBLIC)
-    assert_audience(PUBLIC, [])
+    pipeline.move("meera", file_id, PUBLIC, embedder)
+    assert_audience(PUBLIC, NEW)
     recover(root, PUBLIC, NEW)
