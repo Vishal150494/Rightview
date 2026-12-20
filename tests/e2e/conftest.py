@@ -56,7 +56,7 @@ def login(browser, base_url, request):
         page.locator("input[name=username]").fill(username)
         page.locator("#password").fill(os.environ["RIGHTVIEW_DEMO_PASSWORD"])
         page.get_by_role("button", name="Log in").click()
-        page.get_by_role("button", name="Log out").wait_for()
+        page.get_by_role("button", name="Log out").or_(page.get_by_role("button", name="Open menu")).wait_for()
         return page
 
     yield _login
