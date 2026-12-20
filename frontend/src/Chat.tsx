@@ -32,9 +32,9 @@ function Answer({ turn }: { turn: Turn }) {
       {!!turn.sources?.length && (
         <div className="mt-4 border-t pt-3 text-sm">
           <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Sources</h3>
-          <ul className="mt-1 space-y-1 text-muted-foreground">
+          <ul className="mt-2 flex flex-wrap gap-2 text-muted-foreground">
             {turn.sources.map(source => (
-              <li key={source.file_id + '-' + source.page} className="flex min-h-8 items-center gap-2 rounded-md bg-secondary px-2 font-mono text-[13px] text-secondary-foreground"><FileText size={14} strokeWidth={1.75} />
+              <li key={source.file_id + '-' + source.page} className="inline-flex min-h-8 items-center gap-2 rounded-md bg-secondary px-2 font-mono text-[13px] text-secondary-foreground"><FileText size={14} strokeWidth={1.75} />
                 {source.folder} / {source.name}, page {source.page}
               </li>
             ))}
@@ -56,10 +56,16 @@ export default function Chat() {
   const running = turns.at(-1)?.status === 'running'
   const canSend = !running && !!draft.trim() && draft.length <= 500
 
-  useEffect(() => () => { active.current?.abort() }, [])
+  useEffect(() => {
+    const onScroll = () => {
+      const root = document.scrollingElement
+      if (root) follow.current = root.scrollHeight - root.scrollTop - root.clientHeight < 64
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => { window.removeEventListener('scroll', onScroll); active.current?.abort() }
+  }, [])
   useLayoutEffect(() => {
-    const list = history.current
-    if (list && follow.current) list.scrollTop = list.scrollHeight
+    if (follow.current) history.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' })
   }, [turns])
 
   function updateLast(change: (turn: Turn) => Turn) {
@@ -134,11 +140,7 @@ export default function Chat() {
       </p><p className="text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Try asking</p>
       {['How many earned leave days do I get per year?', 'What was my net pay in November?', 'What is the daily meal limit when travelling?'].map(question => <button key={question} type="button" onClick={() => { setDraft(question); input.current?.focus() }} className="mx-auto flex min-h-11 w-full max-w-[520px] items-center gap-3 rounded-[14px] border bg-card px-4 text-left shadow-card"><MessageSquare size={20} strokeWidth={1.75} className="text-primary" />{question}</button>)}
       </div>}
-      <ol ref={history} className="space-y-6 [overflow-wrap:anywhere] empty:hidden"
-        onScroll={event => {
-          const list = event.currentTarget
-          follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24
-        }}>
+      <ol ref={history} className="space-y-6 [overflow-wrap:anywhere] empty:hidden">
         {turns.map((turn, index) => (
           <li key={index} className="space-y-3">
             <h2 className="ml-auto w-fit max-w-[80%] whitespace-pre-wrap rounded-[14px_14px_4px_14px] bg-brand-navy px-4 py-2 text-base leading-[26px] text-white dark:bg-[#1C2E4A]">
@@ -148,8 +150,8 @@ export default function Chat() {
           </li>
         ))}
       </ol>
-      <Card className="sticky bottom-0 rounded-[14px] border border-input bg-card py-3 shadow-card">
-        <CardContent>
+      <Card className="sticky bottom-0 rounded-[14px] border border-input bg-card py-3 shadow-card ring-0">
+        <CardContent className="px-3">
           <form onSubmit={event => { event.preventDefault(); void send() }}>
             <label htmlFor="question" className="sr-only">Your question</label>
             <textarea id="question" ref={input} rows={2} maxLength={500} value={draft}

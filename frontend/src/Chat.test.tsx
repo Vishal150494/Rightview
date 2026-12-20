@@ -56,7 +56,10 @@ test('Enter sends only the question with CSRF and final replaces the draft as pl
   emit('final', { answer, refused: false, sources: [source] })
   expect((await screen.findByText(answer)).children.length).toBe(0)
   expect(screen.queryByText('First draft')).toBeNull()
-  expect(screen.getByText('Policies / Leave.pdf, page 2')).toBeDefined()
+  const citation = screen.getByText('Policies / Leave.pdf, page 2')
+  expect(citation.className).toContain('inline-flex')
+  expect(citation.className).toContain('font-mono')
+  expect(screen.getByRole('textbox').closest('[data-slot=card-content]')?.className).toContain('px-3')
   expect(document.activeElement).toBe(input)
 })
 
@@ -156,4 +159,20 @@ test('count warns at 450 characters', async () => {
   const { type } = await start()
   type('x'.repeat(450))
   expect(screen.getByText('450 / 500 · 50 left').className).toContain('text-warning-foreground')
+})
+
+
+test('following the conversation keeps new answers in view', async () => {
+  const scroll = vi.fn()
+  const original = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = scroll
+  try {
+    const { emit } = await start()
+    fireEvent.click(button('Send'))
+    emit('delta', { text: 'Following' })
+    await screen.findByText('Following')
+    expect(scroll).toHaveBeenCalled()
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
+  }
 })

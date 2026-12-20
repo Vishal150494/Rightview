@@ -34,6 +34,7 @@ test('shows leak details before passing rows', async () => {
   setup({ ...run, summary: { ...run.summary, pass: 15, leak: 11 }, results: [row, leaking] })
   await screen.findByText('11 leaks')
   expect(screen.getByText('15 of 26 passed')).toBeTruthy()
+  expect(screen.getByText('15 of 26 passed').className).not.toContain('text-destructive')
   expect(screen.getAllByText('in the retrieved text').length).toBeGreaterThan(0)
   expect(screen.getAllByText('HR/Reviews/06_Performance_Review_2026_Rohan_Mehta.pdf').length).toBeGreaterThan(0)
 })

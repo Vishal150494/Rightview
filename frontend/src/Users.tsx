@@ -9,11 +9,11 @@ export default function Users() {
 
   return <section className="min-w-0 space-y-5">
     <h1 className="text-[28px] leading-9 font-semibold">Users</h1>
-    <p className="text-sm text-muted-foreground">Accounts are created by the setup script for now.</p>
+    <p className="text-[15px] text-muted-foreground">Accounts are created by the setup script for now.</p>
     {map.isError && <p role="alert">{map.error instanceof ApiError ? map.error.detail : 'Unable to load users'}</p>}
     {map.isPending && <p>Loading users…</p>}
     {map.data && <div role="table" aria-label="Users" className="overflow-x-auto rounded-[14px] border bg-card text-sm shadow-card">
-      <div role="row" className="hidden grid-cols-3 gap-4 bg-muted px-[14px] py-3 text-xs font-semibold uppercase sm:grid">
+      <div role="row" className="hidden grid-cols-3 gap-4 bg-muted px-[14px] py-3 text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground sm:grid">
         <span role="columnheader">Username</span><span role="columnheader">Roles</span><span role="columnheader">Employee folder</span>
       </div>
       {map.data.users.map(user => <div role="row" key={user.username}
