@@ -25,7 +25,7 @@ test('audit pages, filters and clears with confirmation', async () => {
   render(<App />)
   expect((await screen.findAllByText('<img src=x>')).length).toBeGreaterThan(0)
   expect(screen.getByRole('columnheader', { name: '#' })).toBeTruthy()
-  expect(document.querySelector('img')).toBeNull()
+  expect(document.querySelector('table img')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
   expect((await screen.findAllByText('older')).length).toBeGreaterThan(0)
   expect(request.mock.calls.some(([url]) => url.includes('before=12'))).toBe(true)

@@ -41,14 +41,14 @@ def upload_one(page, tmp_path, folder, name, sentence):
 
 def test_employee_has_no_upload_page(login):
     rohan = login("rohan")
-    expect(rohan.get_by_role("link", name="Upload")).to_have_count(0)
+    expect(rohan.get_by_role("link", name="Uploads")).to_have_count(0)
     rohan.goto("/upload")
     expect(rohan.get_by_text("Page not found")).to_be_visible()
 
 
 def test_admin_upload_goes_to_admin(login):
     admin = login("admin")
-    expect(admin.get_by_role("link", name="Upload")).to_have_count(0)
+    expect(admin.get_by_role("link", name="Uploads")).to_have_count(0)
     admin.goto("/upload")
     expect(admin).to_have_url(re.compile(r"/admin$"))
 

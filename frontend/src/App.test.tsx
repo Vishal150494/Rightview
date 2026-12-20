@@ -16,6 +16,8 @@ function start(me: Response, path = '/') {
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
+  document.documentElement.classList.remove('dark')
   vi.unstubAllGlobals()
 })
 
@@ -109,7 +111,7 @@ test.each([true, false])('logout clears the layout even on failure (success %s)'
   if (success) request.mockResolvedValueOnce(ok())
   else request.mockRejectedValueOnce(new Error('offline'))
   await screen.findByText('Server status: ok')
-  fireEvent.click(screen.getByRole('button', { name: 'Logout' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
   await screen.findByLabelText('Username')
   expect(location.pathname).toBe('/login')
   const [url, options] = request.mock.calls[2]
@@ -146,8 +148,8 @@ test.each([
   }))
   render(<App />)
   await screen.findByText(username)
-  if (visible) expect(await screen.findByRole('link', { name: 'Upload' })).toBeTruthy()
-  else { await screen.findByText(/Server status:/); expect(screen.queryByRole('link', { name: 'Upload' })).toBeNull() }
+  if (visible) expect(await screen.findByRole('link', { name: 'Uploads' })).toBeTruthy()
+  else { await screen.findByText(/Server status:/); expect(screen.queryByRole('link', { name: 'Uploads' })).toBeNull() }
 })
 
 test('users with no add folders see page not found at upload', async () => {
@@ -155,4 +157,38 @@ test('users with no add folders see page not found at upload', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/me' ? Response.json({ username: 'rohan', roles: ['Employee'], csrf_token: crypto.randomUUID() }) : url === '/api/upload/folders' ? Response.json([]) : Response.json({ status: 'ok' })))
   render(<App />)
   expect(await screen.findByText('Page not found')).toBeTruthy()
+})
+
+
+test('rail controls store preferences only when pressed', async () => {
+  start(Response.json(identity)).mockResolvedValueOnce(ok())
+  const chat = await screen.findByRole('link', { name: 'Chat' })
+  expect(chat.getAttribute('aria-current')).toBe('page')
+  expect(localStorage.length).toBe(0)
+  const collapse = screen.getByRole('button', { name: 'Collapse sidebar' })
+  expect(collapse.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(collapse)
+  expect(screen.getByRole('button', { name: 'Expand sidebar' }).getAttribute('aria-expanded')).toBe('false')
+  expect(localStorage.getItem('rightview-rail')).toBe('collapsed')
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
+  expect(document.documentElement.classList.contains('dark')).toBe(true)
+  expect(localStorage.getItem('rightview-theme')).toBe('dark')
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
+  expect(document.documentElement.classList.contains('dark')).toBe(false)
+})
+
+test('mobile drawer opens and closes', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+  fireEvent(window, new Event('resize'))
+  start(Response.json(identity)).mockResolvedValueOnce(ok())
+  const menu = await screen.findByRole('button', { name: 'Open menu' })
+  fireEvent.click(menu)
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(menu)
+  fireEvent.click(screen.getByRole('button', { name: 'Close menu' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
+  fireEvent(window, new Event('resize'))
 })

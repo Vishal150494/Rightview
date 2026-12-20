@@ -78,8 +78,8 @@ export default function Audit() {
   return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
     <h1 className="text-2xl font-semibold">Audit log</h1>
     <div className="flex flex-wrap gap-4">
-      <label>Action <select aria-label="Action" value={action} onChange={e => filter(setAction, e.target.value)} className="rounded border p-2"><option value="">All</option>{actions.map(item => <option key={item}>{item}</option>)}</select></label>
-      <label>User <select aria-label="User" value={username} onChange={e => filter(setUsername, e.target.value)} className="rounded border p-2"><option value="">All</option>{usernames.map(user => <option key={user}>{user}</option>)}</select></label>
+      <label>Action <select aria-label="Action" value={action} onChange={e => filter(setAction, e.target.value)} className="min-h-11 rounded border bg-background p-2"><option value="">All</option>{actions.map(item => <option key={item}>{item}</option>)}</select></label>
+      <label>User <select aria-label="User" value={username} onChange={e => filter(setUsername, e.target.value)} className="min-h-11 rounded border bg-background p-2"><option value="">All</option>{usernames.map(user => <option key={user}>{user}</option>)}</select></label>
     </div>
     {(page.isError || error) && <Alert variant="destructive"><AlertDescription>{error || queryError}</AlertDescription></Alert>}
     {notice && <p role="status">{notice}</p>}
@@ -87,7 +87,7 @@ export default function Audit() {
       {confirm && <div className="space-y-2"><p>Delete the whole log up to the newest entry shown, except questions still being answered? This can't be undone.</p><div className="flex gap-2"><Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => void clear()}>Confirm clear</Button></div></div>}</div>}
     {page.data && !entries.length && <p>{action || username ? 'No results found.' : 'No audit entries yet.'}</p>}
     {!!entries.length && <><div className="hidden overflow-x-auto md:block"><table className="w-full table-fixed text-left text-sm"><thead><tr>{headings.map(h => <th key={h} className={h === '#' ? 'w-12 p-2' : 'p-2'}>{h}</th>)}</tr></thead><tbody>{entries.map(entry => <tr key={entry.id} className="border-t align-top">{values(entry).map((value, i) => <td key={headings[i]} className="p-2 [overflow-wrap:anywhere]">{value}</td>)}</tr>)}</tbody></table></div>
-    <div className="space-y-3 md:hidden">{entries.map(entry => <article key={entry.id} className="space-y-1 rounded border bg-white p-3 text-sm">{values(entry).map((value, i) => value && <p key={headings[i]}><strong>{headings[i]}: </strong><span>{value}</span></p>)}</article>)}</div></>}
+    <div className="space-y-3 md:hidden">{entries.map(entry => <article key={entry.id} className="space-y-1 rounded border bg-card p-3 text-sm">{values(entry).map((value, i) => value && <p key={headings[i]}><strong>{headings[i]}: </strong><span>{value}</span></p>)}</article>)}</div></>}
     {cursor != null && <Button variant="outline" disabled={busy} onClick={() => void loadOlder()}>Load older</Button>}
   </section>
 }

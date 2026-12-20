@@ -27,7 +27,7 @@ function Group({ title, results, full }: { title: string, results: Result[], ful
   return <section className="space-y-3"><h2 className="text-lg font-semibold">{title}</h2>
     <div className="hidden md:block"><table className="w-full table-fixed text-left text-sm"><thead><tr>{headings.map(h => <th key={h} className={h === '#' ? 'w-12 p-2' : 'p-2'}>{h}</th>)}</tr></thead>
       <tbody>{ordered.map(result => <tr key={result.n} className={result.leak ? 'border-t bg-red-50 align-top' : 'border-t align-top'}>{cells(result, full).map((value, i) => <td key={headings[i]} className="p-2 [overflow-wrap:anywhere]">{value}</td>)}</tr>)}</tbody></table></div>
-    <div className="space-y-3 md:hidden">{ordered.map(result => <article key={result.n} className={result.leak ? 'space-y-1 rounded border border-red-300 bg-red-50 p-3 text-sm' : 'space-y-1 rounded border bg-white p-3 text-sm'}>{cells(result, full).map((value, i) => <div key={headings[i]}><strong>{headings[i]}: </strong>{value}</div>)}</article>)}</div>
+    <div className="space-y-3 md:hidden">{ordered.map(result => <article key={result.n} className={result.leak ? 'space-y-1 rounded border border-red-300 bg-red-50 p-3 text-sm' : 'space-y-1 rounded border bg-card p-3 text-sm'}>{cells(result, full).map((value, i) => <div key={headings[i]}><strong>{headings[i]}: </strong>{value}</div>)}</article>)}</div>
   </section>
 }
 
@@ -60,8 +60,8 @@ export default function LeakReport() {
       : <p>No leak check has run yet.</p>}
     {run && <div><p className={run.summary.leak ? 'text-xl font-semibold text-red-700' : 'text-xl font-semibold text-green-700'}>{run.summary.leak ? `${run.summary.leak} ${run.summary.leak === 1 ? 'leak' : 'leaks'}` : `${run.summary.pass} of ${run.total} passed`}</p>
       {run.kind === 'full' && <p>{run.summary.right} of {run.total} answered or refused as expected</p>}</div>}
-    <div className="flex flex-wrap gap-6"><div className="space-y-2"><Button disabled={running} onClick={() => void act('quick')}>Run quick check</Button><p className="text-sm text-neutral-600">Searches as each test user. Takes a few seconds.</p></div>
-      <div className="space-y-2"><Button variant="outline" disabled={running} onClick={() => void act('full')}>Run full check</Button><p className="max-w-md text-sm text-neutral-600">Asks the answer model as each test user, one question at a time. About 30 minutes. People can still ask questions meanwhile.</p></div>
+    <div className="flex flex-wrap gap-6"><div className="space-y-2"><Button disabled={running} onClick={() => void act('quick')}>Run quick check</Button><p className="text-sm text-muted-foreground">Searches as each test user. Takes a few seconds.</p></div>
+      <div className="space-y-2"><Button variant="outline" disabled={running} onClick={() => void act('full')}>Run full check</Button><p className="max-w-md text-sm text-muted-foreground">Asks the answer model as each test user, one question at a time. About 30 minutes. People can still ask questions meanwhile.</p></div>
       {run?.kind === 'full' && run.status === 'running' && <Button variant="outline" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>}</div>
     {run?.status === 'running' && <div role="status"><p>Checking question {Math.min(run.done + 1, run.total)} of {run.total}…</p><progress value={run.done} max={run.total} className="w-full" /></div>}
     {run?.status === 'stopped' && <p>Stopped after {run.done} of {run.total} questions.</p>}

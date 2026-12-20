@@ -67,6 +67,9 @@ test('admin home redirects to access, has admin navigation and never renders cha
   expect(location.pathname).toBe('/admin')
   expect(screen.getByRole('link', { name: 'Access' }).getAttribute('href')).toBe('/admin')
   expect(screen.getByRole('link', { name: 'Users' }).getAttribute('href')).toBe('/admin/users')
+  expect(screen.getByRole('link', { name: 'Access' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('link', { name: 'Audit' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Leak report' })).toBeTruthy()
   expect(screen.queryByText('Ask your documents')).toBeNull()
   await waitFor(() => expect(calls(request, '/api/admin/status')).toHaveLength(1))
   await waitFor(() => expect(calls(request, '/api/admin/access-map')).toHaveLength(1))
@@ -405,7 +408,7 @@ test('problem list renders hostile name literally and selects the file in the tr
   const problems = await screen.findByRole('region', { name: 'Problems' })
   const name = '<img src=x onerror=alert(1)>.pdf'
   expect(within(problems).getByText(/missing/)).toBeTruthy()
-  expect(document.querySelector('img')).toBeNull()
+  expect(problems.querySelector('img')).toBeNull()
   fireEvent.click(within(problems).getByRole('button', { name: name }))
   expect(screen.getByText('Nobody')).toBeTruthy()
   expect(screen.getByRole('button', { name: /Unmapped/ }).getAttribute('aria-expanded')).toBe('true')

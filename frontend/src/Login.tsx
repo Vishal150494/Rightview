@@ -37,11 +37,11 @@ export default function Login() {
   }
 
   return (
-    <main className="grid min-h-svh place-items-center bg-neutral-50 p-5">
+    <main className="grid min-h-svh place-items-center bg-background p-5">
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle><h1 className="text-2xl font-semibold tracking-tight">Rightview</h1></CardTitle>
-          <p className="text-sm text-neutral-600">Log in to ask about your documents.</p>
+          <p className="text-sm text-muted-foreground">Log in to ask about your documents.</p>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="grid gap-5">

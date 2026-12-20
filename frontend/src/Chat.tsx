@@ -21,7 +21,7 @@ function Answer({ turn }: { turn: Turn }) {
   }
   const provisional = turn.status !== 'answered'
   return (
-    <div className={provisional ? 'text-neutral-500' : 'text-neutral-900'}>
+    <div className={provisional ? 'text-muted-foreground' : 'text-foreground'}>
       {provisional && <p className="mb-2 text-xs font-medium">
         {turn.status === 'running' ? turn.progress : 'Stopped (not a final answer)'}
       </p>}
@@ -29,7 +29,7 @@ function Answer({ turn }: { turn: Turn }) {
       {!!turn.sources?.length && (
         <div className="mt-4 border-t pt-3 text-sm">
           <h3 className="font-medium">Sources</h3>
-          <ul className="mt-1 space-y-1 text-neutral-600">
+          <ul className="mt-1 space-y-1 text-muted-foreground">
             {turn.sources.map(source => (
               <li key={source.file_id + '-' + source.page}>
                 {source.folder} / {source.name}, page {source.page}
@@ -121,7 +121,7 @@ export default function Chat() {
         <h1 className="text-2xl font-semibold tracking-tight">Ask your documents</h1>
         <Button variant="outline" onClick={() => cancel(true)}>New chat</Button>
       </div>
-      <p className="text-sm leading-6 text-neutral-600">
+      <p className="text-sm leading-6 text-muted-foreground">
         Each question is answered on its own. New chat clears this page.
         The restricted audit log keeps questions. Answers aren't saved.
       </p>
@@ -132,7 +132,7 @@ export default function Chat() {
         }}>
         {turns.map((turn, index) => (
           <li key={index} className="space-y-3">
-            <h2 className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap rounded-xl bg-neutral-200 px-4 py-2">
+            <h2 className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap rounded-xl bg-muted px-4 py-2">
               {turn.question}
             </h2>
             <div aria-live="polite"><Answer turn={turn} /></div>
@@ -154,7 +154,7 @@ export default function Chat() {
                 }
               }} />
             <div className="mt-3 flex items-center gap-2">
-              <span id="count" className="mr-auto text-xs text-neutral-600">{draft.length} / 500</span>
+              <span id="count" className="mr-auto text-xs text-muted-foreground">{draft.length} / 500</span>
               {running && <Button type="button" variant="outline" onClick={() => cancel(false)}>Stop</Button>}
               <Button type="submit" disabled={!canSend}>Send</Button>
             </div>

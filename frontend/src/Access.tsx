@@ -126,7 +126,7 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
     }
   }
 
-  return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-xl border bg-white p-4 [overflow-wrap:anywhere]">
+  return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-xl border bg-card p-4 [overflow-wrap:anywhere]">
     <h2 className="text-lg font-semibold">{file.folder}/{file.name}</h2>
     <p className="text-sm">Status: {file.status}</p>
     <p className="text-sm">Readers: <span>{file.readers.length ? file.readers.join(', ') : 'Nobody'}</span></p>
@@ -138,7 +138,7 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
       <legend className="font-medium">Override for this file only (optional)</legend>
       <p className="text-sm">Without an override, this file follows the folder rule: {grants(folder?.read_grants ?? [])} can read.</p>
       <div className="grid gap-2 sm:grid-cols-2">
-        {choices.map(grant => <label key={grant} className="flex min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
+        {choices.map(grant => <label key={grant} className="flex min-h-11 min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
           <input type="checkbox" checked={ticks.includes(grant)} onChange={() => toggle(grant)} />{plain(grant)}
         </label>)}
       </div>
@@ -173,18 +173,18 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
 
   return <li className="min-w-0 space-y-2">
     <button type="button" aria-label={`Folder ${node.name}`} aria-expanded={open} onClick={() => toggle(node.path)}
-      className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left hover:bg-neutral-100 focus-visible:outline-2">
+      className="flex min-h-11 w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-left hover:bg-muted focus-visible:outline-2">
       <span aria-hidden="true">{open ? '▾' : '▸'}</span>
       <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.name}</span>
-      <span className="text-xs text-neutral-600">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</span>
+      <span className="text-xs text-muted-foreground">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</span>
       {hasOverride && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
     </button>
     {open && <div className="min-w-0 space-y-2 pl-3 sm:pl-5">
       {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) &&
-        <p className="text-xs text-neutral-600 [overflow-wrap:anywhere]">Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.</p>}
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.</p>}
       {files.map(file => <button key={file.file_id} type="button" aria-label={file.name}
         onClick={() => select(file.file_id)}
-        className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100 focus-visible:outline-2">
+        className="flex min-h-11 w-full min-w-0 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline-2">
         <span className="min-w-0 [overflow-wrap:anywhere]">{file.name}</span>
         {file.status !== 'ready' && <span className="rounded bg-red-100 px-2 py-0.5 text-xs">{file.status}</span>}
         {file.override !== null && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
@@ -305,11 +305,11 @@ export default function Access() {
     </div>}
     {status.data && <section role="region" aria-label="Problems" className="min-w-0 space-y-3">
       <h2 className="text-lg font-semibold">Problems</h2>
-      {!status.data.problems.length && <p className="text-sm text-neutral-600">No problems</p>}
+      {!status.data.problems.length && <p className="text-sm text-muted-foreground">No problems</p>}
       <ul className="space-y-3">{status.data.problems.map(problem => <li key={problem.file_id}
-        className="min-w-0 space-y-2 rounded-lg border bg-white p-3 text-sm [overflow-wrap:anywhere]">
+        className="min-w-0 space-y-2 rounded-lg border bg-card p-3 text-sm [overflow-wrap:anywhere]">
         <p>#{problem.file_id} · {problem.folder} · {problem.status}</p>
-        <button type="button" className="text-left underline" onClick={() => selectProblem(problem)}>{problem.name}</button>
+        <button type="button" className="min-h-11 text-left underline" onClick={() => selectProblem(problem)}>{problem.name}</button>
         <RemoveAction file={problem} onRemoved={onRemoved} refresh={refresh} />
       </li>)}</ul>
     </section>}
