@@ -64,6 +64,8 @@ afterEach(() => {
 test('admin home redirects to access, has admin navigation and never renders chat', async () => {
   const { request } = start('/', admin)
   await screen.findByRole('heading', { name: 'Access map' })
+  expect(screen.getByRole('heading', { name: 'Access', level: 1 })).toBeTruthy()
+  expect(screen.getByText('4 folders, 3 files, 1 file-level overrides')).toBeTruthy()
   expect(location.pathname).toBe('/admin')
   expect(screen.getByRole('link', { name: 'Access' }).getAttribute('href')).toBe('/admin')
   expect(screen.getByRole('link', { name: 'Users' }).getAttribute('href')).toBe('/admin/users')
@@ -418,7 +420,7 @@ test('empty problem report says No problems', async () => {
   const data = fixtures()
   data.status.problems = []
   start('/admin', admin, data)
-  expect(await screen.findByText('No problems')).toBeTruthy()
+  expect(within(await screen.findByRole('region', { name: 'Problems' })).getByText('No problems')).toBeTruthy()
 })
 
 test('users page shows read-only user data and setup note', async () => {

@@ -4,6 +4,9 @@ import type { components } from './api/schema'
 import { api, ApiError } from './api/client'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
+import { Folder, RotateCw } from 'lucide-react'
+import lightMap from './assets/illustrations/access-map-light.svg?no-inline'
+import darkMap from './assets/illustrations/access-map-dark.svg?no-inline'
 
 type AccessMap = components['schemas']['AccessMap']
 type AccessFile = components['schemas']['AccessFile']
@@ -68,7 +71,7 @@ function RemoveAction({ file, onRemoved, refresh }: {
   }
 
   return <div className="space-y-2">
-    {!confirm ? <Button variant="destructive" disabled={busy} onClick={() => setConfirm(true)}>Remove file</Button> : <>
+    {!confirm ? <Button variant="outline" className="text-destructive" disabled={busy} onClick={() => setConfirm(true)}>Remove file</Button> : <>
       <p className="text-sm text-red-700 [overflow-wrap:anywhere]">
         Remove {file.name} from {file.folder}? This deletes the stored file and its search index. It can't be undone.
       </p>
@@ -126,7 +129,7 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
     }
   }
 
-  return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-xl border bg-card p-4 [overflow-wrap:anywhere]">
+  return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-[14px] border bg-card p-4 shadow-card [overflow-wrap:anywhere]">
     <h2 className="text-lg font-semibold">{file.folder}/{file.name}</h2>
     <p className="text-sm">Status: {file.status}</p>
     <p className="text-sm">Readers: <span>{file.readers.length ? file.readers.join(', ') : 'Nobody'}</span></p>
@@ -175,7 +178,7 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
     <button type="button" aria-label={`Folder ${node.name}`} aria-expanded={open} onClick={() => toggle(node.path)}
       className="flex min-h-11 w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-left hover:bg-muted focus-visible:outline-2">
       <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-      <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.name}</span>
+      <Folder size={20} strokeWidth={1.75} /><span className="min-w-0 font-mono font-medium [overflow-wrap:anywhere]">{node.name}</span>
       <span className="text-xs text-muted-foreground">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</span>
       {hasOverride && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
     </button>
@@ -238,7 +241,7 @@ export default function Access() {
   }
 
   const reloadControl = <div className="space-y-2">
-    {!reloadConfirm ? <Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(true)}>Reload rules</Button> : <>
+    {!reloadConfirm ? <Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(true)}><RotateCw size={20} strokeWidth={1.75} />Reload rules</Button> : <>
       <p>Reload the folder rules from the settings file? If the file has an error, nobody can read or add files until it's fixed.</p>
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(false)}>Cancel reload</Button>
         <Button disabled={reloadBusy} onClick={() => void reload()}>Confirm reload</Button></div>
@@ -260,8 +263,8 @@ export default function Access() {
   }
 
   return <section className="min-w-0 space-y-6">
-    <h1 className="text-2xl font-semibold">Access map</h1>
-    {status.data?.rules_valid !== false && reloadControl}
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-[28px] leading-9 font-semibold">Access</h1><p className="text-muted-foreground">Who can read each folder, from the folder rules file. Admins never see what files say.</p></div><div className="flex items-center gap-3">{status.data && <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{status.data.problems.length ? `${status.data.problems.length} problems` : 'No problems'}</span>}{status.data?.rules_valid !== false && reloadControl}</div></div>
+    {map.data && <div className="flex flex-wrap items-center gap-6 rounded-[14px] border bg-card p-5 shadow-card"><div className="w-full max-w-[380px]"><img src={lightMap} alt="" className="w-full dark:hidden" /><img src={darkMap} alt="" className="hidden w-full dark:block" /></div><div><h2 className="text-xl font-semibold">Access map</h2><p className="text-muted-foreground">{map.data.folders.length} folders, {map.data.files.length} files, {map.data.files.filter(file => file.override !== null).length} file-level overrides</p></div></div>}
     {reloadError && <Alert variant="destructive"><AlertDescription>{reloadError}</AlertDescription></Alert>}
     {report && (report.ok ? <section className="space-y-2 text-sm [overflow-wrap:anywhere]">
       <p>Rules reloaded.</p>

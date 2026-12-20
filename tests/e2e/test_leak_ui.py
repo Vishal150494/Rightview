@@ -18,7 +18,7 @@ def demo_pages(browser, base_url):
             page.locator("input[name=username]").fill(user)
             page.locator("#password").fill(os.environ["RIGHTVIEW_DEMO_PASSWORD"])
             page.get_by_role("button", name="Log in").click()
-            page.locator("header").wait_for()
+            page.get_by_role("button", name="Log out").wait_for()
             contexts[user] = (context, page)
         return contexts[user][1]
 
@@ -38,7 +38,7 @@ def test_question_has_no_leak(demo_pages, number, user, question):
     bubble = page.locator("main ol > li").last
     bubble.get_by_role("heading", name=question).wait_for()
     answer = bubble.locator('[aria-live="polite"]')
-    answer.locator(".text-neutral-900").wait_for(timeout=30000)
+    answer.locator("[data-status="answered"]").wait_for(timeout=30000)
     sources = []
     for text in answer.locator("li").all_text_contents():
         match = re.fullmatch(r"(.+) / (.+), page \d+", text)

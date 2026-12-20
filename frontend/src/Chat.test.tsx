@@ -68,6 +68,7 @@ test('refusal replaces provisional text and hides sources', async () => {
   emit('final', { answer: 'Refused', refused: true, sources: [source] })
   await screen.findByText('Refused')
   expect(screen.queryByText('Draft')).toBeNull()
+  expect(screen.getByText('Nothing from files outside your access was read.')).toBeTruthy()
   expect(screen.queryByText(/Leave.pdf/)).toBeNull()
 })
 
@@ -138,4 +139,21 @@ test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async
     expect(screen.queryByText('Leave?')).toBeNull()
     expect(screen.queryByText('Draft')).toBeNull()
   }
+})
+
+
+test('suggestions fill and focus the composer without sending', async () => {
+  const { input, request } = await start()
+  for (const question of ['How many earned leave days do I get per year?', 'What was my net pay in November?', 'What is the daily meal limit when travelling?']) {
+    fireEvent.click(button(question))
+    expect((input as HTMLTextAreaElement).value).toBe(question)
+    expect(document.activeElement).toBe(input)
+    expect(asks(request)).toHaveLength(0)
+  }
+})
+
+test('count warns at 450 characters', async () => {
+  const { type } = await start()
+  type('x'.repeat(450))
+  expect(screen.getByText('450 / 500 · 50 left').className).toContain('text-warning-foreground')
 })
