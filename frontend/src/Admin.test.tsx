@@ -412,7 +412,7 @@ test('problem list renders hostile name literally and selects the file in the tr
   expect(within(problems).getByText(/missing/)).toBeTruthy()
   expect(problems.querySelector('img')).toBeNull()
   fireEvent.click(within(problems).getByRole('button', { name: name }))
-  expect(screen.getByText('Nobody')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: 'File detail' })).getByText('Nobody')).toBeTruthy()
   expect(screen.getByRole('button', { name: /Unmapped/ }).getAttribute('aria-expanded')).toBe('true')
 })
 
@@ -431,4 +431,17 @@ test('users page shows read-only user data and setup note', async () => {
   expect(within(row).getByRole('cell', { name: 'Employee folder:Rohan' })).toBeTruthy()
   expect(screen.getByText('Accounts are created by the setup script for now.')).toBeTruthy()
   expect(calls(request, '/api/admin/access-map')).toHaveLength(1)
+})
+
+
+test('access table shows folder reader grants, counts and overrides', async () => {
+  start()
+  const table = await screen.findByRole('table', { name: 'Folders' })
+  for (const heading of ['Folder', 'Readers', 'Files', 'Overrides']) expect(within(table).getByRole('columnheader', { name: heading })).toBeTruthy()
+  const row = within(table).getByRole('button', { name: 'Folder Policies' }).closest('tr')!
+  expect(within(row).getByText('Everyone').className).toContain('bg-warning-soft')
+  expect(within(row).getByRole('cell', { name: '1 file' })).toBeTruthy()
+  fireEvent.click(within(row).getByRole('button', { name: 'Folder Policies' }))
+  fireEvent.click(within(table).getByRole('button', { name: 'handbook.pdf' }))
+  expect(screen.getByRole('region', { name: 'File detail' })).toBeTruthy()
 })
