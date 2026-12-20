@@ -1,8 +1,22 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
+import type { components } from './api/schema'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+async function openUploadForm() {
+  const [button] = await screen.findAllByRole('button', { name: 'Upload PDFs' })
+  fireEvent.click(button)
+}
+
+async function chooseFileAction(name: string, action: string) {
+  const trigger = await screen.findByRole('button', { name: 'Actions for ' + name })
+  trigger.focus()
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole('menuitem', { name: action }))
+  return trigger
+}
 
 test('shows the audience before uploading', async () => {
   history.replaceState(null, '', '/upload')
@@ -15,6 +29,7 @@ test('shows the audience before uploading', async () => {
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
+  await openUploadForm()
   const picker = await screen.findByLabelText('Choose files')
   fireEvent.change(picker, { target: { files: [new File(['pdf'], 'a.pdf', { type: 'application/pdf' })] } })
   expect(await screen.findByText('Who will see files in HR: meera')).toBeTruthy()
@@ -36,6 +51,7 @@ test.each(['Choose files', 'Choose folder'])('%s can queue the same file again a
   }))
   try {
     render(<App />)
+    await openUploadForm()
     const picker = await screen.findByLabelText(label) as HTMLInputElement
     const file = new File(['pdf'], 'a.pdf', { type: 'application/pdf' })
     if (directory) Object.defineProperty(file, 'webkitRelativePath', { value: 'Batch/a.pdf' })
@@ -76,11 +92,11 @@ test('shows recovery instructions and asks before deleting', async () => {
   render(<App />)
   expect(await screen.findByText(/Missing from the store. Replace it to restore it/)).toBeTruthy()
   expect(screen.getByText('Access set by admin')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await chooseFileAction('slip.pdf', 'Delete')
   expect(screen.getByText('Delete slip.pdf?')).toBeTruthy()
   expect(request.mock.calls.some(([url]) => url === '/api/files/9')).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
-  await screen.findByText('My files')
+  await screen.findByRole('heading', { name: 'Files in HR' })
 })
 
 test('requires confirmation and uploads one file at a time', async () => {
@@ -101,6 +117,7 @@ test('requires confirmation and uploads one file at a time', async () => {
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
+  await openUploadForm()
   fireEvent.change(await screen.findByLabelText('Choose files'), { target: { files: [new File(['a'], 'a.pdf'), new File(['b'], 'b.pdf')] } })
   const confirm = await screen.findByLabelText('I understand everyone in the company can read files in Policies')
   expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
@@ -128,7 +145,7 @@ test('shows the override audience before moving and excludes the current folder'
   }))
   render(<App />)
   expect(await screen.findByText(/Changed outside Rightview. Replace it to restore it/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+  await chooseFileAction('slip.pdf', 'Move')
   expect(await screen.findByText('Access is set by admin for this file. It stays: meera')).toBeTruthy()
   const dialog = screen.getByRole('dialog')
   expect(Array.from(dialog.querySelectorAll('option')).map(x => x.value)).toEqual(['Policies'])
@@ -150,6 +167,7 @@ test('keeps folder structure and reports non-PDF files', async () => {
   render(<App />)
   const pdf = new File(['a'], 'b.pdf'); Object.defineProperty(pdf, 'webkitRelativePath', { value: 'Reviews2026/sub/b.pdf' })
   const text = new File(['b'], 'b.txt'); Object.defineProperty(text, 'webkitRelativePath', { value: 'Reviews/b.txt' })
+  await openUploadForm()
   fireEvent.change(await screen.findByLabelText('Choose folder'), { target: { files: [pdf, text] } })
   expect(await screen.findByText('Who will see files in HR/Reviews2026/sub: meera')).toBeTruthy()
   expect(screen.getByText('b.txt').closest('li')?.textContent).toContain('Not a PDF, not uploaded')
@@ -171,6 +189,7 @@ test('offers replace when the server reports an existing file', async () => {
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
+  await openUploadForm()
   fireEvent.change(await screen.findByLabelText('Choose files'), { target: { files: [new File(['a'], 'a.pdf')] } })
   await screen.findByText('Who will see files in HR: meera')
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -201,6 +220,7 @@ test('sends everyone confirmation only for files going to everyone-readable fold
   render(<App />)
   const first = new File(['a'], 'a.pdf'); Object.defineProperty(first, 'webkitRelativePath', { value: 'Batch/Private/a.pdf' })
   const second = new File(['b'], 'b.pdf'); Object.defineProperty(second, 'webkitRelativePath', { value: 'Batch/Policies/b.pdf' })
+  await openUploadForm()
   fireEvent.change(await screen.findByLabelText('Choose folder'), { target: { files: [first, second] } })
   fireEvent.click(await screen.findByLabelText('I understand everyone in the company can read files in HR/Batch/Policies'))
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -230,7 +250,7 @@ test.each([
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }))
+  await chooseFileAction('slip.pdf', 'Replace')
   const dialog = within(screen.getByRole('dialog', { name: 'replace slip.pdf' }))
   const replacement = new File(['pdf'], name)
   fireEvent.change(dialog.getByLabelText('Replacement PDF'), { target: { files: [replacement] } })
@@ -275,11 +295,7 @@ function startFileActions(failDelete = false) {
 }
 
 async function openSecondDelete() {
-  await screen.findByText('second.pdf')
-  const button = screen.getAllByRole('button', { name: 'Delete' })[1]
-  button.focus()
-  fireEvent.click(button)
-  return button
+  return chooseFileAction('second.pdf', 'Delete')
 }
 
 test('focuses the second file dialog and deletes the selected file', async () => {
@@ -310,4 +326,120 @@ test('shows delete errors inside the dialog', async () => {
   const dialog = await screen.findByRole('dialog', { name: 'delete second.pdf' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm delete' }))
   expect(await within(dialog).findByText('File not found')).toBeTruthy()
+})
+
+type Folder = components['schemas']['UploadFolder']
+type Entry = components['schemas']['FileEntry']
+
+function folder(overrides: Partial<Folder>): Folder {
+  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, ...overrides }
+}
+
+function startBrowse(folders: Folder[], files: Entry[] = []) {
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json(folders)
+    if (url === '/api/files') return Response.json(files)
+    throw new Error('Unexpected request ' + url)
+  }))
+  render(<App />)
+}
+
+test('orders recent folders by latest addition, then path with undated folders last', async () => {
+  startBrowse([
+    folder({ folder: 'Z' }),
+    folder({ folder: 'Archive', file_count: 0, last_added_at: null }),
+    folder({ folder: 'HR/Latest', last_added_at: '2026-12-03T00:00:00.000001+00:00' }),
+    folder({ folder: 'Older', last_added_at: '2026-12-03T00:00:00+00:00' }),
+    folder({ folder: 'HR' }),
+  ])
+  const cards = within(await screen.findByRole('list', { name: 'Recent folders' })).getAllByRole('button')
+  expect(cards.map(card => card.textContent)).toEqual([
+    'HR · Latest1 file · 3 Decmeera',
+    'Older1 file · 3 Decmeera',
+    'HR1 file · 2 Decmeera',
+    'Z1 file · 2 Decmeera',
+    'ArchiveEmptymeera',
+  ])
+  expect(cards[0].getAttribute('aria-pressed')).toBe('true')
+  const breadcrumb = within(screen.getByRole('navigation', { name: 'Breadcrumb' }))
+  fireEvent.click(breadcrumb.getByRole('link', { name: 'HR' }))
+  expect(screen.getByRole('heading', { name: 'Files in HR' })).toBeTruthy()
+  const tree = within(screen.getByRole('complementary', { name: 'Folders you can add to' }))
+  const child = tree.getByRole('button', { name: 'HR/Latest' })
+  fireEvent.click(child)
+  expect(child.getAttribute('aria-current')).toBe('true')
+  expect(screen.getByRole('heading', { name: 'Files in HR/Latest' })).toBeTruthy()
+})
+
+test.each([
+  [folder({ folder: 'Policies/Travel', file_count: 0, last_added_at: null, created: true, everyone: true }), 'slate', 'Policies · Travel', 'Everyone', 'Empty · new'],
+  [folder({ folder: 'Policies', everyone: true, personal_owner: 'rohan' }), 'amber', 'Policies', 'Everyone', '1 file · 2 Dec'],
+  [folder({ folder: 'HR/Payslips/Rohan', personal_owner: 'rohan', readers: ['meera', 'rohan', 'a', 'b'] }), 'navy', 'Payslips · Rohan', 'meera, rohan +2', '1 file · 2 Dec'],
+  [folder({ folder: 'HR', file_count: 2 }), 'teal', 'HR', 'meera', '2 files · 2 Dec'],
+] as const)('shows the %s folder card', async (entry, colour, title, readers, meta) => {
+  startBrowse([entry])
+  const card = within(within(await screen.findByRole('list', { name: 'Recent folders' })).getByRole('button'))
+  expect(card.getByText(title)).toBeTruthy()
+  expect(card.getByText(readers)).toBeTruthy()
+  expect(card.getByText(meta)).toBeTruthy()
+  expect(card.getByAltText('').getAttribute('src')).toMatch('folder-3d-' + colour + '.svg')
+})
+
+test('disables the scroll arrows at the ends', async () => {
+  startBrowse([folder({}), folder({ folder: 'Second' })])
+  const rail = await screen.findByRole('list', { name: 'Recent folders' })
+  Object.defineProperties(rail, { clientWidth: { value: 210 }, scrollWidth: { value: 420 } })
+  const left = screen.getByRole('button', { name: 'Scroll folders left' }) as HTMLButtonElement
+  const right = screen.getByRole('button', { name: 'Scroll folders right' }) as HTMLButtonElement
+  fireEvent.scroll(rail)
+  expect(left.disabled).toBe(true)
+  expect(right.disabled).toBe(false)
+  rail.scrollLeft = 210
+  fireEvent.scroll(rail)
+  expect(left.disabled).toBe(false)
+  expect(right.disabled).toBe(true)
+})
+
+test('toggles the file view and formats file details including missing values', async () => {
+  const first: Entry = { file_id: 1, folder: 'HR', name: 'first.pdf', size_bytes: 217088, added_at: '2026-12-02T00:00:00Z', added_by: 'meera', has_override: false, status: 'ready', reason: null }
+  startBrowse([folder({})], [
+    first,
+    { ...first, file_id: 2, name: 'second.pdf', size_bytes: 1468006 },
+    { ...first, file_id: 3, name: 'third.pdf', size_bytes: null, added_at: null, added_by: null, status: 'unreadable', reason: 'Empty PDF' },
+  ])
+  const list = await screen.findByRole('button', { name: 'List view' })
+  const row = within(await screen.findByRole('row', { name: /first.pdf/ }))
+  expect(list.getAttribute('aria-pressed')).toBe('true')
+  expect(row.getByText('212 KB')).toBeTruthy()
+  expect(row.getByText('2 Dec 2026')).toBeTruthy()
+  expect(row.getByText('meera')).toBeTruthy()
+  expect(screen.getByText('1.4 MB')).toBeTruthy()
+  const unreadable = within(screen.getByRole('row', { name: /third.pdf/ }))
+  expect(unreadable.getAllByText('—')).toHaveLength(3)
+  expect(unreadable.getByText('Unreadable')).toBeTruthy()
+  expect(unreadable.getByText('Empty PDF')).toBeTruthy()
+  const grid = screen.getByRole('button', { name: 'Grid view' })
+  fireEvent.click(grid)
+  expect(grid.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.getByText('212 KB · 2 Dec 2026 · meera')).toBeTruthy()
+  fireEvent.click(list)
+  expect(screen.getByRole('table')).toBeTruthy()
+})
+
+test('shows an empty folder and opens the existing upload form from it', async () => {
+  startBrowse([folder({}), folder({ folder: 'HR/Empty', readers: ['meera', 'rohan'], file_count: 0, last_added_at: null })])
+  fireEvent.click(await screen.findByRole('button', { name: 'All folders (2)' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'HR/Empty' }))
+  const heading = screen.getByRole('heading', { name: 'No files in HR/Empty yet' })
+  const empty = within(heading.parentElement!)
+  expect(empty.getByAltText('').getAttribute('src')).toMatch('folder-3d-slate.svg')
+  expect(empty.getByText('meera, rohan can read what you add here.')).toBeTruthy()
+  fireEvent.click(empty.getByRole('button', { name: 'Upload PDFs' }))
+  expect((screen.getByLabelText('Target folder') as HTMLSelectElement).value).toBe('HR/Empty')
+  fireEvent.click(screen.getByRole('button', { name: 'Back to files' }))
+  expect(screen.getByRole('heading', { name: 'No files in HR/Empty yet' })).toBeTruthy()
 })

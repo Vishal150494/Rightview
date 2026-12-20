@@ -10,9 +10,28 @@ from playwright.sync_api import expect
 from tests.e2e.helpers import SUMMARY, no_sideways_scroll, search_hits, search_names, unique, write_pdf
 
 
+def open_browse(page):
+    drawer = page.get_by_role("button", name="Open menu", exact=True)
+    if drawer.is_visible():
+        drawer.click()
+    page.get_by_role("link", name="Uploads").click()
+    expect(page.get_by_role("heading", name="Uploads", exact=True)).to_be_visible()
+
+
 def open_upload(page):
-    page.goto("/upload")
+    open_browse(page)
+    page.get_by_role("button", name="Upload PDFs", exact=True).first.click()
     expect(page.get_by_label("Target folder")).to_be_visible()
+
+
+def select_folder(page, folder):
+    page.get_by_role("button", name=re.compile(r"^All folders \(")).click()
+    page.get_by_role("menuitem", name=folder, exact=True).click()
+
+
+def browse_folder(page, folder):
+    page.get_by_role("button", name="Back to files").click()
+    select_folder(page, folder)
 
 
 def choose(page, folder, paths):
@@ -26,8 +45,17 @@ def save(page, expected_summary=SUMMARY):
 
 
 def file_row(page, name):
-    return (page.locator("main div.rounded-lg").filter(has_text=name)
-            .filter(has=page.get_by_role("button", name="Delete", exact=True)).last)
+    return page.get_by_role("row").filter(
+        has=page.get_by_role("button", name=f"Actions for {name}", exact=True)
+    )
+
+
+def file_action(page, name, action):
+    trigger = file_row(page, name).get_by_role("button", name=f"Actions for {name}", exact=True)
+    trigger.scroll_into_view_if_needed()
+    trigger.click()
+    page.get_by_role("menuitem", name=action, exact=True).click()
+    return trigger
 
 
 def upload_one(page, tmp_path, folder, name, sentence):
@@ -35,6 +63,7 @@ def upload_one(page, tmp_path, folder, name, sentence):
     open_upload(page)
     choose(page, folder, [path])
     save(page, "1 ready")
+    browse_folder(page, folder)
     expect(file_row(page, name)).to_contain_text("Ready")
     return path
 
@@ -62,6 +91,7 @@ def test_hr_upload_reaches_only_its_audience(login, tmp_path):
     choose(meera, "HR/Payslips/Rohan", [write_pdf(tmp_path, name, [sentence])])
     expect(meera.get_by_text("Who will see files in HR/Payslips/Rohan: meera, rohan")).to_be_visible()
     save(meera, "1 ready")
+    browse_folder(meera, "HR/Payslips/Rohan")
     expect(file_row(meera, name)).to_contain_text("Ready")
     assert name in search_names(meera, sentence)
     assert name in search_names(login("rohan"), sentence)
@@ -108,8 +138,10 @@ def test_folder_pick_keeps_structure_and_lists_non_pdfs(login, tmp_path):
     meera.locator("input[webkitdirectory]").set_input_files(str(tmp_path / folder))
     expect(meera.locator("main li").filter(has_text="notes.txt")).to_contain_text("Not a PDF, not uploaded")
     save(meera, "2 ready, 0 unreadable, 1 not uploaded")
-    expect(meera.get_by_role("heading", name=f"HR/{folder}", exact=True)).to_be_visible()
-    expect(meera.get_by_role("heading", name=f"HR/{folder}/sub", exact=True)).to_be_visible()
+    browse_folder(meera, f"HR/{folder}")
+    expect(meera.get_by_role("heading", name=f"Files in HR/{folder}", exact=True)).to_be_visible()
+    select_folder(meera, f"HR/{folder}/sub")
+    expect(meera.get_by_role("heading", name=f"Files in HR/{folder}/sub", exact=True)).to_be_visible()
     assert "b.pdf" in search_names(meera, b_sentence)
 
 
@@ -119,9 +151,7 @@ def test_delete_asks_on_screen_and_removes_from_search(login, tmp_path, width, h
     sentence = f"Old memo {unique('memo')}"
     meera = login("meera", width, height)
     upload_one(meera, tmp_path, "HR", name, sentence)
-    delete = file_row(meera, name).get_by_role("button", name="Delete", exact=True)
-    delete.scroll_into_view_if_needed()
-    delete.click()
+    delete = file_action(meera, name, "Delete")
     dialog = meera.get_by_role("dialog")
     expect(dialog).to_contain_text(f"Delete {name}?")
     # Focus moves into the dialog a moment after it opens (slow machines show this), so wait for it.
@@ -132,7 +162,7 @@ def test_delete_asks_on_screen_and_removes_from_search(login, tmp_path, width, h
     meera.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
     expect(delete).to_be_focused()
-    delete.click()
+    file_action(meera, name, "Delete")
     meera.get_by_role("button", name="Confirm delete").click()
     expect(file_row(meera, name)).to_have_count(0)
     assert name not in search_names(meera, sentence)
@@ -146,7 +176,7 @@ def test_move_shows_new_audience_and_search_follows(login, tmp_path):
     upload_one(meera, tmp_path, "HR", name, sentence)
     rohan = login("rohan")
     assert name not in search_names(rohan, sentence)
-    file_row(meera, name).get_by_role("button", name="Move", exact=True).click()
+    file_action(meera, name, "Move")
     dialog = meera.get_by_role("dialog")
     dialog.get_by_label("Target folder").select_option("HR/Payslips/Rohan")
     expect(dialog).to_contain_text("Who can see it: meera, rohan")
@@ -161,7 +191,7 @@ def test_replace_swaps_the_content(login, tmp_path):
     meera = login("meera")
     upload_one(meera, tmp_path, "HR", name, old)
     replacement = write_pdf(tmp_path / "new", name, [new])
-    file_row(meera, name).get_by_role("button", name="Replace", exact=True).click()
+    file_action(meera, name, "Replace")
     dialog = meera.get_by_role("dialog")
     dialog.get_by_label("Replacement PDF").set_input_files(str(replacement))
     expect(dialog).to_contain_text("Who can see it: meera")
@@ -173,6 +203,8 @@ def test_replace_swaps_the_content(login, tmp_path):
 
 def test_upload_page_fits_a_phone(login):
     meera = login("meera", 360, 740)
+    open_browse(meera)
+    assert no_sideways_scroll(meera)
     open_upload(meera)
     assert no_sideways_scroll(meera)
 
@@ -187,7 +219,7 @@ def test_replace_takes_the_new_name(login, tmp_path):
     clash = write_pdf(tmp_path / "clash", other_name, [new])
     renamed = write_pdf(tmp_path / "renamed", new_name, [new])
 
-    file_row(meera, old_name).get_by_role("button", name="Replace", exact=True).click()
+    file_action(meera, old_name, "Replace")
     dialog = meera.get_by_role("dialog")
     dialog.get_by_label("Replacement PDF").set_input_files(str(clash))
     expect(dialog).to_contain_text(f"New name: {other_name}")
@@ -208,8 +240,13 @@ def test_replace_takes_the_new_name(login, tmp_path):
 def test_same_file_can_be_picked_again_after_saving(login, tmp_path):
     name = unique("again") + ".pdf"
     meera = login("meera")
-    path = upload_one(meera, tmp_path, "HR", name, f"Picked twice {unique('p')}")
+    path = write_pdf(tmp_path, name, [f"Picked twice {unique('p')}"])
+    open_upload(meera)
+    choose(meera, "HR", [path])
+    save(meera, "1 ready")
     meera.get_by_label("Choose files").set_input_files([str(path)])
     save_button = meera.get_by_role("button", name="Save", exact=True)
     expect(save_button).to_be_enabled()
     expect(meera.locator("main li").filter(has_text=name)).to_contain_text("Waiting")
+    browse_folder(meera, "HR")
+    expect(file_row(meera, name)).to_contain_text("Ready")

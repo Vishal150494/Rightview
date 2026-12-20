@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError, sessionKey, upload, type Identity } from './api/client'
 import { Dialog } from '@base-ui/react/dialog'
+import { ArrowLeft } from 'lucide-react'
+import { UploadBrowse, type FileAction } from './UploadBrowse'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
@@ -15,14 +17,25 @@ type Audience = components['schemas']['UploadAudience']
 type Row = { file: File, folder: string, state: string, existing?: number }
 const detail = (error: unknown) => error instanceof ApiError ? error.detail : 'Request failed'
 const join = (base: string, extra: string) => [base, extra.replace(/^\/+|\/+$/g, '')].filter(Boolean).join('/')
-const names = (audience: Audience) => audience.everyone ? 'Everyone in the company' : audience.readers.join(', ') || 'Nobody'
+const names = (audience: Pick<Audience, 'everyone' | 'readers'>) => audience.everyone ? 'Everyone in the company' : audience.readers.join(', ') || 'Nobody'
 
 export default function Upload({ folders }: { folders: Folder[] }) {
   const cache = useQueryClient()
   const username = cache.getQueryData<Identity>(sessionKey)?.username
   const files = useQuery({ queryKey: ['files', username], queryFn: async () => await api(cache, '/api/files') as Entry[], retry: false })
   const options = useMemo(() => [...new Set([...folders.map(x => x.folder), ...(files.data ?? []).map(x => x.folder)])].sort(), [folders, files.data])
-  const [target, setTarget] = useState(folders[0].folder)
+  const recent = useMemo(() => [...folders].sort((a, b) => {
+    const first = a.last_added_at ?? ''
+    const second = b.last_added_at ?? ''
+    // The API sends UTC ISO timestamps, including fractional seconds when present.
+    if (first !== second) return first < second ? 1 : -1
+    return a.folder.localeCompare(b.folder)
+  }), [folders])
+  const [selected, setSelected] = useState('')
+  const folder = recent.find(item => item.folder === selected) ?? recent[0]
+  const [view, setView] = useState<'list' | 'grid'>('list')
+  const [showForm, setShowForm] = useState(false)
+  const [target, setTarget] = useState(folder.folder)
   const [sub, setSub] = useState('')
   const [queue, setQueue] = useState<Row[]>([])
   const [audiences, setAudiences] = useState<Record<string, Audience>>({})
@@ -36,14 +49,17 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const actionTrigger = useRef<HTMLElement>(null)
   const [actionError, setActionError] = useState('')
   const [error, setError] = useState('')
-  const [action, setAction] = useState<{ kind: 'replace' | 'move' | 'delete', file: Entry } | null>(null)
+  const [action, setAction] = useState<{ kind: FileAction, file: Entry } | null>(null)
   const [replacement, setReplacement] = useState<File | null>(null)
   const [destination, setDestination] = useState('')
   const [moveSub, setMoveSub] = useState('')
   const [actionAudience, setActionAudience] = useState<Audience | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const directorySupported = 'webkitdirectory' in document.createElement('input')
-  const refresh = () => cache.invalidateQueries({ queryKey: ['files'] })
+  const refresh = () => Promise.all([
+    cache.invalidateQueries({ queryKey: ['files'] }),
+    cache.invalidateQueries({ queryKey: ['upload', 'folders'] }),
+  ])
   const paths = useMemo(() => [...new Set(queue.filter(row => row.state === 'Waiting').map(row => row.folder))], [queue])
   useEffect(() => {
     let active = true
@@ -106,12 +122,14 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       await refresh(); setAction(null); setReplacement(null)
     } catch (e) { setActionError(detail(e)) }
   }
-  function open(kind: 'replace' | 'move' | 'delete', file: Entry, trigger: HTMLElement) { actionTrigger.current = trigger; setAction({ kind, file }); setDestination(options.find(x => x !== file.folder) ?? ''); setMoveSub(''); setReplacement(null); setActionError('') }
+  function open(kind: FileAction, file: Entry, trigger: HTMLElement) { actionTrigger.current = trigger; setAction({ kind, file }); setDestination(options.find(x => x !== file.folder) ?? ''); setMoveSub(''); setReplacement(null); setActionError('') }
   const ready = queue.filter(x => x.state === 'Ready').length
   const unreadable = queue.filter(x => x.state.startsWith('Saved but unreadable')).length
   const selectStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base md:text-sm'
   return <section className="min-w-0 space-y-4">
     {error && <Alert variant="destructive" className="min-w-0 [overflow-wrap:anywhere]"><AlertDescription>{error}</AlertDescription></Alert>}
+    {showForm ? <>
+    <Button variant="outline" onClick={() => setShowForm(false)}><ArrowLeft aria-hidden="true" /> Back to files</Button>
     <Card className="min-w-0"><CardHeader><CardTitle><h1 className="text-2xl font-semibold">Upload files</h1></CardTitle></CardHeader>
       <CardContent className="min-w-0 space-y-4">
         <div className="grid min-w-0 gap-4 sm:grid-cols-2">
@@ -135,11 +153,21 @@ export default function Upload({ folders }: { folders: Folder[] }) {
         {!running && queue.length > 0 && (finished || !queue.some(row => row.state === 'Waiting')) && <p>{ready} ready, {unreadable} unreadable, {queue.length - ready - unreadable} not uploaded</p>}
       </CardContent>
     </Card>
-    <Card className="min-w-0"><CardHeader><CardTitle><h2 className="text-xl font-semibold">My files</h2></CardTitle></CardHeader><CardContent className="min-w-0 space-y-4">
-      {options.map(folder => { const rows = (files.data ?? []).filter(x => x.folder === folder); return rows.length ? <div key={folder} className="min-w-0 space-y-2"><h3 className="min-w-0 font-semibold [overflow-wrap:anywhere]">{folder}</h3>{rows.map(file => <div key={file.file_id} className={`min-w-0 space-y-2 rounded-lg border p-3 [overflow-wrap:anywhere] ${file.status !== 'ready' ? 'border-red-500' : ''}`}>
-        <div className="min-w-0"><p className="font-medium">{file.name}</p><p className="text-sm">{file.status === 'ready' ? 'Ready' : file.status === 'pending' ? 'Still processing' : file.status === 'unreadable' ? `Unreadable: ${file.reason}` : file.status === 'missing' ? 'Missing from the store. Replace it to restore it.' : 'Changed outside Rightview. Replace it to restore it.'}</p>{file.has_override && <span className="inline-block rounded bg-neutral-100 px-2 py-1 text-xs text-muted-foreground">Access set by admin</span>}</div>
-        <div className="flex flex-wrap gap-2">{(['replace', 'move', 'delete'] as const).map(kind => <Button variant={kind === 'delete' ? 'destructive' : 'outline'} className="min-h-11" key={kind} onClick={e => open(kind, file, e.currentTarget)}>{kind[0].toUpperCase() + kind.slice(1)}</Button>)}</div>
-      </div>)}</div> : null })}
+    </> : <UploadBrowse
+      folders={recent}
+      folder={folder}
+      files={files.data?.filter(file => file.folder === folder.folder) ?? []}
+      loading={files.isPending}
+      readers={names(folder)}
+      selectFolder={setSelected}
+      view={view}
+      setView={setView}
+      openAction={open}
+      openUpload={() => {
+        if (!queue.length) setTarget(folder.folder)
+        setShowForm(true)
+      }}
+    />}
       <Dialog.Root open={!!action} onOpenChange={open => { if (!open) setAction(null) }}>
       {action && <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" /><Dialog.Popup aria-label={`${action.kind} ${action.file.name}`} finalFocus={actionTrigger} initialFocus className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg min-w-0 -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-y-auto rounded-lg border bg-card p-4 shadow-lg [overflow-wrap:anywhere]"><Dialog.Title className="font-semibold">{action.kind} {action.file.name}</Dialog.Title>
         {actionError && <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert>}
@@ -155,6 +183,5 @@ export default function Upload({ folders }: { folders: Folder[] }) {
         <div className="flex flex-wrap gap-2"><Button variant={action.kind === 'delete' ? 'destructive' : 'default'} className="min-h-11" disabled={action.kind !== 'delete' && (!actionAudience || !actionAudience.can_add || (action.kind === 'replace' && !replacement) || (action.kind === 'move' && actionAudience.everyone && !confirmed))} onClick={perform}>Confirm {action.kind}</Button><Dialog.Close render={<Button variant="outline" className="min-h-11" />}>Cancel</Dialog.Close></div>
       </Dialog.Popup></Dialog.Portal>}
       </Dialog.Root>
-    </CardContent></Card>
   </section>
 }
