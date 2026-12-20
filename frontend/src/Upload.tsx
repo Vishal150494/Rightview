@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError, sessionKey, upload, type Identity } from './api/client'
 import { Dialog } from '@base-ui/react/dialog'
-import { ArrowLeft, Check, FileText, Globe, Info, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react'
+import { ArrowLeft, Check, FileText, Globe, Info, TriangleAlert, RotateCw, Upload as UploadIcon, X } from 'lucide-react'
 import amberFolder from './assets/illustrations/folder-3d-amber.svg?no-inline'
 import navyFolder from './assets/illustrations/folder-3d-navy.svg?no-inline'
 import slateFolder from './assets/illustrations/folder-3d-slate.svg?no-inline'
@@ -21,6 +21,25 @@ type Row = { file: File, folder: string, state: string, existing?: number }
 const detail = (error: unknown) => error instanceof ApiError ? error.detail : 'Request failed'
 const join = (base: string, extra: string) => [base, extra.replace(/^\/+|\/+$/g, '')].filter(Boolean).join('/')
 const names = (audience: Pick<Audience, 'everyone' | 'readers'>) => audience.everyone ? 'Everyone in the company' : audience.readers.join(', ') || 'Nobody'
+
+export function UploadLoading() {
+  const block = 'rounded-lg bg-muted motion-safe:animate-pulse'
+  return <div role="status" aria-label="Loading folders" className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+    <span className="sr-only">Loading folders</span>
+    <div data-skeleton className={block + ' h-56'} />
+    <div className="min-w-0 space-y-4">
+      <div className="flex gap-3"><div data-skeleton className={block + ' h-36 w-32'} /><div data-skeleton className={block + ' h-36 w-32'} /></div>
+      {[0, 1, 2].map(row => <div key={row} data-skeleton className={block + ' h-14 w-full'} />)}
+    </div>
+  </div>
+}
+
+export function UploadLoadError({ retry }: { retry: () => void }) {
+  return <Alert variant="destructive" className="space-y-2">
+    <AlertDescription>Couldn't load your files. Check that Rightview is running, then try again.</AlertDescription>
+    <Button variant="outline" onClick={retry}><RotateCw aria-hidden="true" /> Try again</Button>
+  </Alert>
+}
 
 export default function Upload({ folders }: { folders: Folder[] }) {
   const cache = useQueryClient()
@@ -126,6 +145,8 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const targetFolder = folders.find(item => item.folder === target)
   const folderImage = !targetFolder?.file_count ? slateFolder : targetFolder.everyone ? amberFolder : targetFolder.personal_owner ? navyFolder : tealFolder
   const selectStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base md:text-sm'
+  if (files.isPending) return <UploadLoading />
+  if (files.isError) return <UploadLoadError retry={() => { void files.refetch() }} />
   return <section className="min-w-0 space-y-4">
     {error && <Alert variant="destructive" className="min-w-0 [overflow-wrap:anywhere]"><AlertDescription>{error}</AlertDescription></Alert>}
     {showForm ? <>
@@ -193,7 +214,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       }}
     />}
       <Dialog.Root open={!!action} onOpenChange={open => { if (!open) setAction(null) }}>
-      {action && <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" /><Dialog.Popup aria-label={`${action.kind} ${action.file.name}`} finalFocus={actionTrigger} initialFocus className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg min-w-0 -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-y-auto rounded-lg border bg-card p-4 shadow-lg [overflow-wrap:anywhere]"><Dialog.Title className="font-semibold">{action.kind} {action.file.name}</Dialog.Title>
+      {action && <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" /><Dialog.Popup aria-label={`${action.kind} ${action.file.name}`} finalFocus={actionTrigger} initialFocus className="fixed bottom-3 left-1/2 z-50 max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-lg min-w-0 -translate-x-1/2 md:bottom-auto md:top-1/2 md:-translate-y-1/2 space-y-3 overflow-y-auto rounded-lg border bg-card p-4 shadow-lg [overflow-wrap:anywhere]"><Dialog.Title className="font-semibold">{action.kind} {action.file.name}</Dialog.Title>
         {actionError && <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert>}
         {action.kind === 'replace' && <Input aria-label="Replacement PDF" type="file" accept=".pdf" className="h-11" onChange={e => {
           setReplacement(e.currentTarget.files?.[0] ?? null)

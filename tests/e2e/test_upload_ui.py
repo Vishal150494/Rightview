@@ -45,7 +45,7 @@ def save(page, expected_summary=SUMMARY):
 
 
 def file_row(page, name):
-    return page.get_by_role("row").filter(
+    return page.get_by_role("row").or_(page.get_by_role("listitem")).filter(
         has=page.get_by_role("button", name=f"Actions for {name}", exact=True)
     )
 
@@ -204,6 +204,10 @@ def test_replace_swaps_the_content(login, tmp_path):
 def test_upload_page_fits_a_phone(login):
     meera = login("meera", 360, 740)
     open_browse(meera)
+    assert no_sideways_scroll(meera)
+    meera.get_by_role("button", name="Grid view").click()
+    assert no_sideways_scroll(meera)
+    meera.get_by_role("button", name="List view").click()
     assert no_sideways_scroll(meera)
     select_folder(meera, "HR")
     meera.get_by_role("button", name="Upload PDFs", exact=True).first.click()

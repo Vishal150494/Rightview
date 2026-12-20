@@ -535,3 +535,36 @@ test('drops files into the selected folder like the file picker', async () => {
   expect((call![1].body as FormData).get('folder')).toBe('HR/Team')
   expect(((call![1].body as FormData).get('file') as File).name).toBe(file.name)
 })
+
+
+test.each(['/api/upload/folders', '/api/files'])('shows loading skeletons while %s loads', async pending => {
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === pending) return new Promise<Response>(() => {})
+    if (url === '/api/upload/folders') return Response.json([folder({})])
+    if (url === '/api/files') return Response.json([])
+    throw new Error(url)
+  }))
+  render(<App />)
+  const status = await screen.findByRole('status', { name: 'Loading folders' })
+  expect(status.querySelectorAll('[data-skeleton]').length).toBeGreaterThanOrEqual(6)
+})
+
+test.each(['/api/upload/folders', '/api/files'])('retries a failed %s load', async failed => {
+  history.replaceState(null, '', '/upload')
+  let attempts = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === failed && attempts++ === 0) return Response.json({ detail: 'Unavailable' }, { status: 503 })
+    if (url === '/api/upload/folders') return Response.json([folder({})])
+    if (url === '/api/files') return Response.json([])
+    throw new Error(url)
+  }))
+  render(<App />)
+  expect(await screen.findByText("Couldn't load your files. Check that Rightview is running, then try again.")).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByRole('heading', { name: 'Files in HR' })).toBeTruthy()
+})

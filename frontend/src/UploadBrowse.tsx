@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileText, Folder, FolderOpen,
   Eye, Globe, Grid2X2, List, Lock, Plus, Search, Upload, Users,
@@ -199,6 +200,12 @@ function FileActions({ file, open }: { file: Entry, open: OpenAction }) {
 }
 
 function FileList({ files, view, open, search = false }: { files: Entry[], view: View, open: OpenAction, search?: boolean }) {
+  const [mobile, setMobile] = useState(() => window.innerWidth < 768)
+  useEffect(() => {
+    const resize = () => setMobile(window.innerWidth < 768)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
   if (view === 'grid') return <ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
     {files.map(file => <li key={file.file_id} className={card + ' flex flex-col gap-2 p-3' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
       <div className="grid h-[92px] place-items-center rounded-lg bg-muted"><FileText aria-hidden="true" className="size-10 text-primary" /></div>
@@ -208,6 +215,18 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
       <div className="mt-auto flex items-center justify-between gap-2">
         <FileStatus status={file.status} />{file.view_only ? <span className={pill + " bg-secondary text-secondary-foreground"}><Eye className="size-3" />View only</span> : <FileActions file={file} open={open} />}
       </div>
+    </li>)}
+  </ul>
+
+  if (mobile) return <ul className="min-w-0">
+    {files.map(file => <li key={file.file_id} className={'flex min-w-0 items-start gap-2 border-b py-3 last:border-b-0' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
+      <div className="min-w-0 flex-1 space-y-1">
+        <FileName file={file} />
+        {search && <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>}
+        <p className="text-sm text-subtle-foreground [overflow-wrap:anywhere]">{sizeLabel(file.size_bytes)} · {file.added_at ? fullDate.format(new Date(file.added_at)) : '—'} · {file.added_by ?? '—'}</p>
+        <FileStatus status={file.status} />
+      </div>
+      {file.view_only ? <span className={pill + ' bg-secondary text-secondary-foreground'}><Eye className="size-3" />View only</span> : <FileActions file={file} open={open} />}
     </li>)}
   </ul>
 
@@ -291,7 +310,12 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
   for (const file of results) groups.set(file.folder, (groups.get(file.folder) ?? 0) + 1)
   const path = folder.folder.split('/')
   const uploadButton = <Button onClick={openUpload}><Upload aria-hidden="true" /> Upload PDFs</Button>
+  const mobileActions = document.getElementById('upload-mobile-actions')
+  function openNewFolder() {
+    setParent(folder.folder); setFolderName(''); setFolderError(''); setNewFolder(true)
+  }
   return <>
+    {mobileActions && createPortal(<Button variant="ghost" size="icon" aria-label="New folder" onClick={openNewFolder}><Plus aria-hidden="true" /></Button>, mobileActions)}
     <header className="space-y-3">
       <div>
         <h1 className="text-2xl font-semibold">Uploads</h1>
@@ -307,11 +331,11 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
           <Button variant={view === 'grid' ? 'secondary' : 'outline'} size="icon" aria-label="Grid view" aria-pressed={view === 'grid'} onClick={() => setView('grid')}><Grid2X2 aria-hidden="true" /></Button>
           <Button variant={view === 'list' ? 'secondary' : 'outline'} size="icon" aria-label="List view" aria-pressed={view === 'list'} onClick={() => setView('list')}><List aria-hidden="true" /></Button>
         </div>
-        <Button variant="outline" onClick={() => { setParent(folder.folder); setFolderName(''); setFolderError(''); setNewFolder(true) }}><Plus aria-hidden="true" /> New folder</Button>
-        {uploadButton}
+        <div className="hidden md:block"><Button variant="outline" onClick={openNewFolder}><Plus aria-hidden="true" /> New folder</Button></div>
+        <div className="hidden md:block">{uploadButton}</div>
       </div>
     </header>
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 pb-20 md:pb-0 lg:grid-cols-[260px_minmax(0,1fr)]">
       <FolderTree folders={[...folders].sort((a, b) => a.folder.localeCompare(b.folder))} selected={folder.folder} select={selectFolder} />
       <div className="min-w-0 space-y-3">
         {active ? <div className="space-y-3">
@@ -355,16 +379,17 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
               <img src={slateFolder} alt="" className="mx-auto h-20 w-24 object-contain" />
               <h3 className="font-semibold">No files in <span className="font-mono">{folder.folder}</span> yet</h3>
               <p className="text-sm text-subtle-foreground">{readers} can read what you add here.</p>
-              {uploadButton}
+              <div className="hidden md:block">{uploadButton}</div>
             </div>}
         </section>
         </>}
       </div>
     </div>
+    <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background p-3 md:hidden"><Button className="w-full" onClick={openUpload}><Upload aria-hidden="true" /> Upload PDFs</Button></div>
     <Dialog.Root open={newFolder} onOpenChange={setNewFolder}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-y-auto rounded-[14px] border bg-card p-4 shadow-card [overflow-wrap:anywhere]">
+        <Dialog.Popup className="fixed bottom-3 left-1/2 z-50 max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 md:bottom-auto md:top-1/2 md:-translate-y-1/2 space-y-3 overflow-y-auto rounded-[14px] border bg-card p-4 shadow-card [overflow-wrap:anywhere]">
           <Dialog.Title className="font-semibold">New folder</Dialog.Title>
           <div className="space-y-2"><Label htmlFor="folder-parent">Inside</Label><select id="folder-parent" className="h-11 w-full rounded-lg border border-input bg-transparent px-2.5" value={parent} onChange={event => setParent(event.target.value)}>{folders.map(item => <option key={item.folder}>{item.folder}</option>)}</select></div>
           <div className="space-y-2"><Label htmlFor="folder-name">Folder name</Label><Input id="folder-name" required className="h-11" value={folderName} onChange={event => setFolderName(event.target.value)} /></div>

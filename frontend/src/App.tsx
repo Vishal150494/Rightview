@@ -8,7 +8,7 @@ import LeakReport from './LeakReport'
 import Users from './Users'
 import Chat from './Chat'
 import Login from './Login'
-import Upload from './Upload'
+import Upload, { UploadLoading, UploadLoadError } from './Upload'
 import { Dialog } from '@base-ui/react/dialog'
 import { KeyRound, LogOut, Menu, MessageSquare, Moon, PanelLeft, ScrollText, ShieldCheck, Sun, Upload as UploadIcon, Users as UsersIcon, X } from 'lucide-react'
 import mark from './assets/brand/rightview-mark.svg?no-inline'
@@ -78,7 +78,7 @@ function Layout({ username, roles, admin, canUpload }: { username: string, roles
     {!narrow && <aside className="shrink-0">{rail(false)}</aside>}
     <div className="min-w-0 flex-1">
       {narrow && <Dialog.Root open={open} onOpenChange={setOpen}>
-        <div className="flex h-14 items-center gap-2 border-b px-2"><Dialog.Trigger aria-label="Open menu" aria-expanded={open} className="grid size-11 place-items-center"><Menu {...iconProps} /></Dialog.Trigger><img src={mark} alt="" className="size-8" /><span className="font-semibold">{title}</span></div>
+        <div className="flex h-14 items-center gap-2 border-b px-2"><Dialog.Trigger aria-label="Open menu" aria-expanded={open} className="grid size-11 place-items-center"><Menu {...iconProps} /></Dialog.Trigger><img src={mark} alt="" className="size-8" /><span className="font-semibold">{title}</span><div id="upload-mobile-actions" className="ml-auto" /></div>
         <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" /><Dialog.Popup className="fixed inset-y-0 left-0 z-50 outline-none"><Dialog.Title className="sr-only">Navigation</Dialog.Title>{rail(true)}</Dialog.Popup></Dialog.Portal>
       </Dialog.Root>}
       <main className={`mx-auto w-full min-w-0 px-4 py-4 md:px-8 md:py-7 ${location.pathname === '/' ? 'max-w-[760px]' : 'max-w-[1200px]'}`}><Outlet /></main>
@@ -114,7 +114,7 @@ function SessionRoutes() {
       <Route path="/login" element={identity ? <Navigate to={home} replace /> : <Login />} />
       <Route element={identity ? <Layout username={identity.username} roles={identity.roles} admin={admin} canUpload={!!folders.data?.length} /> : <Navigate to="/login" replace />}>
         <Route index element={admin ? <Navigate to="/admin" replace /> : <Chat />} />
-        <Route path="upload" element={admin ? <Navigate to="/admin" replace /> : folders.isPending ? <p>Loading…</p> : folders.data?.length ? <Upload folders={folders.data} /> : notFound} />
+        <Route path="upload" element={admin ? <Navigate to="/admin" replace /> : folders.isPending ? <UploadLoading /> : folders.isError ? <UploadLoadError retry={() => { void folders.refetch() }} /> : folders.data?.length ? <Upload folders={folders.data} /> : notFound} />
         {admin && <Route path="admin" element={<Access />} />}
         {admin && <Route path="admin/users" element={<Users />} />}
         {admin && <Route path="admin/audit" element={<Audit />} />}
