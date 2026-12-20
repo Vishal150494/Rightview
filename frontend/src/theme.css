@@ -1,0 +1,95 @@
+/* Rightview tokens (Sprint 8b, D75). Light is :root (the default); dark is .dark on <html>.
+   Names follow shadcn; the extra ones need matching --color-* entries in @theme inline. */
+:root {
+  --background: #F4F6F9;
+  --foreground: #0F1E33;
+  --card: #FFFFFF;
+  --card-foreground: #0F1E33;
+  --popover: #FFFFFF;
+  --popover-foreground: #0F1E33;
+  --muted: #EEF2F6;
+  --muted-foreground: #4A5568;
+  --subtle-foreground: #5A6578;
+  --primary: #0B6E6E;
+  --primary-hover: #084F4F;
+  --primary-foreground: #FFFFFF;
+  --secondary: #E6F1F0;
+  --secondary-foreground: #084F4F;
+  --accent: #F39A1E;
+  --accent-foreground: #0F1E33;
+  --warning-soft: #FEF1DD;
+  --warning-foreground: #8A4B06;
+  --destructive: #B42318;
+  --destructive-soft: #FDECEA;
+  --success: #157347;
+  --success-soft: #E4F3EA;
+  --info: #1B5FBF;
+  --border: #DCE2EA;
+  --input: #8A96A8;
+  --ring: #0B6E6E;
+  --sidebar: #0F1E33;
+  --sidebar-foreground: #E3E9F0;
+  --sidebar-muted: #A9B7CA;
+  --sidebar-accent: #1C2E4A;
+  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-primary: #7FD1C7;
+  --sidebar-primary-foreground: #0F1E33;
+  --sidebar-border: #1C2E4A;
+  --sidebar-ring: #7FD1C7;
+  --brand-navy: #0F1E33;
+  --brand-sky: #2F80ED;
+  --chart-1: #0B6E6E;
+  --chart-2: #1B5FBF;
+  --chart-3: #F39A1E;
+  --chart-4: #5A6578;
+  --chart-5: #B42318;
+  --radius: 0.625rem;
+}
+
+.dark {
+  --background: #0A1424;
+  --foreground: #E7ECF3;
+  --card: #111E33;
+  --card-foreground: #E7ECF3;
+  --popover: #172742;
+  --popover-foreground: #E7ECF3;
+  --muted: #0D1829;
+  --muted-foreground: #A6B3C6;
+  --subtle-foreground: #8C9AB0;
+  --primary: #5CC8BC;
+  --primary-hover: #7FD6CC;
+  --primary-foreground: #05302C;
+  --secondary: #123B3D;
+  --secondary-foreground: #9FE3DA;
+  --accent: #F5B547;
+  --accent-foreground: #0A1424;
+  --warning-soft: #2E2412;
+  --warning-foreground: #F5B547;
+  --destructive: #F97066;
+  --destructive-soft: #3A1A1A;
+  --success: #4FD18B;
+  --success-soft: #12301F;
+  --info: #8FC0FF;
+  --border: #22324D;
+  --input: #5E7393;
+  --ring: #5CC8BC;
+  --sidebar: #070F1C;
+  --sidebar-foreground: #E3E9F0;
+  --sidebar-muted: #93A3BA;
+  --sidebar-accent: #16243B;
+  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-primary: #7FD1C7;
+  --sidebar-primary-foreground: #0F1E33;
+  --sidebar-border: #16243B;
+  --sidebar-ring: #7FD1C7;
+  --brand-navy: #0F1E33;
+  --brand-sky: #5AA2FF;
+  --chart-1: #5CC8BC;
+  --chart-2: #8FC0FF;
+  --chart-3: #F5B547;
+  --chart-4: #8C9AB0;
+  --chart-5: #F97066;
+}
+
+:root { --shadow-card: 0 1px 2px rgba(15, 30, 51, 0.06); --shadow-raised: 0 8px 24px rgba(15, 30, 51, 0.12); }
+.dark { --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4); --shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.5); }
