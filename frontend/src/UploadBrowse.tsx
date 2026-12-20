@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileText, Folder, FolderOpen,
-  Globe, Grid2X2, List, Lock, Upload, Users,
+  Eye, Globe, Grid2X2, List, Lock, Plus, Search, Upload, Users,
 } from 'lucide-react'
 import { Menu } from '@base-ui/react/menu'
+import { Dialog } from '@base-ui/react/dialog'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, ApiError, sessionKey, type Identity } from './api/client'
+import { Input } from './components/ui/input'
+import { Label } from './components/ui/label'
 import type { components } from './api/schema'
 import { Button } from './components/ui/button'
 import amberFolder from './assets/illustrations/folder-3d-amber.svg?no-inline'
@@ -12,7 +17,7 @@ import slateFolder from './assets/illustrations/folder-3d-slate.svg?no-inline'
 import tealFolder from './assets/illustrations/folder-3d-teal.svg?no-inline'
 
 type UploadFolder = components['schemas']['UploadFolder']
-type Entry = components['schemas']['FileEntry']
+type Entry = components['schemas']['FileEntry'] & { view_only?: boolean }
 export type FileAction = 'replace' | 'move' | 'delete'
 type View = 'list' | 'grid'
 
@@ -193,7 +198,7 @@ function FileActions({ file, open }: { file: Entry, open: OpenAction }) {
   </Menu.Root>
 }
 
-function FileList({ files, view, open }: { files: Entry[], view: View, open: OpenAction }) {
+function FileList({ files, view, open, search = false }: { files: Entry[], view: View, open: OpenAction, search?: boolean }) {
   if (view === 'grid') return <ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
     {files.map(file => <li key={file.file_id} className={card + ' flex flex-col gap-2 p-3' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
       <div className="grid h-[92px] place-items-center rounded-lg bg-muted"><FileText aria-hidden="true" className="size-10 text-primary" /></div>
@@ -201,7 +206,7 @@ function FileList({ files, view, open }: { files: Entry[], view: View, open: Ope
       <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>
       <p className="text-sm text-subtle-foreground [overflow-wrap:anywhere]">{sizeLabel(file.size_bytes)} · {file.added_at ? fullDate.format(new Date(file.added_at)) : '—'} · {file.added_by ?? '—'}</p>
       <div className="mt-auto flex items-center justify-between gap-2">
-        <FileStatus status={file.status} /><FileActions file={file} open={open} />
+        <FileStatus status={file.status} />{file.view_only ? <span className={pill + " bg-secondary text-secondary-foreground"}><Eye className="size-3" />View only</span> : <FileActions file={file} open={open} />}
       </div>
     </li>)}
   </ul>
@@ -220,12 +225,12 @@ function FileList({ files, view, open }: { files: Entry[], view: View, open: Ope
       </thead>
       <tbody>
         {files.map(file => <tr key={file.file_id} className={'border-b last:border-b-0' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
-          <td className="p-2"><div className="flex items-start gap-2"><FileText aria-hidden="true" className="size-5 shrink-0 text-primary" /><FileName file={file} /></div></td>
+          <td className="p-2"><div className="flex items-start gap-2"><FileText aria-hidden="true" className="size-5 shrink-0 text-primary" /><div><FileName file={file} />{search && <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>}</div></div></td>
           <td className="whitespace-nowrap p-2 text-right">{sizeLabel(file.size_bytes)}</td>
           <td className="whitespace-nowrap p-2">{file.added_at ? fullDate.format(new Date(file.added_at)) : '—'}</td>
           <td className="p-2 [overflow-wrap:anywhere]">{file.added_by ?? '—'}</td>
           <td className="p-2"><FileStatus status={file.status} /></td>
-          <td><FileActions file={file} open={open} /></td>
+          <td>{file.view_only ? <span className={pill + " bg-secondary text-secondary-foreground"}><Eye className="size-3" />View only</span> : <FileActions file={file} open={open} />}</td>
         </tr>)}
       </tbody>
     </table>
@@ -236,6 +241,54 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
   folders: UploadFolder[], folder: UploadFolder, files: Entry[], loading: boolean, readers: string,
   selectFolder: (folder: string) => void, view: View, setView: (view: View) => void, openAction: OpenAction, openUpload: () => void,
 }) {
+  const cache = useQueryClient()
+  const username = cache.getQueryData<Identity>(sessionKey)?.username
+  const [searchText, setSearchText] = useState('')
+  const [query, setQuery] = useState('')
+  const [newFolder, setNewFolder] = useState(false)
+  const [parent, setParent] = useState(folder.folder)
+  const [folderName, setFolderName] = useState('')
+  const [folderError, setFolderError] = useState('')
+  const [creating, setCreating] = useState(false)
+  const candidate = parent + '/' + folderName.trim()
+  const validName = !!folderName.trim() && !folderName.includes('/')
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(searchText.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [searchText])
+  const active = searchText.trim().length >= 2
+  const search = useQuery({
+    queryKey: ['files', 'search', username, query],
+    queryFn: () => api(cache, '/api/files/search', 'GET', { q: query }),
+    enabled: active && query.length >= 2 && query === searchText.trim(),
+    retry: false,
+  })
+  const audience = useQuery({
+    queryKey: ['folder-audience', username, candidate],
+    queryFn: () => api(cache, '/api/upload/audience', 'GET', { folder: candidate }),
+    enabled: newFolder && validName,
+    retry: false,
+  })
+  async function createFolder() {
+    if (!validName || creating) return
+    setCreating(true)
+    setFolderError('')
+    try {
+      await api(cache, '/api/folders', 'POST', { folder: candidate })
+      await cache.invalidateQueries({ queryKey: ['upload', 'folders'] })
+      selectFolder(candidate)
+      setSearchText('')
+      setQuery('')
+      setNewFolder(false)
+    } catch (error) {
+      setFolderError(error instanceof ApiError ? error.detail : 'Request failed')
+    } finally {
+      setCreating(false)
+    }
+  }
+  const results = query === searchText.trim() ? search.data ?? [] : []
+  const groups = new Map<string, number>()
+  for (const file of results) groups.set(file.folder, (groups.get(file.folder) ?? 0) + 1)
   const path = folder.folder.split('/')
   const uploadButton = <Button onClick={openUpload}><Upload aria-hidden="true" /> Upload PDFs</Button>
   return <>
@@ -245,16 +298,36 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
         <p className="text-sm text-subtle-foreground">Folders you can add to. Your admin decides who can read each folder.</p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Label htmlFor="search-files" className="sr-only">Search files</Label>
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-5 text-subtle-foreground" />
+          <Input id="search-files" className="h-11 pl-10" placeholder="Search files you can read" value={searchText} onChange={event => setSearchText(event.target.value)} />
+        </div>
         <div role="group" aria-label="View" className="flex gap-1">
           <Button variant={view === 'grid' ? 'secondary' : 'outline'} size="icon" aria-label="Grid view" aria-pressed={view === 'grid'} onClick={() => setView('grid')}><Grid2X2 aria-hidden="true" /></Button>
           <Button variant={view === 'list' ? 'secondary' : 'outline'} size="icon" aria-label="List view" aria-pressed={view === 'list'} onClick={() => setView('list')}><List aria-hidden="true" /></Button>
         </div>
+        <Button variant="outline" onClick={() => { setParent(folder.folder); setFolderName(''); setFolderError(''); setNewFolder(true) }}><Plus aria-hidden="true" /> New folder</Button>
         {uploadButton}
       </div>
     </header>
     <div className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
       <FolderTree folders={[...folders].sort((a, b) => a.folder.localeCompare(b.folder))} selected={folder.folder} select={selectFolder} />
       <div className="min-w-0 space-y-3">
+        {active ? <div className="space-y-3">
+          {query !== searchText.trim() || search.isPending ? <p role="status">Searching…</p>
+            : search.isError ? <p role="alert">{search.error instanceof ApiError ? search.error.detail : 'Request failed'}</p>
+            : <>
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="status">{results.length} files match “{query}” in files you can read</p>
+                {[...groups].map(([name, count]) => <span key={name} className={pill + ' bg-secondary text-secondary-foreground font-mono'}>{name} · {count}</span>)}
+                <Button variant="link" onClick={() => { setSearchText(''); setQuery('') }}>Clear search</Button>
+              </div>
+              {results.length ? <div className={card + ' p-4'}><FileList files={results} view={view} open={openAction} search /></div>
+                : <div className={card + ' space-y-2 p-4'}><h2 className="font-semibold">No matches</h2><p>No files you can read match “{query}”.</p></div>}
+              <p className="text-sm text-subtle-foreground">View only: you can read these in chat, but only people who can add to that folder can replace, move or delete them. Search covers names, folders and who added a file, never file contents.</p>
+            </>}
+        </div> : <>
         <FolderRail folders={folders} selected={folder.folder} select={selectFolder} />
         <nav aria-label="Breadcrumb">
           <ol className="flex flex-wrap items-center gap-x-1 font-mono text-sm text-subtle-foreground">
@@ -285,7 +358,24 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
               {uploadButton}
             </div>}
         </section>
+        </>}
       </div>
     </div>
+    <Dialog.Root open={newFolder} onOpenChange={setNewFolder}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-y-auto rounded-[14px] border bg-card p-4 shadow-card [overflow-wrap:anywhere]">
+          <Dialog.Title className="font-semibold">New folder</Dialog.Title>
+          <div className="space-y-2"><Label htmlFor="folder-parent">Inside</Label><select id="folder-parent" className="h-11 w-full rounded-lg border border-input bg-transparent px-2.5" value={parent} onChange={event => setParent(event.target.value)}>{folders.map(item => <option key={item.folder}>{item.folder}</option>)}</select></div>
+          <div className="space-y-2"><Label htmlFor="folder-name">Folder name</Label><Input id="folder-name" required className="h-11" value={folderName} onChange={event => setFolderName(event.target.value)} /></div>
+          {folderName && <p className="font-mono text-sm">{candidate}</p>}
+          {folderName && !validName && <p className="text-destructive">Enter a folder name without /.</p>}
+          {validName && audience.data && <p>Who can read it: {audience.data.everyone ? 'Everyone in the company' : audience.data.readers.join(', ') || 'Nobody'} (same as {audience.data.rule_folder ?? 'no folder'}). To let someone else read it, ask your admin to add a folder rule.</p>}
+          {validName && audience.isError && <p role="alert">{audience.error instanceof ApiError ? audience.error.detail : 'Request failed'}</p>}
+          {folderError && <p role="alert" className="text-destructive">{folderError}</p>}
+          <div className="flex flex-wrap gap-2"><Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close><Button disabled={!validName || creating} onClick={createFolder}>Create folder</Button></div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   </>
 }

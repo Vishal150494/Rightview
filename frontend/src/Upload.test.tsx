@@ -443,3 +443,65 @@ test('shows an empty folder and opens the existing upload form from it', async (
   fireEvent.click(screen.getByRole('button', { name: 'Back to files' }))
   expect(screen.getByRole('heading', { name: 'No files in HR/Empty yet' })).toBeTruthy()
 })
+
+
+test('search replaces browse content, shows view-only results and clears', async () => {
+  history.replaceState(null, '', '/upload')
+  const request = vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([folder({})])
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/files/search?')) return Response.json(url.includes('nothing') ? [] : [
+      { file_id: 1, folder: 'Finance', name: 'report.pdf', status: 'ready', reason: null, has_override: false, size_bytes: null, added_at: null, added_by: null, view_only: true },
+    ])
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  const input = await screen.findByLabelText('Search files')
+  fireEvent.change(input, { target: { value: 'r' } })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  expect(request.mock.calls.some(([url]) => url.startsWith('/api/files/search?'))).toBe(false)
+  fireEvent.change(input, { target: { value: 'report' } })
+  expect(request.mock.calls.some(([url]) => url.startsWith('/api/files/search?'))).toBe(false)
+  await new Promise(resolve => setTimeout(resolve, 150))
+  expect(request.mock.calls.some(([url]) => url.startsWith('/api/files/search?'))).toBe(false)
+  expect(await screen.findByText('report.pdf')).toBeTruthy()
+  expect(screen.getByText('View only')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Actions for report.pdf' })).toBeNull()
+  expect(screen.queryByRole('list', { name: 'Recent folders' })).toBeNull()
+  expect(screen.getByText('Finance · 1')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'nothing' } })
+  expect(await screen.findByText('No matches')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(screen.getByRole('list', { name: 'Recent folders' })).toBeTruthy()
+})
+
+test.each([false, true])('creates a folder or shows a conflict (%s)', async conflict => {
+  history.replaceState(null, '', '/upload')
+  let folders = [folder({})]
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json(folders)
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    if (url === '/api/folders' && init.method === 'POST') {
+      if (conflict) return Response.json({ detail: 'Folder already exists' }, { status: 409 })
+      folders = [...folders, folder({ folder: 'HR/New', file_count: 0, last_added_at: null, created: true })]
+      return Response.json(folders[1], { status: 201 })
+    }
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'New folder' }))
+  fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'New' } })
+  expect(await screen.findByText(/Who can read it: meera/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Create folder' }))
+  if (conflict) expect(await screen.findByText('Folder already exists')).toBeTruthy()
+  else expect(await screen.findByRole('heading', { name: 'Files in HR/New' })).toBeTruthy()
+  const call = request.mock.calls.find(([url]) => url === '/api/folders')
+  expect(JSON.parse(call![1].body as string)).toEqual({ folder: 'HR/New' })
+})
