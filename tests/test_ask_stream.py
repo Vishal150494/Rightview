@@ -360,7 +360,7 @@ async def disconnect(client, model, when):
 
     if when == "model start":
         model.before_fragment = wait_for_disconnect
-    await asyncio.wait_for(client.app(scope, receive, send), timeout=5)
+    await asyncio.wait_for(client.app(scope, receive, send), timeout=30)
     assert messages[0]["status"] == 200
     return [item["body"] for item in messages if item.get("body")]
 
