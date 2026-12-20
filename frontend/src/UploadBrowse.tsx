@@ -206,7 +206,7 @@ function FileList({ files, view, open }: { files: Entry[], view: View, open: Ope
     </li>)}
   </ul>
 
-  return <div className="min-w-0 overflow-x-auto">
+  return <div className="relative min-w-0 overflow-x-auto">
     <table className="w-full min-w-[640px] text-left text-sm">
       <thead className="text-subtle-foreground">
         <tr className="border-b">
