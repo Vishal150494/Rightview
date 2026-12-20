@@ -34,7 +34,7 @@ function values(entry: Entry) {
     entry.sent_files?.map(file => file.name).join(', ') ?? '', entry.cited_files?.map(file => file.name).join(', ') ?? '', details(entry)]
 }
 function actionColour(entry: Entry) {
-  if (entry.outcome?.toLowerCase().includes('fail') || ['delete', 'remove'].includes(entry.action)) return 'bg-destructive-soft text-destructive'
+  if (entry.outcome?.toLowerCase().includes('fail') || entry.details?.ok === false || ['delete', 'remove', 'override_remove'].includes(entry.action)) return 'bg-destructive-soft text-destructive'
   if (entry.outcome?.toLowerCase().includes('stop')) return 'bg-warning-soft text-warning-foreground'
   if (entry.action === 'question') return 'bg-secondary text-secondary-foreground'
   if (['add', 'replace', 'move'].includes(entry.action)) return 'bg-success-soft text-success'
@@ -83,18 +83,16 @@ export default function Audit() {
   }
   const queryError = page.error instanceof ApiError && page.error.status !== 503 ? page.error.detail : 'Audit log unavailable'
   return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
-    <h1 className="text-[28px] leading-9 font-semibold">Audit log</h1>
+    <header className="flex flex-wrap items-center justify-between gap-4"><h1 className="text-[28px] leading-9 font-semibold">Audit log</h1>{newest != null && <Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log</Button>}</header>
     <div className="flex flex-wrap gap-4">
       <label>Action <select aria-label="Action" value={action} onChange={e => filter(setAction, e.target.value)} className="min-h-11 rounded border bg-background p-2"><option value="">All</option>{actions.map(item => <option key={item}>{item}</option>)}</select></label>
       <label>User <select aria-label="User" value={username} onChange={e => filter(setUsername, e.target.value)} className="min-h-11 rounded border bg-background p-2"><option value="">All</option>{usernames.map(user => <option key={user}>{user}</option>)}</select></label>
     </div>
     {(page.isError || error) && <Alert variant="destructive"><AlertDescription>{error || queryError}</AlertDescription></Alert>}
     {notice && <p role="status">{notice}</p>}
-    {newest != null && <div className="space-y-2"><Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log</Button>
-      {confirm && <div className="space-y-2"><p>Delete the whole log up to the newest entry shown, except questions still being answered? This can't be undone.</p><div className="flex gap-2"><Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => void clear()}>Confirm clear</Button></div></div>}</div>}
+    {newest != null && confirm && <div className="space-y-2"><p>Delete the whole log up to the newest entry shown, except questions still being answered? This can't be undone.</p><div className="flex gap-2"><Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => void clear()}>Confirm clear</Button></div></div>}
     {page.data && !entries.length && <p>{action || username ? 'No results found.' : 'No audit entries yet.'}</p>}
-    {!!entries.length && <><div className="hidden overflow-x-auto rounded-[14px] border bg-card shadow-card md:block"><table className="w-full table-fixed text-left text-sm"><thead className="bg-muted text-xs uppercase"><tr>{headings.map(h => <th key={h} className={h === '#' ? 'w-12 px-[14px] py-3' : 'px-[14px] py-3'}>{h}</th>)}</tr></thead><tbody>{entries.map(entry => <tr key={entry.id} className="border-t align-top">{values(entry).map((value, i) => <td key={headings[i]} className={`px-[14px] py-3 [overflow-wrap:anywhere] ${i === 1 ? 'font-mono text-muted-foreground' : i === 4 ? 'font-mono' : ''}`}>{i === 3 ? <span className={`inline-flex h-6 items-center rounded-full px-2 text-xs font-medium ${actionColour(entry)}`}>{value}</span> : value}</td>)}</tr>)}</tbody></table></div>
-    <div className="space-y-3 md:hidden">{entries.map(entry => <article key={entry.id} className="space-y-1 rounded border bg-card p-3 text-sm">{values(entry).map((value, i) => value && <p key={headings[i]}><strong>{headings[i]}: </strong><span>{value}</span></p>)}</article>)}</div></>}
+    {!!entries.length && <div className="overflow-x-auto rounded-[14px] border bg-card shadow-card"><table className="w-full min-w-[1000px] table-fixed text-left text-sm"><thead className="bg-muted text-xs uppercase tracking-[0.06em] text-subtle-foreground"><tr>{headings.map(h => <th key={h} className={h === '#' ? 'w-12 px-[14px] py-3' : 'px-[14px] py-3'}>{h}</th>)}</tr></thead><tbody>{entries.map(entry => <tr key={entry.id} className="border-t align-top">{values(entry).map((value, i) => <td key={headings[i]} className={`px-[14px] py-3 [overflow-wrap:anywhere] ${i === 1 ? 'font-mono text-muted-foreground' : [4, 7, 8].includes(i) ? 'font-mono' : ''}`}>{i === 3 ? <span className={`inline-flex min-h-6 items-center rounded-full px-2 text-xs font-medium ${actionColour(entry)}`}>{value}</span> : value}</td>)}</tr>)}</tbody></table></div>}
     {cursor != null && <Button variant="outline" disabled={busy} onClick={() => void loadOlder()}>Load older</Button>}
   </section>
 }

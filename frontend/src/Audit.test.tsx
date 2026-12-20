@@ -25,6 +25,8 @@ test('audit pages, filters and clears with confirmation', async () => {
   render(<App />)
   expect((await screen.findAllByText('<img src=x>')).length).toBeGreaterThan(0)
   expect(screen.getByRole('columnheader', { name: '#' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Clear log' }).closest('header')).toBeTruthy()
+  expect(screen.getAllByText('question').some(element => element.className.includes('bg-secondary'))).toBe(true)
   expect(document.querySelector('table img')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
   expect((await screen.findAllByText('older')).length).toBeGreaterThan(0)

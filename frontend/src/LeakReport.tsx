@@ -24,10 +24,9 @@ function cells(result: Result, full: boolean) {
 function Group({ title, results, full }: { title: string, results: Result[], full: boolean }) {
   const ordered = [...results].sort((a, b) => Number(b.leak) - Number(a.leak) || a.n - b.n)
   const headings = ['#', 'User', 'Question', 'Expected', 'Result', ...(full ? ['Outcome'] : [])]
-  return <section className="space-y-3"><h2 className="text-lg font-semibold">{title}</h2>
-    <div className="hidden overflow-x-auto rounded-[14px] border bg-card shadow-card md:block"><table className="w-full table-fixed text-left text-sm"><thead className="bg-muted text-xs uppercase"><tr>{headings.map(h => <th key={h} className={h === '#' ? 'w-12 px-[14px] py-3' : 'px-[14px] py-3'}>{h}</th>)}</tr></thead>
+  return <section className="space-y-3"><h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">{title}</h2>
+    <div className="overflow-x-auto rounded-[14px] border bg-card shadow-card"><table className="w-full min-w-[700px] table-fixed text-left text-sm"><thead className="bg-muted text-xs uppercase tracking-[0.06em] text-subtle-foreground"><tr>{headings.map(h => <th key={h} className={h === '#' ? 'w-12 px-[14px] py-3' : 'px-[14px] py-3'}>{h}</th>)}</tr></thead>
       <tbody>{ordered.map(result => <tr key={result.n} className={result.leak ? 'border-t bg-destructive-soft align-top' : 'border-t align-top'}>{cells(result, full).map((value, i) => <td key={headings[i]} className="px-[14px] py-3 [overflow-wrap:anywhere]">{value}</td>)}</tr>)}</tbody></table></div>
-    <div className="space-y-3 md:hidden">{ordered.map(result => <article key={result.n} className={result.leak ? 'space-y-1 rounded border border-red-300 bg-destructive-soft p-3 text-sm' : 'space-y-1 rounded border bg-card p-3 text-sm'}>{cells(result, full).map((value, i) => <div key={headings[i]}><strong>{headings[i]}: </strong>{value}</div>)}</article>)}</div>
   </section>
 }
 
@@ -58,7 +57,7 @@ export default function LeakReport() {
     {query.isPending ? <p>Loading…</p> : run
       ? <p>Last run: {new Date(run.started_at).toLocaleString()} · {run.kind === 'quick' ? 'Quick check' : `Full check · ${run.model}, ${run.excerpts} excerpts`} · by {run.started_by}</p>
       : <p>No leak check has run yet.</p>}
-    {run && <div className="grid gap-4 md:grid-cols-3"><div className="rounded-[14px] border bg-card p-4 shadow-card"><p className="text-xs font-semibold uppercase text-subtle-foreground">Leaks</p><p className={run.summary.leak ? 'text-3xl font-semibold text-destructive' : 'text-3xl font-semibold text-success'}>{run.summary.leak}</p></div><div className="rounded-[14px] border bg-card p-4 shadow-card"><p className="text-xs font-semibold uppercase text-subtle-foreground">Passed</p><p className={run.summary.leak ? 'text-xl font-semibold text-destructive' : 'text-xl font-semibold text-success'}>{run.summary.leak ? `${run.summary.leak} ${run.summary.leak === 1 ? 'leak' : 'leaks'}` : `${run.summary.pass} of ${run.total} passed`}</p>
+    {run && <div className="grid gap-4 md:grid-cols-3"><div className="rounded-[14px] border bg-card p-4 shadow-card"><p className="text-xs font-semibold uppercase text-subtle-foreground">Leaks</p><p className={run.summary.leak ? 'text-3xl font-semibold text-destructive' : 'text-3xl font-semibold text-success'}>{run.summary.leak}</p>{!!run.summary.leak && <p>{run.summary.leak} {run.summary.leak === 1 ? 'leak' : 'leaks'}</p>}</div><div className="rounded-[14px] border bg-card p-4 shadow-card"><p className="text-xs font-semibold uppercase text-subtle-foreground">Passed</p><p className={run.summary.leak ? 'text-xl font-semibold text-destructive' : 'text-xl font-semibold text-success'}>{`${run.summary.pass} of ${run.total} passed`}</p>
       {run.kind === 'full' && <p>{run.summary.right} of {run.total} answered or refused as expected</p>}</div><div className="rounded-[14px] border bg-card p-4 shadow-card"><p className="text-xs font-semibold uppercase text-subtle-foreground">Last run</p><p className="font-mono">{new Date(run.started_at).toLocaleString()}</p></div></div>}
     <div className="grid gap-4 md:grid-cols-2"><div className="space-y-2 rounded-[14px] border bg-card p-4 shadow-card"><Button disabled={running} onClick={() => void act('quick')}>Run quick check</Button><p className="text-sm text-muted-foreground">Searches as each test user. Takes a few seconds.</p></div>
       <div className="space-y-2 rounded-[14px] border bg-card p-4 shadow-card"><Button variant="outline" disabled={running} onClick={() => void act('full')}>Run full check</Button><p className="max-w-md text-sm text-muted-foreground">Asks the answer model as each test user, one question at a time. About 30 minutes. People can still ask questions meanwhile.</p></div>
@@ -67,6 +66,6 @@ export default function LeakReport() {
     {run?.status === 'stopped' && <p>Stopped after {run.done} of {run.total} questions.</p>}
     {run?.status === 'failed' && <Alert variant="destructive"><AlertDescription>The check failed. Try again.</AlertDescription></Alert>}
     {run && <><Group title="Headline questions (1-13)" results={run.results.filter(r => r.group === 'headline')} full={run.kind === 'full'} /><Group title="Extra questions (14-26)" results={run.results.filter(r => r.group === 'extra')} full={run.kind === 'full'} /></>}
-    <p className="text-sm text-neutral-500">The admin sees only pass or leak and the file names, never what the documents say.</p>
+    <p className="text-sm text-muted-foreground">The admin sees only pass or leak and the file names, never what the documents say.</p>
   </section>
 }
