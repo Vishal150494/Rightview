@@ -205,7 +205,10 @@ def test_upload_page_fits_a_phone(login):
     meera = login("meera", 360, 740)
     open_browse(meera)
     assert no_sideways_scroll(meera)
-    open_upload(meera)
+    select_folder(meera, "HR")
+    meera.get_by_role("button", name="Upload PDFs", exact=True).first.click()
+    expect(meera.get_by_label("Target folder")).to_have_value("HR")
+    expect(meera.get_by_label("New subfolder")).to_have_count(0)
     assert no_sideways_scroll(meera)
 
 

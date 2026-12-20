@@ -3,13 +3,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError, sessionKey, upload, type Identity } from './api/client'
 import { Dialog } from '@base-ui/react/dialog'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Check, FileText, Globe, Info, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react'
+import amberFolder from './assets/illustrations/folder-3d-amber.svg?no-inline'
+import navyFolder from './assets/illustrations/folder-3d-navy.svg?no-inline'
+import slateFolder from './assets/illustrations/folder-3d-slate.svg?no-inline'
+import tealFolder from './assets/illustrations/folder-3d-teal.svg?no-inline'
 import { UploadBrowse, type FileAction } from './UploadBrowse'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 import { Alert, AlertDescription } from './components/ui/alert'
-import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 
 type Folder = components['schemas']['UploadFolder']
 type Entry = components['schemas']['FileEntry']
@@ -36,7 +39,6 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const [view, setView] = useState<'list' | 'grid'>('list')
   const [showForm, setShowForm] = useState(false)
   const [target, setTarget] = useState(folder.folder)
-  const [sub, setSub] = useState('')
   const [queue, setQueue] = useState<Row[]>([])
   const [audiences, setAudiences] = useState<Record<string, Audience>>({})
   const [checks, setChecks] = useState<Record<string, boolean>>({})
@@ -77,16 +79,12 @@ export default function Upload({ folders }: { folders: Folder[] }) {
     api(cache, '/api/upload/audience', 'GET', { folder, file_id: action.file.file_id }).then(value => { if (active) setActionAudience(value) }).catch(e => { if (active) setActionError(detail(e)) })
     return () => { active = false }
   }, [cache, action, destination, moveSub])
-  function pick(input: HTMLInputElement) {
-    const list = input.files
-    if (!list) return
-    const base = join(target, sub)
+  function pick(list: FileList | File[]) {
     setQueue(Array.from(list, file => {
       const parts = (file.webkitRelativePath || '').split('/'); parts.pop()
-      const folder = join(base, parts.join('/'))
+      const folder = join(target, parts.join('/'))
       return { file, folder, state: /\.pdf$/i.test(file.name) ? 'Waiting' : 'Not a PDF, not uploaded' }
     }))
-    input.value = ''
     setAudiences({}); setChecks({}); setError(''); setFinished(false)
   }
   async function send() {
@@ -125,34 +123,60 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   function open(kind: FileAction, file: Entry, trigger: HTMLElement) { actionTrigger.current = trigger; setAction({ kind, file }); setDestination(options.find(x => x !== file.folder) ?? ''); setMoveSub(''); setReplacement(null); setActionError('') }
   const ready = queue.filter(x => x.state === 'Ready').length
   const unreadable = queue.filter(x => x.state.startsWith('Saved but unreadable')).length
+  const targetFolder = folders.find(item => item.folder === target)
+  const folderImage = !targetFolder?.file_count ? slateFolder : targetFolder.everyone ? amberFolder : targetFolder.personal_owner ? navyFolder : tealFolder
   const selectStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base md:text-sm'
   return <section className="min-w-0 space-y-4">
     {error && <Alert variant="destructive" className="min-w-0 [overflow-wrap:anywhere]"><AlertDescription>{error}</AlertDescription></Alert>}
     {showForm ? <>
     <Button variant="outline" onClick={() => setShowForm(false)}><ArrowLeft aria-hidden="true" /> Back to files</Button>
-    <Card className="min-w-0"><CardHeader><CardTitle><h1 className="text-2xl font-semibold">Upload files</h1></CardTitle></CardHeader>
-      <CardContent className="min-w-0 space-y-4">
-        <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-          <div className="min-w-0 space-y-2"><Label htmlFor="upload-target">Target folder</Label><select id="upload-target" className={selectStyle} value={target} onChange={e => setTarget(e.target.value)}>{options.map(x => <option key={x}>{x}</option>)}</select></div>
-          <div className="min-w-0 space-y-2"><Label htmlFor="upload-subfolder">New subfolder</Label><Input id="upload-subfolder" className="h-11" value={sub} onChange={e => setSub(e.target.value)} /></div>
+    <header className="space-y-1 [overflow-wrap:anywhere]">
+      <h1 className="text-2xl font-semibold">Upload to <span className="font-mono">{target}</span></h1>
+      <p className="text-sm text-subtle-foreground">Check who will see the files, then save.</p>
+    </header>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <div className="min-w-0 space-y-4 self-start rounded-[14px] border border-border bg-card p-4 shadow-card">
+        <div className="space-y-3 rounded-[20px] border-2 border-dashed border-input bg-muted p-4 text-center"
+          onDragOver={event => event.preventDefault()}
+          onDrop={event => { event.preventDefault(); if (event.dataTransfer.files.length) pick(event.dataTransfer.files) }}>
+          <img src={folderImage} alt="" className="mx-auto h-24 max-w-full object-contain" />
+          <p className="font-semibold">Drop PDFs here</p>
+          <p className="text-sm text-subtle-foreground">PDF only, up to 25 MB each. Scanned PDFs aren't supported yet.</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="outline" className="min-h-11" onClick={() => fileInput.current?.click()}>Choose files</Button>
+            <input ref={fileInput} className="sr-only" type="file" accept=".pdf" multiple aria-label="Choose files" onChange={e => { if (e.currentTarget.files) pick(e.currentTarget.files); e.currentTarget.value = '' }} />
+            {directorySupported && <><Button variant="outline" className="min-h-11" onClick={() => folderInput.current?.click()}>Choose folder</Button><input ref={folderInput} className="sr-only" type="file" multiple aria-label="Choose folder" {...{ webkitdirectory: '' }} onChange={e => { if (e.currentTarget.files) pick(e.currentTarget.files); e.currentTarget.value = '' }} /></>}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" className="min-h-11" onClick={() => fileInput.current?.click()}>Choose files</Button>
-          <input ref={fileInput} className="sr-only" type="file" accept=".pdf" multiple aria-label="Choose files" onChange={e => pick(e.currentTarget)} />
-          {directorySupported && <><Button variant="outline" className="min-h-11" onClick={() => folderInput.current?.click()}>Choose folder</Button><input ref={folderInput} className="sr-only" type="file" multiple aria-label="Choose folder" {...{ webkitdirectory: '' }} onChange={e => pick(e.currentTarget)} /></>}
-          <span className="text-sm text-muted-foreground">{queue.length} {queue.length === 1 ? 'file' : 'files'} chosen</span>
+        <div className="min-w-0 space-y-2"><Label htmlFor="upload-target">Target folder</Label><select id="upload-target" className={selectStyle} value={target} onChange={e => setTarget(e.target.value)}>{options.map(x => <option key={x}>{x}</option>)}</select></div>
+        <p className="text-sm text-subtle-foreground">Need a new one? Use New folder.</p>
+      </div>
+      <div className="min-w-0 space-y-4">
+        {paths.map(folder => <div key={folder} className="min-w-0 [overflow-wrap:anywhere]">{audiences[folder] && <div className={'flex gap-2 rounded-[14px] border p-4 text-sm ' + (audiences[folder].everyone ? 'border-warning-foreground bg-warning-soft text-warning-foreground' : 'border-info bg-muted text-foreground')}>
+          {audiences[folder].everyone ? <Globe aria-hidden="true" className="size-5 shrink-0" /> : <Info aria-hidden="true" className="size-5 shrink-0 text-info" />}
+          <div className="min-w-0"><p>Who will see files in {folder}: {names(audiences[folder])}</p>{!audiences[folder].can_add && <p>You can't add files to {folder}</p>}{audiences[folder].everyone && <Label className="min-h-11 min-w-0 items-center leading-normal [overflow-wrap:anywhere]"><input type="checkbox" className="shrink-0" checked={!!checks[folder]} onChange={e => setChecks({ ...checks, [folder]: e.target.checked })} /> I understand everyone in the company can read files in {folder}</Label>}</div>
+        </div>}</div>)}
+        <div className="min-w-0 space-y-4 rounded-[14px] border border-border bg-card p-4 shadow-card">
+          <h2 className="font-semibold">{queue.length} {queue.length === 1 ? 'file' : 'files'} chosen</h2>
+          {running && <p className="min-w-0 [overflow-wrap:anywhere]">File {position} of {queue.length}: {queue[position - 1]?.file.name}</p>}
+          <ul className="min-w-0 space-y-2">{queue.map((row, i) => {
+            const state = row.state === 'Waiting' && audiences[row.folder] && !audiences[row.folder].can_add ? "You can't add files to " + row.folder : row.state
+            const colour = state === 'Ready' ? 'text-success' : state === 'Waiting' || state === 'Uploading' ? 'text-muted-foreground' : state.startsWith('Saved but unreadable') ? 'text-warning-foreground' : 'text-destructive'
+            const Icon = state === 'Ready' ? Check : state === 'Uploading' ? UploadIcon : state.startsWith('A file with this name') ? TriangleAlert : state === 'Waiting' ? FileText : X
+            const size = row.file.size < 1024 ? row.file.size + ' B' : row.file.size < 1024 ** 2 ? Math.round(row.file.size / 1024) + ' KB' : Number((row.file.size / 1024 ** 2).toFixed(1)) + ' MB'
+            return <li key={i} className="min-w-0 rounded-lg border p-3 [overflow-wrap:anywhere]">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className={'grid size-9 shrink-0 place-items-center rounded-lg bg-muted ' + colour}><Icon aria-hidden="true" className="size-5" /></span>
+                <div className="min-w-0 flex-1"><p className="font-medium">{row.file.name}</p><p className="text-sm text-subtle-foreground">{size} · <span className="font-mono">{row.folder}</span></p><div className={'text-sm ' + colour}>{state}{state === 'Uploading' && ' — File ' + position + ' of ' + queue.length} {row.existing && <Button variant="outline" className="min-h-11" onClick={e => { const file = files.data?.find(f => f.file_id === row.existing); if (file) open('replace', file, e.currentTarget) }}>Replace</Button>}</div></div>
+              </div>
+              {state === 'Uploading' && <div role="progressbar" aria-label={'Uploading ' + row.file.name} className="mt-2 h-1 overflow-hidden rounded-full bg-muted"><div className="h-full w-1/2 animate-pulse bg-primary motion-reduce:animate-none" /></div>}
+            </li>
+          })}</ul>
+          {running ? <Button variant="outline" className="min-h-11" onClick={() => { stop.current = true }}>Stop after this file</Button> : <Button className="min-h-11" disabled={!paths.length || paths.some(p => !audiences[p] || (audiences[p].everyone && !checks[p]))} onClick={send}>Save</Button>}
+          {!running && queue.length > 0 && (finished || !queue.some(row => row.state === 'Waiting')) && <p>{ready} ready, {unreadable} unreadable, {queue.length - ready - unreadable} not uploaded</p>}
         </div>
-        {paths.map(folder => <div key={folder} className="min-w-0 space-y-2 [overflow-wrap:anywhere]">{audiences[folder] && <><p>Who will see files in {folder}: {names(audiences[folder])}</p>{!audiences[folder].can_add && <p>You can't add files to {folder}</p>}{audiences[folder].everyone && <Alert><Label className="min-h-11 min-w-0 items-center leading-normal [overflow-wrap:anywhere]"><input type="checkbox" className="shrink-0" checked={!!checks[folder]} onChange={e => setChecks({ ...checks, [folder]: e.target.checked })} /> I understand everyone in the company can read files in {folder}</Label></Alert>}</>}</div>)}
-        <ul className="min-w-0 space-y-2">{queue.map((row, i) => {
-          const state = row.state === 'Waiting' && audiences[row.folder] && !audiences[row.folder].can_add ? `You can't add files to ${row.folder}` : row.state
-          const colour = state === 'Ready' ? 'text-green-700' : state === 'Waiting' || state === 'Uploading' ? 'text-muted-foreground' : state.startsWith('Saved but unreadable') ? 'text-amber-700' : 'text-red-700'
-          return <li key={i} className="min-w-0 rounded-lg border p-3 [overflow-wrap:anywhere]"><p className="min-w-0 font-medium">{row.file.name}</p><p className="min-w-0 text-sm text-muted-foreground">{row.folder}</p><div className={`min-w-0 text-sm ${colour}`}>{state}{state === 'Uploading' && ` — File ${position} of ${queue.length}`} {row.existing && <Button variant="outline" className="min-h-11" onClick={e => { const file = files.data?.find(f => f.file_id === row.existing); if (file) open('replace', file, e.currentTarget) }}>Replace</Button>}</div></li>
-        })}</ul>
-        {running && <p className="min-w-0 [overflow-wrap:anywhere]">File {position} of {queue.length}: {queue[position - 1]?.file.name}</p>}
-        {running ? <Button variant="outline" className="min-h-11" onClick={() => { stop.current = true }}>Stop after this file</Button> : <Button className="min-h-11" disabled={!paths.length || paths.some(p => !audiences[p] || (audiences[p].everyone && !checks[p]))} onClick={send}>Save</Button>}
-        {!running && queue.length > 0 && (finished || !queue.some(row => row.state === 'Waiting')) && <p>{ready} ready, {unreadable} unreadable, {queue.length - ready - unreadable} not uploaded</p>}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
     </> : <UploadBrowse
       folders={recent}
       folder={folder}
@@ -164,7 +188,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       setView={setView}
       openAction={open}
       openUpload={() => {
-        if (!queue.length) setTarget(folder.folder)
+        setTarget(folder.folder)
         setShowForm(true)
       }}
     />}
