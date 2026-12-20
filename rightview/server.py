@@ -1,5 +1,6 @@
 import hmac
 import logging
+from collections import defaultdict
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
 from functools import partial
@@ -13,7 +14,7 @@ from anyio import get_cancelled_exc_class, to_thread
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import StrictBool
+from pydantic import StrictBool, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -236,6 +237,10 @@ class UploadFolder:
     folder: str
     everyone: bool
     readers: list[str]
+    personal_owner: str | None
+    file_count: int
+    last_added_at: str | None
+    created: bool
 
 
 @dataclass
@@ -255,6 +260,14 @@ class FileEntry:
     status: str
     reason: str | None
     has_override: bool
+    size_bytes: int | None
+    added_at: str | None
+    added_by: str | None
+
+
+@dataclass
+class FileSearchResult(FileEntry):
+    view_only: bool
 
 
 @dataclass
@@ -271,6 +284,12 @@ class MoveFileBody:
     __pydantic_config__ = {"extra": "forbid"}
     folder: str
     confirm_everyone: StrictBool = False
+
+
+@dataclass
+class CreateFolderBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    folder: str
 
 
 @dataclass
@@ -421,7 +440,7 @@ def _file_operation(request, *, duplicate_detail="A file with that name already 
         _valid_rules(request.app.state)
         try:
             yield
-        except store.FileNameExists:
+        except (store.FileNameExists, store.FolderExists):
             raise UploadConflict("exists", duplicate_detail) from None
         except store.FileMissing:
             raise HTTPException(404, "File not found") from None
@@ -434,6 +453,29 @@ def _file_operation(request, *, duplicate_detail="A file with that name already 
 def _folder_audience(username, folder):
     rule_folder, grants, readers = access.rule_for(folder, "read")
     return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder, False)
+
+
+def _addable_folders(username, files, created_folders):
+    candidates = set(access.rule_folders()) | created_folders.keys()
+    for row in files:
+        folder = row["folder"]
+        while folder:
+            candidates.add(folder)
+            folder = folder.rpartition("/")[0]
+    return sorted(folder for folder in candidates if access.may_add(username, folder))
+
+
+def _upload_folder(username, folder, files, created_at):
+    audience = _folder_audience(username, folder)
+    last_added_at = max((row["added_at"] for row in files if row["added_at"] is not None),
+                        default=created_at)
+    return UploadFolder(folder, audience.everyone, audience.readers, access.personal_owner(folder + "/x"),
+                        len(files), last_added_at, created_at is not None)
+
+
+def _file_entry(row):
+    return FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"],
+                     row["override"] is not None, row["size_bytes"], row["added_at"], row["added_by"])
 
 
 def _file_audience(username, folder, file_id):
@@ -714,12 +756,24 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/upload/folders")
     def upload_folders(request: Request, user: Identity = Depends(require_uploader)) -> list[UploadFolder]:
         with _file_operation(request):
-            folders = []
-            for folder in sorted(access.rule_folders()):
-                audience = _folder_audience(user.username, folder)
-                if audience.can_add:
-                    folders.append(UploadFolder(folder, audience.everyone, audience.readers))
-            return folders
+            files = store.access_files()
+            created = store.created_folders()
+            by_folder = defaultdict(list)
+            for row in files:
+                by_folder[row["folder"]].append(row)
+            return [_upload_folder(user.username, folder, by_folder[folder], created.get(folder))
+                    for folder in _addable_folders(user.username, files, created)]
+
+    @app.post("/api/folders", status_code=201, responses={409: {"model": ConflictDetail}})
+    def create_folder(body: CreateFolderBody, request: Request,
+                      user: Identity = Depends(require_uploader)) -> UploadFolder:
+        with _file_operation(request, duplicate_detail="That folder already exists."):
+            folder = body.folder
+            validate_folder(folder)
+            if not access.may_add(user.username, folder):
+                raise HTTPException(403, "Adding folders here is not allowed")
+            created_at = store.create_folder(user.username, folder)
+            return _upload_folder(user.username, folder, [], created_at)
 
     @app.get("/api/upload/audience")
     def upload_audience(folder: str, request: Request, file_id: int | None = None, user: Identity = Depends(require_uploader)) -> UploadAudience:
@@ -751,8 +805,29 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/files")
     def list_files(request: Request, user: Identity = Depends(require_uploader)) -> list[FileEntry]:
         with _file_operation(request):
-            return [FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"], row["override"] is not None)
-                    for row in store.access_files() if access.may_add(user.username, row["folder"])]
+            return [_file_entry(row) for row in store.access_files() if access.may_add(user.username, row["folder"])]
+
+    @app.get("/api/files/search")
+    def search_files(request: Request, q: Annotated[str, StringConstraints(strip_whitespace=True,
+                     min_length=2, max_length=100), Query()],
+                     user: Identity = Depends(require_uploader)) -> list[FileSearchResult]:
+        with _file_operation(request):
+            username = user.username
+            files = store.access_files()
+            if not _addable_folders(username, files, store.created_folders()):
+                raise HTTPException(403, "Search is for people who can add files")
+            term = q.casefold()
+            matches = []
+            for row in files:
+                folder, name = row["folder"], row["name"]
+                path = f"{folder}/{name}"
+                if (access.may_read(username, path, row["override"])
+                        and any(term in value.casefold() for value in (name, folder, row["added_by"] or ""))):
+                    matches.append((path, row))
+            matches.sort(key=lambda match: match[0])
+            matches.sort(key=lambda match: match[1]["added_at"] or "", reverse=True)
+            return [FileSearchResult(**asdict(_file_entry(row)), view_only=not access.may_add(username, row["folder"]))
+                    for _, row in matches[:50]]
 
     def replace_pdf(request, file_id, username, name, data):
         with _file_operation(request, duplicate_detail="A file with that name already exists in this folder."):
@@ -787,7 +862,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             pipeline.move(user.username, file_id, body.folder, embedder)
             moved = _current_access_file(file_id)
             has_override = moved.override is not None
-            return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], has_override, audience)
+            return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], has_override,
+                             row["size_bytes"], row["added_at"], row["added_by"], audience)
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:

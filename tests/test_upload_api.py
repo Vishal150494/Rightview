@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+
 import anyio
 import pytest
 from fastapi.testclient import TestClient
@@ -64,16 +66,19 @@ def writes():
 def upload_routes(client):
     return [client.get("/api/upload/folders"), audience(client, PAYSLIPS),
             upload(client), client.get("/api/files"), replace(client, 1),
-            client.delete("/api/files/1"), move(client, 1, "HR")]
+            client.delete("/api/files/1"), move(client, 1, "HR"),
+            client.post("/api/folders", json={"folder": "HR/New"}),
+            client.get("/api/files/search", params={"q": "payslip"})]
 
 
 def test_s3_upload_and_audience(upload_client):
     client, _ = upload_client
     sign_in(client, "meera")
     folders = {row["folder"]: row for row in client.get("/api/upload/folders").json()}
-    assert set(folders) == {"HR", "HR/Payslips/Ananya", PAYSLIPS, "Policies"}
-    assert folders["Policies"] == {"folder": "Policies", "everyone": True,
-                                    "readers": ["ananya", "finance_user", "meera", "rohan"]}
+    assert set(folders) == {"HR", "HR/Compensation", "HR/Payslips", "HR/Payslips/Ananya",
+                            PAYSLIPS, "HR/Reviews", "Policies"}
+    assert {k: folders["Policies"][k] for k in ("everyone", "readers")} == {
+        "everyone": True, "readers": ["ananya", "finance_user", "meera", "rohan"]}
     expected = {"can_add": True, "everyone": False, "readers": ["meera", "rohan"],
                 "rule_folder": PAYSLIPS, "override": False}
     assert audience(client, PAYSLIPS).json() == expected
@@ -98,12 +103,12 @@ def test_s3_upload_and_audience(upload_client):
 
 def test_upload_routes_require_login_and_exclude_admin(upload_client):
     client, _ = upload_client
-    assert [r.status_code for r in upload_routes(client)] == [401] * 7
+    assert [r.status_code for r in upload_routes(client)] == [401] * 9
     sign_in(client, "admin")
-    assert [r.status_code for r in upload_routes(client)] == [403] * 7
+    assert [r.status_code for r in upload_routes(client)] == [403] * 9
     sign_in(client, "meera")
     del client.headers["X-CSRF-Token"]
-    assert [r.status_code for r in upload_routes(client)] == [200, 200, 403, 200, 403, 403, 403]
+    assert [r.status_code for r in upload_routes(client)] == [200, 200, 403, 200, 403, 403, 403, 403, 200]
 
 
 def test_duplicate_does_not_overwrite_or_audit(upload_client):
@@ -202,7 +207,8 @@ def test_pdf_checks_and_unreadable_reason(upload_client):
     assert unreadable == {"file_id": unreadable["file_id"], "folder": PAYSLIPS, "name": "unreadable.pdf",
                           "status": "unreadable", "reason": "password-protected"}
     listed = client.get("/api/files")
-    assert {**unreadable, "has_override": False} in listed.json() and marker not in listed.text
+    assert any(unreadable.items() <= row.items() and not row["has_override"] for row in listed.json())
+    assert marker not in listed.text
     assert not found(client, unreadable["file_id"], marker)
 
 
@@ -245,7 +251,7 @@ def test_replace_delete_list_and_missing_file_privacy(upload_client):
     sign_in(client, "meera")
     assert move(client, file_id, "Finance").status_code == 403
     assert writes() == before
-    assert {**entry, "has_override": False} in client.get("/api/files").json()
+    assert any(entry.items() <= row.items() and not row["has_override"] for row in client.get("/api/files").json())
     replacement = "Sapphire bridge marks the replacement"
     result = replace(client, file_id, text_pdf([replacement]), name=entry["name"])
     assert result.status_code == 200 and result.json() == entry
@@ -272,7 +278,8 @@ def test_replace_renames_file_and_citation_and_keeps_override(upload_client):
     text = "Sapphire bridge marks the corrected slip"
     result = replace(client, file_id, text_pdf([text]), name=name)
     assert result.status_code == 200 and result.json() == {**entry, "name": name}
-    assert {**entry, "name": name, "has_override": True} in client.get("/api/files").json()
+    expected = {**entry, "name": name, "has_override": True}
+    assert any(expected.items() <= row.items() for row in client.get("/api/files").json())
     citation = client.post("/api/ask", json={"question": text}).json()["sources"][0]
     assert (citation["file_id"], citation["folder"], citation["name"]) == (file_id, PAYSLIPS, name)
     audit, _ = store.read_audit(action="replace")
@@ -338,3 +345,136 @@ def test_everyone_override_requires_move_confirmation(upload_client):
     assert response.json()["everyone"] is True and response.json()["override"] is True
     assert move(client, file_id, "HR").status_code == 409
     assert move(client, file_id, "HR", confirm=True).status_code == 200
+
+
+def test_file_details_follow_add_and_replace_but_not_move(upload_client):
+    client, rules = upload_client
+    sign_in(client, "meera")
+    file_id = add(client)["file_id"]
+
+    def details(row):
+        return row["size_bytes"], row["added_at"], row["added_by"]
+
+    def listed():
+        return next(row for row in client.get("/api/files").json() if row["file_id"] == file_id)
+
+    added = listed()
+    added_at = added["added_at"]
+    assert details(added) == (len(PDF), store.read_audit(action="add")[0][0]["occurred_at"], "meera")
+    assert datetime.fromisoformat(added_at).utcoffset() == timedelta(0)
+    assert details(move(client, file_id, "HR").json()) == details(added)
+    assert details(listed()) == details(added)
+    # Let a different existing user replace the file under a reloaded rule.
+    rules.write_text("HR: {read: [role:HR, role:Finance], add: [role:HR, role:Finance]}\n")
+    sign_in(client, "admin")
+    assert client.post("/api/admin/rules/reload").json()["ok"]
+    sign_in(client, "finance_user")
+    new_pdf = text_pdf(["Replacement PDF with different content and byte length"])
+    assert replace(client, file_id, new_pdf).status_code == 200
+    updated = listed()
+    assert details(updated) == (len(new_pdf), store.read_audit(action="replace")[0][0]["occurred_at"], "finance_user")
+    assert updated["added_at"] > added_at
+
+
+def test_create_folder(upload_client):
+    client, _ = upload_client
+    folder = "HR/Payslips/Kiran"
+
+    def create(path):
+        return client.post("/api/folders", json={"folder": path})
+
+    for user in ("finance_user", "rohan"):
+        sign_in(client, user)
+        response = create(folder)
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Adding folders here is not allowed"}
+    sign_in(client, "meera")
+    assert create("HR/../Policies").status_code == 422
+    assert client.post("/api/folders", json={"folder": folder, "extra": True}).status_code == 422
+    response = create(folder)
+    assert response.status_code == 201
+    audit = store.read_audit(action="folder")[0]
+    assert [(row["username"], row["folder"], row["file_id"]) for row in audit] == [("meera", folder, None)]
+    expected = {"folder": folder, "everyone": False, "readers": ["meera"], "personal_owner": "Kiran",
+                "file_count": 0, "last_added_at": audit[0]["occurred_at"], "created": True}
+    assert response.json() == expected
+    assert expected in client.get("/api/upload/folders").json()
+    for path in ("HR", "HR/Reviews", folder):
+        response = create(path)
+        assert response.status_code == 409
+        assert response.json() == {"code": "exists", "detail": "That folder already exists."}
+    assert store.read_audit(action="folder")[0] == audit
+    incoming = add(client, folder=folder)
+    assert incoming["folder"] == folder
+    other = add(client, folder="HR", name="move.pdf")
+    assert move(client, other["file_id"], folder).status_code == 200
+
+
+def test_folder_list_includes_file_ancestors_and_current_details(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    folders = client.get("/api/upload/folders").json()
+    counts = {"HR": 1, "HR/Compensation": 1, "HR/Payslips": 0, "HR/Payslips/Ananya": 2,
+              PAYSLIPS: 2, "HR/Reviews": 1, "Policies": 5}
+    assert [row["folder"] for row in folders] == sorted(counts)
+    files = client.get("/api/files").json()
+    for row in folders:
+        folder = row["folder"]
+        assert row["file_count"] == counts[folder] and row["created"] is False
+        assert row["last_added_at"] == max(
+            (file["added_at"] for file in files if file["folder"] == folder), default=None)
+    by_path = {row["folder"]: row for row in folders}
+    assert by_path[PAYSLIPS]["personal_owner"] == "Rohan"
+    assert by_path["Policies"]["personal_owner"] is None
+    sign_in(client, "finance_user")
+    assert [row["folder"] for row in client.get("/api/upload/folders").json()] == [
+        "Finance", "Finance/Contracts", "Finance/Invoices", "Finance/Orders", "Finance/Reports"]
+    for user in ("rohan", "ananya"):
+        sign_in(client, user)
+        assert client.get("/api/upload/folders").json() == []
+
+
+def test_file_search_checks_read_access_and_does_not_audit(upload_client):
+    client, _ = upload_client
+
+    def search(q):
+        return client.get("/api/files/search", params={"q": q})
+
+    sign_in(client, "meera")
+    before = store.read_audit()
+    slips = search("  PAYSLIP  ").json()
+    assert len(slips) == 4 and all(row["folder"].startswith("HR/Payslips/") and not row["view_only"] for row in slips)
+    assert len(search("meera").json()) == 12
+    assert store.read_audit() == before
+    sign_in(client, "finance_user")
+    matched = search("2026").json()
+    assert {row["folder"] for row in matched} == {"Finance/Invoices", "Finance/Orders", "Finance/Reports", "Policies"}
+    assert all(row["view_only"] == (row["folder"] == "Policies") for row in matched)
+    policy = next(row for row in matched if row["view_only"])
+    sign_in(client, "admin")
+    assert client.put(f"/api/admin/files/{policy['file_id']}/override", json={"grants": ["role:HR"]}).status_code == 200
+    assert search("2026").status_code == 403
+    sign_in(client, "rohan")
+    assert search("2026").json() == {"detail": "Search is for people who can add files"}
+    assert search("2026").status_code == 403
+    sign_in(client, "finance_user")
+    assert search("2026").json() == [row for row in matched if row != policy]
+    for q in (" a ", "a" * 101):
+        assert search(q).status_code == 422
+
+
+def test_file_search_orders_metadata_and_limits_results(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    for folder in ("HR", "HR/Reviews"):
+        for i in range(26):
+            store.add("meera", folder, f"batch-{i:02d}.pdf", PDF)
+    with store._catalog() as (db, _):
+        db.execute("""UPDATE files SET added_at = CASE
+                       WHEN name = 'batch-00.pdf' THEN NULL
+                       WHEN name = 'batch-25.pdf' THEN '2026-12-20T12:00:00+00:00'
+                       ELSE '2026-12-20T11:00:00+00:00' END WHERE name LIKE 'batch-%'""")
+    rows = client.get("/api/files/search", params={"q": "batch-"}).json()
+    expected = ["HR/Reviews/batch-25.pdf", "HR/batch-25.pdf"] + sorted(
+        f"{folder}/batch-{i:02d}.pdf" for folder in ("HR", "HR/Reviews") for i in range(1, 25))
+    assert [f"{row['folder']}/{row['name']}" for row in rows] == expected

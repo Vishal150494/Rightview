@@ -129,7 +129,7 @@ def test_first_add_crash_keeps_empty_catalog_for_startup(root, credentials, monk
     with TestClient(server.create_app(embedder, rules)):
         assert store.all_files() == []
         with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_empty_catalog_file_recovers_at_startup(root, credentials, tmp_path):
@@ -141,7 +141,7 @@ def test_empty_catalog_file_recovers_at_startup(root, credentials, tmp_path):
     with TestClient(server.create_app(FakeEmbedder(), rules)):
         assert store.all_files() == []
         with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 @pytest.mark.parametrize("point", [
@@ -157,10 +157,14 @@ def test_replace_crash(root, monkeypatch, point):
         pipeline.replace("meera", file_id, data, embedder, name="new.pdf")
     old_current = point in ("partial", "rename", "before_commit")
     expected_name = "a.pdf" if old_current else "new.pdf"
-    assert store.file_record(file_id)["name"] == expected_name
+    write = store.read_audit(action="add" if old_current else "replace")[0][0]
+    expected = (expected_name, len(text_pdf(OLD) if old_current else data), write["occurred_at"], "meera")
+    fields = ("name", "size_bytes", "added_at", "added_by")
+    assert tuple(store.file_record(file_id)[field] for field in fields) == expected
     assert_audience(HR, OLD if old_current else NEW if point == "ready" else [])
     recover(root, HR, OLD if old_current else NEW)
-    assert store.file_record(file_id)["name"] == expected_name
+    repaired = store.file_record(file_id)
+    assert tuple(repaired[field] for field in fields) == expected
 
 
 @pytest.mark.parametrize("point", ["before_commit", "after_commit", "after_unlink", "delete_chunks"])

@@ -12,7 +12,7 @@ from . import access
 from .lock import locked
 
 
-_FILES_SCHEMA = """
+_FILES_SCHEMA_V3 = """
     CREATE TABLE IF NOT EXISTS files (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         folder TEXT NOT NULL,
@@ -25,6 +25,19 @@ _FILES_SCHEMA = """
         chunk_count INTEGER NOT NULL DEFAULT 0,
         error TEXT,
         UNIQUE (folder, name)
+    )
+"""
+
+_FILES_SCHEMA = _FILES_SCHEMA_V3.replace(
+    "        UNIQUE (folder, name)",
+    "        size_bytes INTEGER,\n        added_at TEXT,\n        added_by TEXT,\n        UNIQUE (folder, name)",
+)
+
+_FOLDERS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS folders (
+        path TEXT PRIMARY KEY,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
     )
 """
 
@@ -58,7 +71,8 @@ _AUDIT_SCHEMA_V2 = (_AUDIT_SCHEMA_V1
              "'override_set', 'override_remove', 'rules_reload', 'audit_clear'")
     .replace("        question TEXT,", "        details TEXT,\n        question TEXT,"))
 
-_AUDIT_SCHEMA = _AUDIT_SCHEMA_V2.replace("'audit_clear'", "'audit_clear', 'leak_check'")
+_AUDIT_SCHEMA_V3 = _AUDIT_SCHEMA_V2.replace("'audit_clear'", "'audit_clear', 'leak_check'")
+_AUDIT_SCHEMA = _AUDIT_SCHEMA_V3.replace("'leak_check'", "'leak_check', 'folder'")
 
 _OVERRIDES_SCHEMA = """
     CREATE TABLE IF NOT EXISTS overrides (
@@ -82,7 +96,7 @@ _LEAK_RUNS_SCHEMA = """
 """
 
 AUDIT_ACTIONS = ("add", "replace", "delete", "move", "question", "remove",
-                 "override_set", "override_remove", "rules_reload", "audit_clear", "leak_check")
+                 "override_set", "override_remove", "rules_reload", "audit_clear", "leak_check", "folder")
 
 
 class StoreError(ValueError):
@@ -94,6 +108,10 @@ class FileMissing(StoreError):
 
 
 class FileNameExists(StoreError):
+    pass
+
+
+class FolderExists(StoreError):
     pass
 
 
@@ -148,13 +166,45 @@ def _replace_audit(db, old_schema, extra_columns=""):
                "excluded_chunk_count, below_floor_count, cited_files, outcome" + extra_columns)
     db.execute(f"INSERT INTO audit ({columns}) SELECT {columns} FROM audit_old")
     db.execute("DROP TABLE audit_old")
+    _restore_sequence(db, "audit", old_sequence)
+
+
+def _restore_sequence(db, table, old_sequence):
     if old_sequence:
-        db.execute("DELETE FROM sqlite_sequence WHERE name='audit'")
-        db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('audit', ?)", (old_sequence[0],))
+        db.execute("DELETE FROM sqlite_sequence WHERE name=?", (table,))
+        db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, old_sequence[0]))
 
 
-def _upgrade_catalog(db, version):
-    _checked_files(db)
+def _replace_files(db, files, old_rows):
+    old_sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name='files'").fetchone()
+    db.execute("ALTER TABLE files RENAME TO files_old")
+    db.execute(_FILES_SCHEMA)
+    db.execute("""
+        WITH history AS (
+            SELECT file_id, occurred_at, username,
+                   ROW_NUMBER() OVER (PARTITION BY file_id ORDER BY occurred_at DESC, id DESC) AS newest
+            FROM audit WHERE action IN ('add', 'replace')
+        )
+        INSERT INTO files (id, folder, name, storage_name, fingerprint, status, chunk_count, error,
+                           added_at, added_by)
+        SELECT f.id, f.folder, f.name, f.storage_name, f.fingerprint, f.status, f.chunk_count, f.error,
+               h.occurred_at, h.username
+        FROM files_old f LEFT JOIN history h ON h.file_id = f.id AND h.newest = 1
+    """)
+    for row in old_rows:
+        try:
+            size = (files / row["storage_name"]).stat().st_size
+        except FileNotFoundError:
+            continue
+        db.execute("UPDATE files SET size_bytes = ? WHERE id = ?", (size, row["id"]))
+    db.execute("DROP TABLE files_old")
+    _restore_sequence(db, "files", old_sequence)
+
+
+def _upgrade_catalog(db, files, version):
+    if not _schema_matches(db, "files", _FILES_SCHEMA_V3):
+        raise StoreError("Invalid Rightview catalog")
+    old_rows = _validated_file_rows(db)
     if version == 0:
         if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='audit'").fetchone():
             _replace_audit(db, _AUDIT_SCHEMA_V1)
@@ -164,20 +214,25 @@ def _upgrade_catalog(db, version):
     else:
         if not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA):
             raise StoreError("Invalid Rightview catalog")
-        _replace_audit(db, _AUDIT_SCHEMA_V2, ", details")
-    db.execute(_LEAK_RUNS_SCHEMA)
-    if not _schema_matches(db, "leak_runs", _LEAK_RUNS_SCHEMA):
+        _replace_audit(db, _AUDIT_SCHEMA_V3 if version == 3 else _AUDIT_SCHEMA_V2, ", details")
+    if version < 3:
+        db.execute(_LEAK_RUNS_SCHEMA)
+    db.execute(_FOLDERS_SCHEMA)
+    if (not _schema_matches(db, "leak_runs", _LEAK_RUNS_SCHEMA)
+            or not _schema_matches(db, "folders", _FOLDERS_SCHEMA)):
         raise StoreError("Invalid Rightview catalog")
-    db.execute("PRAGMA user_version = 3")
+    _replace_files(db, files, old_rows)
+    db.execute("PRAGMA user_version = 4")
 
 
 def _create_catalog(db):
     db.execute("BEGIN IMMEDIATE")
     db.execute(_FILES_SCHEMA)
+    db.execute(_FOLDERS_SCHEMA)
     db.execute(_AUDIT_SCHEMA)
     db.execute(_OVERRIDES_SCHEMA)
     db.execute(_LEAK_RUNS_SCHEMA)
-    db.execute("PRAGMA user_version = 3")
+    db.execute("PRAGMA user_version = 4")
     db.commit()
 
 
@@ -197,13 +252,15 @@ def _catalog(create=False, upgrade=False):
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if create and new:
                 _create_catalog(db)
-            elif upgrade and version in (0, 2):
+            elif upgrade and version in (0, 2, 3):
                 if version == 0 and db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
                     _create_catalog(db)
                 else:
                     db.execute("BEGIN IMMEDIATE")
-                    _upgrade_catalog(db, version)
-            elif (version != 3 or not _schema_matches(db, "audit", _AUDIT_SCHEMA)
+                    _upgrade_catalog(db, files, version)
+            elif (version != 4 or not _schema_matches(db, "audit", _AUDIT_SCHEMA)
+                  or not _schema_matches(db, "files", _FILES_SCHEMA)
+                  or not _schema_matches(db, "folders", _FOLDERS_SCHEMA)
                   or not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA)
                   or not _schema_matches(db, "leak_runs", _LEAK_RUNS_SCHEMA)):
                 raise StoreError("Invalid Rightview catalog")
@@ -259,12 +316,12 @@ def _store_bytes(files, data):
 
 
 def _audit_file(db, username, action, file_id, folder, name, fingerprint, new_folder=None,
-                details=None):
+                details=None, *, occurred_at=None):
     db.execute(
         """INSERT INTO audit
            (occurred_at, username, action, file_id, folder, name, fingerprint, new_folder, details)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (datetime.now(UTC).isoformat(), username, action, file_id, folder, name, fingerprint,
+        (occurred_at or datetime.now(UTC).isoformat(), username, action, file_id, folder, name, fingerprint,
          new_folder, json.dumps(details) if details is not None else None),
     )
 
@@ -281,13 +338,14 @@ def add(username, folder, name, data):
     with _catalog(create=True) as (db, files):
         _require_available(db, folder, name)
         storage_name, fingerprint = _store_bytes(files, data)
+        now = datetime.now(UTC).isoformat()
         cursor = db.execute(
-            """INSERT INTO files (folder, name, storage_name, fingerprint, status)
-               VALUES (?, ?, ?, ?, 'pending')""",
-            (folder, name, storage_name, fingerprint),
+            """INSERT INTO files (folder, name, storage_name, fingerprint, status, size_bytes, added_at, added_by)
+               VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)""",
+            (folder, name, storage_name, fingerprint, len(data), now, username),
         )
         file_id = cursor.lastrowid
-        _audit_file(db, username, "add", file_id, folder, name, fingerprint)
+        _audit_file(db, username, "add", file_id, folder, name, fingerprint, occurred_at=now)
         return file_id
 
 
@@ -305,12 +363,14 @@ def replace(username, file_id, data, *, name=None):
             _require_available(db, folder, name)
             details = {"previous_name": previous_name}
         storage_name, fingerprint = _store_bytes(files, data)
+        now = datetime.now(UTC).isoformat()
         db.execute(
             """UPDATE files SET name = ?, storage_name = ?, fingerprint = ?, status = 'pending',
-               chunk_count = 0, error = NULL WHERE id = ?""",
-            (name, storage_name, fingerprint, file_id),
+               chunk_count = 0, error = NULL, size_bytes = ?, added_at = ?, added_by = ? WHERE id = ?""",
+            (name, storage_name, fingerprint, len(data), now, username, file_id),
         )
-        _audit_file(db, username, "replace", file_id, folder, name, fingerprint, details=details)
+        _audit_file(db, username, "replace", file_id, folder, name, fingerprint,
+                    details=details, occurred_at=now)
     # The catalog must commit before the previous bytes can be removed.
     (files / row["storage_name"]).unlink(missing_ok=True)
 
@@ -374,6 +434,27 @@ def move(username, file_id, new_folder):
         _require_available(db, new_folder, row["name"])
         db.execute("UPDATE files SET folder = ? WHERE id = ?", (new_folder, file_id))
         _audit_file(db, username, "move", file_id, row["folder"], row["name"], row["fingerprint"], new_folder)
+
+
+def create_folder(username, folder):
+    folder = _folder(folder)
+    _require(access.may_add(username, folder))
+    with _catalog() as (db, _):
+        db.execute("BEGIN IMMEDIATE")
+        if (folder in access.rule_folders()
+                or db.execute("SELECT 1 FROM files WHERE folder = ? LIMIT 1", (folder,)).fetchone()
+                or db.execute("SELECT 1 FROM folders WHERE path = ?", (folder,)).fetchone()):
+            raise FolderExists("File operation refused")
+        now = datetime.now(UTC).isoformat()
+        db.execute("INSERT INTO folders (path, created_by, created_at) VALUES (?, ?, ?)",
+                   (folder, username, now))
+        _audit_file(db, username, "folder", None, folder, None, None, occurred_at=now)
+        return now
+
+
+def created_folders():
+    with _catalog() as (db, _):
+        return dict(db.execute("SELECT path, created_at FROM folders"))
 
 
 # Internal pipeline and search operations. Callers must enforce user access.
@@ -580,7 +661,8 @@ def file_statuses():
 def access_files():
     with _catalog() as (db, _):
         rows = db.execute(
-            """SELECT files.id AS file_id, folder, name, status, error, overrides.grants AS override
+            """SELECT files.id AS file_id, folder, name, status, error, size_bytes, added_at, added_by,
+                      overrides.grants AS override
                FROM files LEFT JOIN overrides ON overrides.file_id = files.id ORDER BY files.id"""
         ).fetchall()
         return [dict(row) | {"override": json.loads(row["override"]) if row["override"] is not None else None}
@@ -624,14 +706,13 @@ def all_files():
 
 
 def _checked_files(db):
-    if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+    if not _schema_matches(db, "files", _FILES_SCHEMA):
         raise StoreError("Invalid Rightview catalog")
-    # SQLite omits IF NOT EXISTS when it records the table definition.
-    schema = db.execute(
-        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'files'"
-    ).fetchone()
-    expected = _FILES_SCHEMA.replace("IF NOT EXISTS ", "")
-    if schema is None or schema[0].split() != expected.split():
+    return _validated_file_rows(db)
+
+
+def _validated_file_rows(db):
+    if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
         raise StoreError("Invalid Rightview catalog")
     rows = db.execute("SELECT * FROM files ORDER BY id").fetchall()
     if any(not re.fullmatch("[0-9a-f]{32}", row["storage_name"]) for row in rows):

@@ -13,7 +13,7 @@ from rightview.models import FakeModel
 from test_access import SETTINGS
 from test_my import loaded
 from test_search_api import sign_in
-from test_store import audit_rows, root
+from test_store import audit_rows, legacy_files, root
 
 
 PATH = "/api/admin/leak-check"
@@ -201,6 +201,7 @@ def test_catalog_v2_upgrade_preserves_audit_rows_and_sequence(root, keep_row):
     store.ensure_catalog()
     catalog = root / "catalog.sqlite3"
     with closing(sqlite3.connect(catalog)) as db, db:
+        legacy_files(db)
         db.execute("DROP TABLE audit")
         db.execute("DROP TABLE leak_runs")
         db.execute(store._AUDIT_SCHEMA_V2)
@@ -216,7 +217,7 @@ def test_catalog_v2_upgrade_preserves_audit_rows_and_sequence(root, keep_row):
     run = store.begin_leak_run("quick", "admin", None, 3)
     assert store.begin_leak_question(run, *leak_check.QUESTIONS[0], False) == 43
     with closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_admin_permissions_and_missing_demo(loaded, monkeypatch):

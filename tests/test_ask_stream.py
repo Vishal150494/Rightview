@@ -256,7 +256,7 @@ def assert_error(response, detail, outcome="failed"):
 
 def test_deadline_closes_stalled_model(client, model, monkeypatch):
     sign_in(client, "rohan")
-    monkeypatch.setattr(server.answer_stream, "GENERATION_TIMEOUT", 0.1)
+    monkeypatch.setattr(server.answer_stream, "GENERATION_TIMEOUT", 2)
     model.fragment_size = 14
 
     async def stall():

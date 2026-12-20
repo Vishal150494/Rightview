@@ -211,6 +211,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/files/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Files */
+        get: operations["search_files_api_files_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/files/{file_id}": {
         parameters: {
             query?: never;
@@ -256,6 +273,23 @@ export interface paths {
         put?: never;
         /** Replace File */
         post: operations["replace_file_api_files__file_id__replace_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Folder */
+        post: operations["create_folder_api_folders_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -540,6 +574,11 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** CreateFolderBody */
+        CreateFolderBody: {
+            /** Folder */
+            folder: string;
+        };
         /** FileChange */
         FileChange: {
             /** File Id */
@@ -555,6 +594,10 @@ export interface components {
         };
         /** FileEntry */
         FileEntry: {
+            /** Added At */
+            added_at: string | null;
+            /** Added By */
+            added_by: string | null;
             /** File Id */
             file_id: number;
             /** Folder */
@@ -565,6 +608,8 @@ export interface components {
             name: string;
             /** Reason */
             reason: string | null;
+            /** Size Bytes */
+            size_bytes: number | null;
             /** Status */
             status: string;
         };
@@ -578,6 +623,29 @@ export interface components {
             name: string;
             /** Status */
             status: string;
+        };
+        /** FileSearchResult */
+        FileSearchResult: {
+            /** Added At */
+            added_at: string | null;
+            /** Added By */
+            added_by: string | null;
+            /** File Id */
+            file_id: number;
+            /** Folder */
+            folder: string;
+            /** Has Override */
+            has_override: boolean;
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string | null;
+            /** Size Bytes */
+            size_bytes: number | null;
+            /** Status */
+            status: string;
+            /** View Only */
+            view_only: boolean;
         };
         /** FolderChange */
         FolderChange: {
@@ -724,6 +792,10 @@ export interface components {
         };
         /** MovedFile */
         MovedFile: {
+            /** Added At */
+            added_at: string | null;
+            /** Added By */
+            added_by: string | null;
             audience: components["schemas"]["UploadAudience"];
             /** File Id */
             file_id: number;
@@ -735,6 +807,8 @@ export interface components {
             name: string;
             /** Reason */
             reason: string | null;
+            /** Size Bytes */
+            size_bytes: number | null;
             /** Status */
             status: string;
         };
@@ -809,10 +883,18 @@ export interface components {
         };
         /** UploadFolder */
         UploadFolder: {
+            /** Created */
+            created: boolean;
             /** Everyone */
             everyone: boolean;
+            /** File Count */
+            file_count: number;
             /** Folder */
             folder: string;
+            /** Last Added At */
+            last_added_at: string | null;
+            /** Personal Owner */
+            personal_owner: string | null;
             /** Readers */
             readers: string[];
         };
@@ -1293,6 +1375,37 @@ export interface operations {
             };
         };
     };
+    search_files_api_files_search_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileSearchResult"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_file_api_files__file_id__delete: {
         parameters: {
             query?: never;
@@ -1395,6 +1508,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndexedFile"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_folder_api_folders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFolderBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadFolder"];
                 };
             };
             /** @description Conflict */
