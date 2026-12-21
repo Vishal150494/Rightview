@@ -49,6 +49,14 @@ def test_access_tables_scroll_in_their_own_boxes(login, width, height):
     assert box.evaluate("e => getComputedStyle(e).overflowY") == "auto"
     assert box.evaluate("e => e.getBoundingClientRect().height") <= min(0.5 * height, 520) + 1
     assert folders.locator("thead").evaluate("e => getComputedStyle(e).position") == "sticky"
+    # Folder names stay on one line; on a phone the table scrolls sideways inside its own box.
+    name = folders.get_by_role("button", name="Folder Archive").locator("span.font-mono")
+    line = name.evaluate("e => parseFloat(getComputedStyle(e).lineHeight)")
+    assert name.evaluate("e => e.getBoundingClientRect().height") <= line + 1
+    assert name.evaluate("e => e.getBoundingClientRect().width") > name.evaluate("e => e.textContent.length") * 5
+    if width < 560:
+        assert box.evaluate("e => e.scrollWidth > e.clientWidth")
+        assert box.evaluate("e => getComputedStyle(e).overflowX") == "auto"
     region = admin.get_by_role("region", name="Problems")
     expect(region).to_be_visible()
     problems = region.get_by_role("list")

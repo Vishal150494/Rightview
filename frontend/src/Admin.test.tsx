@@ -536,6 +536,14 @@ test('the folders table and the problems list scroll in their own boxes', async 
   expect(table.parentElement!.className).toContain('max-h-[min(50svh,520px)]')
   expect(table.parentElement!.className).toContain('overflow-auto')
   expect(table.querySelector('thead')!.className).toMatch(/\bsticky\b.*\btop-0\b/)
+  // On a phone the table scrolls sideways in its box rather than breaking folder names letter by letter.
+  expect(table.className).toContain('min-w-[560px]')
+  const names = table.querySelectorAll('button[aria-label^="Folder "] span.font-mono')
+  expect(names.length).toBeGreaterThan(0)
+  for (const name of Array.from(names)) {
+    expect(name.className).toContain('whitespace-nowrap')
+    expect(name.className).not.toContain('overflow-wrap:anywhere')
+  }
   const list = within(screen.getByRole('region', { name: 'Problems' })).getByRole('list')
   expect(list.className).toContain('max-h-[min(50svh,520px)]')
   expect(list.className).toContain('overflow-y-auto')

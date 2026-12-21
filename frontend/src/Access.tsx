@@ -188,7 +188,7 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
       <td className={cell}>
         <button type="button" aria-label={`Folder ${node.name}`} aria-expanded={open} onClick={() => toggle(node.path)}
           className="flex min-h-11 items-center gap-2 text-left hover:text-primary focus-visible:outline-2" style={{ paddingLeft: `${(node.path.split('/').length - 1) * 16}px` }}>
-          <span aria-hidden="true">{open ? '▾' : '▸'}</span><Folder size={20} strokeWidth={1.75} /><span className="font-mono [overflow-wrap:anywhere]">{node.name}</span>
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span><Folder size={20} strokeWidth={1.75} className="shrink-0" /><span className="font-mono whitespace-nowrap">{node.name}</span>
           <span className="sr-only">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}{hasOverride && ' Override'}</span>
         </button>
       </td>
@@ -311,7 +311,7 @@ export default function Access() {
     {map.data && status.data?.rules_valid && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
       <section aria-label="Folders" className="min-w-0 space-y-3">
         <h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Folders</h2>
-        <div className={`${scrollBox} overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full text-left text-sm"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
+        <div className={`${scrollBox} overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full min-w-[560px] text-left text-sm"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
           <FolderBranch key={node.path} node={node} map={map.data} expanded={expanded}
             toggle={toggle} select={setSelectedId} />)}</tbody></table></div>
       </section>
