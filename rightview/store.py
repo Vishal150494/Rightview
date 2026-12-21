@@ -732,17 +732,31 @@ def read_audit(before=None, limit=100, action=None, username=None):
         return entries, entries[-1]["id"] if len(rows) > limit else None
 
 
-def export_audit(username, start, end):
-    """Audit rows from start to end (UTC dates, inclusive), oldest first. Records the export itself."""
+def export_audit(username, start, end, label_start, label_end):
+    """Audit rows from start to end (aware UTC datetimes, both included), oldest first.
+
+    Records the export itself with the dates the admin picked and the exact instants used.
+    """
+    second = timedelta(seconds=1)
     with _audit_catalog() as db:
+        # Stored times are UTC isoformat strings; the string range is widened by a second and
+        # the exact bounds are applied after parsing, so fractional seconds compare correctly.
         rows = db.execute(
-            """SELECT occurred_at, username, action, folder, name, new_folder, outcome, details
-               FROM audit WHERE occurred_at >= ? AND occurred_at < ? ORDER BY id""",
-            (start.isoformat(), (end + timedelta(days=1)).isoformat()),
+            """SELECT occurred_at, username, action, folder, name, new_folder, question, outcome, details
+               FROM audit WHERE occurred_at >= ? AND occurred_at <= ? ORDER BY id""",
+            ((start - second).isoformat(), (end + second).isoformat()),
         ).fetchall()
         entries = []
         for row in rows:
             entry = dict(row)
+            try:
+                moment = datetime.fromisoformat(entry["occurred_at"])
+            except ValueError:
+                raise AuditError(AUDIT_FAILURE) from None
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=UTC)
+            if not start <= moment <= end:
+                continue
             if entry["details"] is not None:
                 entry["details"] = json.loads(entry["details"])
                 if not isinstance(entry["details"], dict):
@@ -751,7 +765,8 @@ def export_audit(username, start, end):
         db.execute("""INSERT INTO audit (occurred_at, username, action, details)
                       VALUES (?, ?, 'export', ?)""",
                    (datetime.now(UTC).isoformat(), username,
-                    json.dumps({"start": start.isoformat(), "end": end.isoformat(), "rows": len(entries)})))
+                    json.dumps({"start": label_start, "end": label_end, "from": start.isoformat(),
+                                "to": end.isoformat(), "rows": len(entries)})))
         return entries
 
 

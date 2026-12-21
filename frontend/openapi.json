@@ -2093,7 +2093,7 @@
             "name": "start",
             "required": true,
             "schema": {
-              "format": "date",
+              "maxLength": 40,
               "title": "Start",
               "type": "string"
             }
@@ -2103,9 +2103,43 @@
             "name": "end",
             "required": true,
             "schema": {
-              "format": "date",
+              "maxLength": 40,
               "title": "End",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "label_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "label_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label End"
             }
           }
         ],

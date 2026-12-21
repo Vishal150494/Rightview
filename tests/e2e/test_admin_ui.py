@@ -1,7 +1,7 @@
 """Sprint 8c admin screens: audit export and the Access page scroll boxes."""
 import csv
 import io
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 
 import pytest
 from playwright.sync_api import expect
@@ -17,17 +17,24 @@ def test_audit_log_downloads_as_csv(login, theme):
     admin.get_by_role("link", name="Audit").click()
     admin.get_by_role("button", name="Download log").click()
     dialog = admin.get_by_role("dialog", name="Download log")
-    today = datetime.now(UTC).date()
-    start = str(today - timedelta(days=29))
+    # Local calendar days in the browser's time zone, sent as UTC instants.
+    start, today, first = admin.evaluate("""() => {
+        const pad = n => String(n).padStart(2, '0')
+        const day = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+        const now = new Date()
+        const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)
+        return [day(from), day(now), from.toISOString()]
+    }""")
     expect(dialog.get_by_label("From")).to_have_value(start)
-    expect(dialog.get_by_label("To")).to_have_value(str(today))
+    expect(dialog.get_by_label("To")).to_have_value(today)
     with admin.expect_download() as info:
         dialog.get_by_role("link", name="Download CSV").click()
     download = info.value
     assert download.suggested_filename == f"rightview-audit-{start}-to-{today}.csv"
     rows = list(csv.reader(io.StringIO(open(download.path(), encoding="utf-8").read())))
-    assert rows[0] == ["occurred_at", "user", "action", "folder", "file", "details"]
-    assert all(row[0][:10] >= start for row in rows[1:])
+    assert rows[0] == ["occurred_at", "user", "action", "folder", "file", "question", "details"]
+    first = datetime.fromisoformat(first.replace("Z", "+00:00"))
+    assert all(datetime.fromisoformat(row[0]) >= first for row in rows[1:])
     dialog.get_by_role("button", name="Close").click()
     admin.get_by_label("Action").select_option("export")
     expect(admin.get_by_role("cell", name=f"{start} to {today}, {len(rows) - 1} rows").first).to_be_visible()

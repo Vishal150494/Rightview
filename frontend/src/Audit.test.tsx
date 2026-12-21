@@ -111,38 +111,51 @@ test('audit 503 displays the unavailable message', async () => {
   expect(await screen.findByText('Audit log unavailable')).toBeTruthy()
 })
 
-test('download log offers the last 30 UTC days as a plain CSV link and checks the range', async () => {
+test('download log offers the last 30 local days and sends them as UTC instants', async () => {
+  // Node reads TZ when it changes; the test runs in Node, so set the browser's time zone this way.
+  const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env
+  const zone = env.TZ
+  env.TZ = 'Asia/Kolkata'
+  // 05:00 on Dec 22 in India is still Dec 21 in UTC: the dialog follows the local calendar.
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T23:30:00Z') })
   history.replaceState(null, '', '/admin/audit')
   const request = vi.fn(async (url: string) => {
     if (url === '/api/me') return Response.json(identity)
     if (url === '/api/health') return Response.json({ status: 'ok' })
     if (url === '/api/admin/access-map') return Response.json({ users: [], folders: [], files: [] })
-    if (url.startsWith('/api/admin/audit?')) return Response.json({ entries: [{ ...entry, id: 13, action: 'export', question: null, outcome: null, details: { start: '2026-11-22', end: '2026-12-21', rows: 4 } }], next_before: null })
+    if (url.startsWith('/api/admin/audit?')) return Response.json({ entries: [{ ...entry, id: 13, action: 'export', question: null, outcome: null, details: { start: '2026-11-23', end: '2026-12-22', rows: 4 } }], next_before: null })
     throw new Error(`Unexpected ${url}`)
   })
   vi.stubGlobal('fetch', request)
+  const query = (href: string | null) => { const out: Record<string, string> = {}; new URL(href!, 'http://x').searchParams.forEach((value, key) => { out[key] = value }); return out }
   try {
     render(<App />)
-    expect(await screen.findByText('2026-11-22 to 2026-12-21, 4 rows')).toBeTruthy()
+    expect(await screen.findByText('2026-11-23 to 2026-12-22, 4 rows')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Download log' }))
     const dialog = await screen.findByRole('dialog', { name: 'Download log' })
+    expect(dialog.textContent).toContain('Days are in your time zone, like the times in the table.')
     const from = screen.getByLabelText('From') as HTMLInputElement
     const to = screen.getByLabelText('To') as HTMLInputElement
-    expect([from.value, to.value]).toEqual(['2026-11-22', '2026-12-21'])
+    expect([from.value, to.value]).toEqual(['2026-11-23', '2026-12-22'])
     const link = screen.getByRole('link', { name: 'Download CSV' })
-    expect(link.getAttribute('href')).toBe('/api/admin/audit/export?start=2026-11-22&end=2026-12-21')
+    expect(link.getAttribute('href')!.startsWith('/api/admin/audit/export?')).toBe(true)
+    expect(query(link.getAttribute('href'))).toEqual({
+      start: '2026-11-22T18:30:00.000Z', end: '2026-12-22T18:29:59.999Z', label_start: '2026-11-23', label_end: '2026-12-22',
+    })
     expect(link.hasAttribute('download')).toBe(true)
-    fireEvent.change(from, { target: { value: '2026-12-22' } })
+    fireEvent.change(from, { target: { value: '2026-12-23' } })
     expect(screen.getByRole('alert').textContent).toBe('From must be on or before To.')
     expect((screen.getByRole('button', { name: 'Download CSV' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(from, { target: { value: '2025-12-20' } })
-    expect(screen.getByRole('alert').textContent).toBe('Choose at most 366 days.')
     fireEvent.change(from, { target: { value: '2025-12-21' } })
-    expect(screen.getByRole('link', { name: 'Download CSV' }).getAttribute('href')).toBe('/api/admin/audit/export?start=2025-12-21&end=2026-12-21')
-    expect(dialog).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('Choose at most 366 days.')
+    fireEvent.change(from, { target: { value: '2025-12-22' } })
+    expect(query(screen.getByRole('link', { name: 'Download CSV' }).getAttribute('href'))).toEqual({
+      start: '2025-12-21T18:30:00.000Z', end: '2026-12-22T18:29:59.999Z', label_start: '2025-12-22', label_end: '2026-12-22',
+    })
     expect(request.mock.calls.some(([url]) => url.startsWith('/api/admin/audit/export'))).toBe(false)
   } finally {
     vi.useRealTimers()
+    if (zone === undefined) delete env.TZ
+    else env.TZ = zone
   }
 })

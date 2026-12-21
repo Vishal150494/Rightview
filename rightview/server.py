@@ -6,7 +6,7 @@ import logging
 import re
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from threading import Lock
@@ -465,16 +465,43 @@ def _csv_cell(value):
 def _audit_csv(entries):
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
-    writer.writerow(["occurred_at", "user", "action", "folder", "file", "details"])
+    writer.writerow(["occurred_at", "user", "action", "folder", "file", "question", "details"])
     for entry in entries:
         folder = entry["folder"]
         if entry["new_folder"]:
             folder = f"{folder} -> {entry['new_folder']}"
         details = ({"outcome": entry["outcome"]} if entry["outcome"] else {}) | (entry["details"] or {})
+        # The Audit table shows question text for question rows only; the export matches it.
+        question = entry["question"] if entry["action"] == "question" else None
         writer.writerow([_csv_cell(value) for value in (
-            entry["occurred_at"], entry["username"], entry["action"], folder, entry["name"],
+            entry["occurred_at"], entry["username"], entry["action"], folder, entry["name"], question,
             json.dumps(details, ensure_ascii=False, separators=(",", ":")) if details else "")])
     return out.getvalue()
+
+
+_DAY = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+
+
+def _export_bound(value, end):
+    """(UTC instant, YYYY-MM-DD label) for an export bound, or None if invalid.
+
+    A date means a whole UTC day (its start, or its last microsecond for the end); a timestamp
+    must carry a time zone and is used as given.
+    """
+    try:
+        if re.fullmatch(_DAY, value):
+            day = date.fromisoformat(value)
+            moment = datetime.combine(day, datetime.min.time(), UTC)
+            if end:
+                moment += timedelta(days=1, microseconds=-1)
+            return moment, day.isoformat()
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if moment.tzinfo is None or not re.fullmatch(r"[0-9T:.+\-Z]+", value):
+        return None
+    moment = moment.astimezone(UTC)
+    return moment, moment.date().isoformat()
 
 
 def _access_file(row, usernames):
@@ -1272,17 +1299,29 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
 
     @app.get("/api/admin/audit/export", response_class=Response,
              responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}})
-    def export_audit(start: date, end: date, user: Identity = Depends(require_admin)):
+    def export_audit(start: Annotated[str, Query(max_length=40)], end: Annotated[str, Query(max_length=40)],
+                     label_start: Annotated[str | None, Query(pattern=_DAY)] = None,
+                     label_end: Annotated[str | None, Query(pattern=_DAY)] = None,
+                     user: Identity = Depends(require_admin)):
         headers = {"Cache-Control": "no-store"}
-        if start > end:
+        first, last = _export_bound(start, False), _export_bound(end, True)
+        if first is None or last is None:
+            raise HTTPException(422, "Use dates (YYYY-MM-DD) or ISO 8601 times with a time zone.", headers=headers)
+        if (label_start is None) != (label_end is None):
+            raise HTTPException(422, "Give both label dates or neither.", headers=headers)
+        if label_start is None:
+            label_start, label_end = first[1], last[1]
+        if first[0] > last[0] or label_start > label_end:
             raise HTTPException(422, "The start date must be on or before the end date.", headers=headers)
-        if (end - start).days + 1 > 366:
+        # Local calendar days may be 366 days plus a daylight-saving hour long.
+        if last[0] - first[0] >= timedelta(days=366, hours=1):
             raise HTTPException(422, "Choose at most 366 days.", headers=headers)
         try:
-            entries = store.export_audit(user.username, start, end)
+            entries = store.export_audit(user.username, first[0], last[0], label_start, label_end)
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE, headers=headers) from None
-        headers["Content-Disposition"] = f'attachment; filename="rightview-audit-{start}-to-{end}.csv"'
+        # Only digits and dashes reach the file name.
+        headers["Content-Disposition"] = f'attachment; filename="rightview-audit-{label_start}-to-{label_end}.csv"'
         return Response(_audit_csv(entries), media_type="text/csv; charset=utf-8", headers=headers)
 
     @app.post("/api/admin/audit/clear")

@@ -11,8 +11,23 @@ import { Alert, AlertDescription } from './components/ui/alert'
 type Entry = components['schemas']['AuditEntry']
 const actions = ['question', 'add', 'replace', 'delete', 'move', 'remove', 'folder', 'override_set', 'override_remove', 'rules_reload', 'audit_clear', 'export', 'user_add', 'user_remove', 'password_reset', 'password_change']
 const DAY = 86_400_000
-// The export takes whole UTC days, like the stored timestamps.
-const utcDate = (daysAgo = 0) => new Date(Date.now() - daysAgo * DAY).toISOString().slice(0, 10)
+const pad = (n: number) => String(n).padStart(2, '0')
+// The table shows local times, so the export dates are local calendar days too.
+function localDate(daysAgo = 0) {
+  const now = new Date()
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo)
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`
+}
+/** The UTC instants for the start of From and the end of To in the browser's time zone. */
+function exportHref(from: string, to: string) {
+  const [fy, fm, fd] = from.split('-').map(Number)
+  const [ty, tm, td] = to.split('-').map(Number)
+  const start = new Date(fy, fm - 1, fd)
+  const end = new Date(new Date(ty, tm - 1, td + 1).getTime() - 1)
+  return '/api/admin/audit/export?' + new URLSearchParams({
+    start: start.toISOString(), end: end.toISOString(), label_start: from, label_end: to,
+  })
+}
 
 function list(value: unknown) {
   return Array.isArray(value) ? value.map(item => typeof item === 'string' ? item === 'everyone' ? 'Everyone' : item.replace(/^(role|user):/, '') : String(item)).join(', ') || 'Nobody' : value === null ? 'folder rule' : String(value ?? '')
@@ -62,8 +77,8 @@ export default function Audit() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
-  const [from, setFrom] = useState(() => utcDate(29))
-  const [to, setTo] = useState(() => utcDate())
+  const [from, setFrom] = useState(() => localDate(29))
+  const [to, setTo] = useState(() => localDate())
   const map = useQuery({ queryKey: ['admin', 'map'], queryFn: () => api(cache, '/api/admin/access-map'), retry: false })
   const page = useQuery({ queryKey: ['audit', action, username], retry: false,
     queryFn: () => api(cache, '/api/admin/audit', 'GET', { limit: 50, action: action || null, username: username || null }) })
@@ -95,7 +110,7 @@ export default function Audit() {
   }
   const span = from && to ? Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1 : 0
   const exportError = !from || !to ? 'Choose both dates.' : span < 1 ? 'From must be on or before To.' : span > 366 ? 'Choose at most 366 days.' : ''
-  function openExport() { setFrom(utcDate(29)); setTo(utcDate()); setExporting(true) }
+  function openExport() { setFrom(localDate(29)); setTo(localDate()); setExporting(true) }
   const queryError = page.error instanceof ApiError && page.error.status !== 503 ? page.error.detail : 'Audit log unavailable'
   return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
     <header className="flex flex-wrap items-center justify-between gap-4"><h1 className="text-[28px] leading-9 font-semibold">Audit log</h1><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={openExport}>Download log</Button>{newest != null && <Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log</Button>}</div></header>
@@ -104,7 +119,7 @@ export default function Audit() {
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Popup className="fixed bottom-3 left-1/2 z-50 max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 space-y-3 overflow-y-auto rounded-[14px] border bg-card p-4 text-card-foreground shadow-card md:bottom-auto md:top-1/2 md:-translate-y-1/2 [overflow-wrap:anywhere]">
           <Dialog.Title className="font-semibold">Download log</Dialog.Title>
-          <Dialog.Description className="text-sm text-muted-foreground">A CSV file of the log from the first day to the last, both included. Dates are in UTC. The download is recorded in the log.</Dialog.Description>
+          <Dialog.Description className="text-sm text-muted-foreground">A CSV file of the log from the first day to the last, both included. Days are in your time zone, like the times in the table. The download is recorded in the log.</Dialog.Description>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 space-y-2"><Label htmlFor="audit-from">From</Label><Input id="audit-from" type="date" className="dark:[color-scheme:dark]" value={from} onChange={e => setFrom(e.target.value)} /></div>
             <div className="min-w-0 space-y-2"><Label htmlFor="audit-to">To</Label><Input id="audit-to" type="date" className="dark:[color-scheme:dark]" value={to} onChange={e => setTo(e.target.value)} /></div>
@@ -112,7 +127,7 @@ export default function Audit() {
           {exportError && <p role="alert" className="text-sm text-destructive">{exportError}</p>}
           <div className="flex flex-wrap gap-2">
             {exportError ? <Button disabled>Download CSV</Button>
-              : <a className={buttonVariants()} href={'/api/admin/audit/export?' + new URLSearchParams({ start: from, end: to })} download>Download CSV</a>}
+              : <a className={buttonVariants()} href={exportHref(from, to)} download>Download CSV</a>}
             <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
           </div>
         </Dialog.Popup>

@@ -1,6 +1,6 @@
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 import pytest
@@ -123,7 +123,7 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
     first = store.add("meera", "HR", "first.pdf", b"one")
     store.set_override("admin", first, ["role:HR"])
     store.create_folder("meera", "HR/Empty")
-    store.export_audit("admin", datetime(2026, 1, 1).date(), datetime(2026, 1, 1).date())
+    store.export_audit("admin", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC), "2026-01-01", "2026-01-01")
     before = snapshot(root)
     folders = store.created_folders()
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
@@ -154,7 +154,7 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
         assert [tuple(row) for row in db.execute("SELECT path, readers, everyone, adders FROM folders")] == [
             ("HR/Empty", None, None, None)]
     assert store.top_folder_rules() == []
-    store.export_audit("admin", datetime(2026, 1, 1).date(), datetime(2026, 1, 2).date())
+    store.export_audit("admin", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 3, tzinfo=UTC), "2026-01-01", "2026-01-02")
     assert audit_rows(root)[-1]["id"] == 41 and audit_rows(root)[-1]["action"] == "export"
     store.record_user_action("admin", "user_add", "kiran")
     assert audit_rows(root)[-1]["action"] == "user_add"

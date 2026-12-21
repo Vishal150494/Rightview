@@ -1228,6 +1228,8 @@ export interface operations {
             query: {
                 start: string;
                 end: string;
+                label_start?: string | null;
+                label_end?: string | null;
             };
             header?: never;
             path?: never;
