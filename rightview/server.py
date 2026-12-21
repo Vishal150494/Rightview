@@ -1,7 +1,11 @@
+import csv
 import hmac
+import io
+import json
 import logging
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
+from datetime import date
 from functools import partial
 from pathlib import Path
 from threading import Lock
@@ -46,7 +50,7 @@ class SecurityHeadersMiddleware:
         async def add_headers(message: Message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear",
+                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear", "/api/admin/audit/export",
                                      "/api/admin/leak-check", "/api/admin/leak-check/cancel"):
                     headers["Cache-Control"] = "no-store"
                 for name, value in (
@@ -385,6 +389,27 @@ class AuditClearBody:
 @dataclass
 class AuditClearResult:
     deleted: int
+
+
+def _csv_cell(value):
+    text = "" if value is None else str(value)
+    # Spreadsheets run cells that start with these characters as formulas.
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+def _audit_csv(entries):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(["occurred_at", "user", "action", "folder", "file", "details"])
+    for entry in entries:
+        folder = entry["folder"]
+        if entry["new_folder"]:
+            folder = f"{folder} -> {entry['new_folder']}"
+        details = ({"outcome": entry["outcome"]} if entry["outcome"] else {}) | (entry["details"] or {})
+        writer.writerow([_csv_cell(value) for value in (
+            entry["occurred_at"], entry["username"], entry["action"], folder, entry["name"],
+            json.dumps(details, ensure_ascii=False, separators=(",", ":")) if details else "")])
+    return out.getvalue()
 
 
 def _access_file(row, usernames):
@@ -977,6 +1002,21 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         except (TypeError, ValueError, KeyError):
             raise HTTPException(503, store.AUDIT_FAILURE,
                                 headers={"Cache-Control": "no-store"}) from None
+
+    @app.get("/api/admin/audit/export", response_class=Response,
+             responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}})
+    def export_audit(start: date, end: date, user: Identity = Depends(require_admin)):
+        headers = {"Cache-Control": "no-store"}
+        if start > end:
+            raise HTTPException(422, "The start date must be on or before the end date.", headers=headers)
+        if (end - start).days + 1 > 366:
+            raise HTTPException(422, "Choose at most 366 days.", headers=headers)
+        try:
+            entries = store.export_audit(user.username, start, end)
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE, headers=headers) from None
+        headers["Content-Disposition"] = f'attachment; filename="rightview-audit-{start}-to-{end}.csv"'
+        return Response(_audit_csv(entries), media_type="text/csv; charset=utf-8", headers=headers)
 
     @app.post("/api/admin/audit/clear")
     def clear_audit(body: AuditClearBody, response: Response,

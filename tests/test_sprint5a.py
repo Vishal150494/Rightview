@@ -41,7 +41,7 @@ def test_catalog_accepts_new_audit_actions(root):
         for action in ("remove", "override_set", "override_remove", "rules_reload", "audit_clear"):
             db.execute("INSERT INTO audit (occurred_at, username, action) VALUES (CURRENT_TIMESTAMP, 'admin', ?)",
                        (action,))
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_override_search_admin_cap_and_empty(loaded):
@@ -234,7 +234,7 @@ def test_sprint4_catalog_upgrades_once_at_startup(loaded):
     assert [(row["id"], row["action"]) for row in rows] == [(5, "add"), (8, "question")]
     assert all(row["details"] is None for row in rows)
     with closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
     store.set_override("admin", file_id(1), [])
     assert audit_rows(store.data_dir())[-1]["id"] == 21
     before = audit_rows(store.data_dir())
@@ -242,7 +242,7 @@ def test_sprint4_catalog_upgrades_once_at_startup(loaded):
         pass
     assert audit_rows(store.data_dir()) == before
     with closing(sqlite3.connect(catalog)) as db, db:
-        db.execute("PRAGMA user_version = 5")
+        db.execute("PRAGMA user_version = 6")
     with pytest.raises(store.StoreError, match="Invalid Rightview catalog"), TestClient(
         server.create_app(loaded, SETTINGS)):
         pytest.fail("Server started with a future catalog")

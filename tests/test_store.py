@@ -48,7 +48,7 @@ def legacy_files(db):
 
 def test_fresh_audit_accepts_pending_and_all_question_outcomes(root):
     with store._catalog(create=True) as (db, _):
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         insert = """INSERT INTO audit
             (occurred_at, username, action, question, personal, sent_files,
              scope_file_count, excluded_chunk_count, below_floor_count, cited_files, outcome)
@@ -114,18 +114,50 @@ def test_upgrade_v3_preserves_files_and_backfills_details(root):
     assert store.access_files()[0]["override"] == ["role:HR"]
     assert audit_rows(root) == history
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
     assert store.add("meera", "HR", "new.pdf", b"new") == 31
     assert audit_rows(root)[-1]["id"] == 41
 
 
-@pytest.mark.parametrize("version", [3, 4])
+def test_upgrade_v4_keeps_every_row_and_allows_export(root):
+    first = store.add("meera", "HR", "first.pdf", b"one")
+    store.set_override("admin", first, ["role:HR"])
+    store.create_folder("meera", "HR/Empty")
+    store.export_audit("admin", datetime(2026, 1, 1).date(), datetime(2026, 1, 1).date())
+    before = snapshot(root)
+    folders = store.created_folders()
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        db.execute("DELETE FROM audit WHERE action = 'export'")
+        db.execute("ALTER TABLE audit RENAME TO audit_new")
+        db.execute(store._AUDIT_SCHEMA_V4)
+        db.execute("INSERT INTO audit SELECT * FROM audit_new")
+        db.execute("DROP TABLE audit_new")
+        db.execute("UPDATE sqlite_sequence SET seq=40 WHERE name='audit'")
+        db.execute("PRAGMA user_version = 4")
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO audit (occurred_at, username, action) VALUES ('x', 'admin', 'export')")
+    history = audit_rows(root)
+    with pytest.raises(store.StoreError, match="Invalid Rightview catalog"):
+        store.file_record(first)
+    store.ensure_catalog()
+    assert snapshot(root) == before
+    assert store.created_folders() == folders
+    assert store.access_files()[0]["override"] == ["role:HR"]
+    assert audit_rows(root) == history
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+    store.export_audit("admin", datetime(2026, 1, 1).date(), datetime(2026, 1, 2).date())
+    assert audit_rows(root)[-1]["id"] == 41 and audit_rows(root)[-1]["action"] == "export"
+
+
+@pytest.mark.parametrize("version", [3, 4, 5])
 def test_unexpected_files_schema_is_rejected(root, version):
     store.ensure_catalog()
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
         if version == 3:
             legacy_files(db)
-            db.execute("PRAGMA user_version = 3")
+        if version < 5:
+            db.execute(f"PRAGMA user_version = {version}")
         db.execute("ALTER TABLE files ADD COLUMN unexpected TEXT")
     with pytest.raises(store.StoreError, match="Invalid Rightview catalog"):
         store.ensure_catalog()

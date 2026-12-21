@@ -289,3 +289,72 @@ def test_malformed_audit_file_list_returns_503(client):
     response = client.get(AUDIT, params={"action": "question"})
     assert (response.status_code, response.json()) == (503, {"detail": "Audit log unavailable"})
     assert response.headers["Cache-Control"] == "no-store"
+
+
+EXPORT = "/api/admin/audit/export"
+
+
+def test_audit_export_csv_is_admin_only_dated_and_audited(client):
+    import csv
+    import io
+    from datetime import UTC, datetime, timedelta
+
+    client, _ = client
+    today = datetime.now(UTC).date()
+    params = {"start": str(today - timedelta(days=29)), "end": str(today)}
+    assert client.get(EXPORT, params=params).status_code == 401
+    sign_in(client, "meera")
+    assert client.get(EXPORT, params=params).status_code == 403
+    with closing(sqlite3.connect(store.data_dir() / "catalog.sqlite3")) as db, db:
+        db.execute("""INSERT INTO audit (occurred_at, username, action, folder)
+                      VALUES (?, 'meera', 'folder', '=SUM(A1)')""", (datetime.now(UTC).isoformat(),))
+        db.execute("""INSERT INTO audit (occurred_at, username, action, folder, name, new_folder)
+                      VALUES (?, '@meera', 'move', 'HR', '+evil.pdf', 'Policies')""",
+                   ((datetime.now(UTC) - timedelta(days=40)).isoformat(),))
+        db.execute("""INSERT INTO audit (occurred_at, username, action, question, personal, outcome)
+                      VALUES (?, 'rohan', 'question', 'Secret question text?', 0, 'refused')""",
+                   (datetime.now(UTC).isoformat(),))
+    sign_in(client, "admin")
+    before = audit_rows(store.data_dir())
+    response = client.get(EXPORT, params=params)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/csv; charset=utf-8"
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="rightview-audit-{params["start"]}-to-{params["end"]}.csv"')
+    assert response.headers["cache-control"] == "no-store"
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert rows[0] == ["occurred_at", "user", "action", "folder", "file", "details"]
+    in_range = [row for row in before if row["occurred_at"][:10] >= params["start"]]
+    assert [row[2] for row in rows[1:]] == [row["action"] for row in in_range]
+    assert ["'=SUM(A1)", ""] == next(row[3:5] for row in rows if row[2] == "folder")
+    assert next(row for row in rows if row[2] == "question")[5] == '{"outcome":"refused"}'
+    assert "Secret question text" not in response.text and "@meera" not in response.text
+    assert all(row[1] != "'@meera" for row in rows)
+    export = audit_rows(store.data_dir())[-1]
+    assert (export["username"], export["action"]) == ("admin", "export")
+    assert json.loads(export["details"]) == {**params, "rows": len(rows) - 1}
+
+    old = {"start": str(today - timedelta(days=45)), "end": str(today - timedelta(days=35))}
+    rows = list(csv.reader(io.StringIO(client.get(EXPORT, params=old).text)))
+    assert rows[1:] == [[rows[1][0], "'@meera", "move", "HR -> Policies", "'+evil.pdf", ""]]
+
+    count = len(audit_rows(store.data_dir()))
+    for bad in ({"start": str(today), "end": str(today - timedelta(days=1))},
+                {"start": str(today - timedelta(days=366)), "end": str(today)},
+                {"start": "2026-02-30", "end": str(today)}, {"start": str(today)}):
+        response = client.get(EXPORT, params=bad)
+        assert response.status_code == 422, bad
+    assert client.get(EXPORT, params={"start": str(today - timedelta(days=365)), "end": str(today)}).status_code == 200
+    assert len(audit_rows(store.data_dir())) == count + 1
+
+
+def test_audit_export_failure_returns_503(client, monkeypatch):
+    client, _ = client
+    sign_in(client, "admin")
+
+    def fail(*args):
+        raise store.AuditError(store.AUDIT_FAILURE)
+
+    monkeypatch.setattr(store, "export_audit", fail)
+    response = client.get(EXPORT, params={"start": "2026-12-01", "end": "2026-12-02"})
+    assert response.status_code == 503 and response.json() == {"detail": store.AUDIT_FAILURE}

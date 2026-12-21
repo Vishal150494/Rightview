@@ -129,7 +129,7 @@ def test_first_add_crash_keeps_empty_catalog_for_startup(root, credentials, monk
     with TestClient(server.create_app(embedder, rules)):
         assert store.all_files() == []
         with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_empty_catalog_file_recovers_at_startup(root, credentials, tmp_path):
@@ -141,7 +141,7 @@ def test_empty_catalog_file_recovers_at_startup(root, credentials, tmp_path):
     with TestClient(server.create_app(FakeEmbedder(), rules)):
         assert store.all_files() == []
         with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 @pytest.mark.parametrize("point", [

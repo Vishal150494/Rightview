@@ -217,7 +217,7 @@ def test_catalog_v2_upgrade_preserves_audit_rows_and_sequence(root, keep_row):
     run = store.begin_leak_run("quick", "admin", None, 3)
     assert store.begin_leak_question(run, *leak_check.QUESTIONS[0], False) == 43
     with closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_admin_permissions_and_missing_demo(loaded, monkeypatch):

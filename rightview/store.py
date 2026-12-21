@@ -3,7 +3,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -72,7 +72,8 @@ _AUDIT_SCHEMA_V2 = (_AUDIT_SCHEMA_V1
     .replace("        question TEXT,", "        details TEXT,\n        question TEXT,"))
 
 _AUDIT_SCHEMA_V3 = _AUDIT_SCHEMA_V2.replace("'audit_clear'", "'audit_clear', 'leak_check'")
-_AUDIT_SCHEMA = _AUDIT_SCHEMA_V3.replace("'leak_check'", "'leak_check', 'folder'")
+_AUDIT_SCHEMA_V4 = _AUDIT_SCHEMA_V3.replace("'leak_check'", "'leak_check', 'folder'")
+_AUDIT_SCHEMA = _AUDIT_SCHEMA_V4.replace("'folder'", "'folder', 'export'")
 
 _OVERRIDES_SCHEMA = """
     CREATE TABLE IF NOT EXISTS overrides (
@@ -96,7 +97,8 @@ _LEAK_RUNS_SCHEMA = """
 """
 
 AUDIT_ACTIONS = ("add", "replace", "delete", "move", "question", "remove",
-                 "override_set", "override_remove", "rules_reload", "audit_clear", "leak_check", "folder")
+                 "override_set", "override_remove", "rules_reload", "audit_clear", "leak_check", "folder",
+                 "export")
 
 
 class StoreError(ValueError):
@@ -202,6 +204,16 @@ def _replace_files(db, files, old_rows):
 
 
 def _upgrade_catalog(db, files, version):
+    if version == 4:
+        # v4 -> v5 only widens the audit actions; every other table must already be current.
+        _checked_files(db)
+        for table, schema in (("folders", _FOLDERS_SCHEMA), ("overrides", _OVERRIDES_SCHEMA),
+                              ("leak_runs", _LEAK_RUNS_SCHEMA)):
+            if not _schema_matches(db, table, schema):
+                raise StoreError("Invalid Rightview catalog")
+        _replace_audit(db, _AUDIT_SCHEMA_V4, ", details")
+        db.execute("PRAGMA user_version = 5")
+        return
     if not _schema_matches(db, "files", _FILES_SCHEMA_V3):
         raise StoreError("Invalid Rightview catalog")
     old_rows = _validated_file_rows(db)
@@ -222,7 +234,7 @@ def _upgrade_catalog(db, files, version):
             or not _schema_matches(db, "folders", _FOLDERS_SCHEMA)):
         raise StoreError("Invalid Rightview catalog")
     _replace_files(db, files, old_rows)
-    db.execute("PRAGMA user_version = 4")
+    db.execute("PRAGMA user_version = 5")
 
 
 def _create_catalog(db):
@@ -232,7 +244,7 @@ def _create_catalog(db):
     db.execute(_AUDIT_SCHEMA)
     db.execute(_OVERRIDES_SCHEMA)
     db.execute(_LEAK_RUNS_SCHEMA)
-    db.execute("PRAGMA user_version = 4")
+    db.execute("PRAGMA user_version = 5")
     db.commit()
 
 
@@ -252,13 +264,13 @@ def _catalog(create=False, upgrade=False):
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if create and new:
                 _create_catalog(db)
-            elif upgrade and version in (0, 2, 3):
+            elif upgrade and version in (0, 2, 3, 4):
                 if version == 0 and db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
                     _create_catalog(db)
                 else:
                     db.execute("BEGIN IMMEDIATE")
                     _upgrade_catalog(db, files, version)
-            elif (version != 4 or not _schema_matches(db, "audit", _AUDIT_SCHEMA)
+            elif (version != 5 or not _schema_matches(db, "audit", _AUDIT_SCHEMA)
                   or not _schema_matches(db, "files", _FILES_SCHEMA)
                   or not _schema_matches(db, "folders", _FOLDERS_SCHEMA)
                   or not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA)
@@ -608,6 +620,29 @@ def read_audit(before=None, limit=100, action=None, username=None):
                 raise AuditError(AUDIT_FAILURE)
             entries.append(entry)
         return entries, entries[-1]["id"] if len(rows) > limit else None
+
+
+def export_audit(username, start, end):
+    """Audit rows from start to end (UTC dates, inclusive), oldest first. Records the export itself."""
+    with _audit_catalog() as db:
+        rows = db.execute(
+            """SELECT occurred_at, username, action, folder, name, new_folder, outcome, details
+               FROM audit WHERE occurred_at >= ? AND occurred_at < ? ORDER BY id""",
+            (start.isoformat(), (end + timedelta(days=1)).isoformat()),
+        ).fetchall()
+        entries = []
+        for row in rows:
+            entry = dict(row)
+            if entry["details"] is not None:
+                entry["details"] = json.loads(entry["details"])
+                if not isinstance(entry["details"], dict):
+                    raise AuditError(AUDIT_FAILURE)
+            entries.append(entry)
+        db.execute("""INSERT INTO audit (occurred_at, username, action, details)
+                      VALUES (?, ?, 'export', ?)""",
+                   (datetime.now(UTC).isoformat(), username,
+                    json.dumps({"start": start.isoformat(), "end": end.isoformat(), "rows": len(entries)})))
+        return entries
 
 
 def clear_audit(username, up_to_id):

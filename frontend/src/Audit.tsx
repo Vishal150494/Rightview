@@ -2,11 +2,17 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError } from './api/client'
-import { Button } from './components/ui/button'
+import { Dialog } from '@base-ui/react/dialog'
+import { Button, buttonVariants } from './components/ui/button'
+import { Input } from './components/ui/input'
+import { Label } from './components/ui/label'
 import { Alert, AlertDescription } from './components/ui/alert'
 
 type Entry = components['schemas']['AuditEntry']
-const actions = ['question', 'add', 'replace', 'delete', 'move', 'remove', 'override_set', 'override_remove', 'rules_reload', 'audit_clear']
+const actions = ['question', 'add', 'replace', 'delete', 'move', 'remove', 'override_set', 'override_remove', 'rules_reload', 'audit_clear', 'export']
+const DAY = 86_400_000
+// The export takes whole UTC days, like the stored timestamps.
+const utcDate = (daysAgo = 0) => new Date(Date.now() - daysAgo * DAY).toISOString().slice(0, 10)
 
 function list(value: unknown) {
   return Array.isArray(value) ? value.map(item => typeof item === 'string' ? item === 'everyone' ? 'Everyone' : item.replace(/^(role|user):/, '') : String(item)).join(', ') || 'Nobody' : value === null ? 'folder rule' : String(value ?? '')
@@ -23,6 +29,7 @@ function details(entry: Entry) {
     return d.ok ? `ok, ${folders} ${folders === 1 ? 'folder' : 'folders'} and ${files} ${files === 1 ? 'file' : 'files'} changed` : 'failed'
   }
   if (entry.action === 'audit_clear') return `deleted ${d.deleted} entries up to #${d.up_to_id}`
+  if (entry.action === 'export') return `${d.start} to ${d.end}, ${d.rows} rows`
   if ((entry.action === 'remove' || entry.action === 'delete') && 'override' in d) return `override was ${list(d.override)}`
   return JSON.stringify(d)
 }
@@ -52,6 +59,9 @@ export default function Audit() {
   const [confirm, setConfirm] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [from, setFrom] = useState(() => utcDate(29))
+  const [to, setTo] = useState(() => utcDate())
   const map = useQuery({ queryKey: ['admin', 'map'], queryFn: () => api(cache, '/api/admin/access-map'), retry: false })
   const page = useQuery({ queryKey: ['audit', action, username], retry: false,
     queryFn: () => api(cache, '/api/admin/audit', 'GET', { limit: 50, action: action || null, username: username || null }) })
@@ -81,9 +91,31 @@ export default function Audit() {
       await page.refetch()
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
+  const span = from && to ? Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1 : 0
+  const exportError = !from || !to ? 'Choose both dates.' : span < 1 ? 'From must be on or before To.' : span > 366 ? 'Choose at most 366 days.' : ''
+  function openExport() { setFrom(utcDate(29)); setTo(utcDate()); setExporting(true) }
   const queryError = page.error instanceof ApiError && page.error.status !== 503 ? page.error.detail : 'Audit log unavailable'
   return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
-    <header className="flex flex-wrap items-center justify-between gap-4"><h1 className="text-[28px] leading-9 font-semibold">Audit log</h1>{newest != null && <Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log</Button>}</header>
+    <header className="flex flex-wrap items-center justify-between gap-4"><h1 className="text-[28px] leading-9 font-semibold">Audit log</h1><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={openExport}>Download log</Button>{newest != null && <Button variant="destructive" disabled={busy || !!action || !!username} onClick={() => setConfirm(true)}>Clear log</Button>}</div></header>
+    <Dialog.Root open={exporting} onOpenChange={open => { setExporting(open); if (!open) void page.refetch() }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Popup className="fixed bottom-3 left-1/2 z-50 max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 space-y-3 overflow-y-auto rounded-[14px] border bg-card p-4 text-card-foreground shadow-card md:bottom-auto md:top-1/2 md:-translate-y-1/2 [overflow-wrap:anywhere]">
+          <Dialog.Title className="font-semibold">Download log</Dialog.Title>
+          <Dialog.Description className="text-sm text-muted-foreground">A CSV file of the log from the first day to the last, both included. Dates are in UTC. The download is recorded in the log.</Dialog.Description>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="min-w-0 space-y-2"><Label htmlFor="audit-from">From</Label><Input id="audit-from" type="date" className="dark:[color-scheme:dark]" value={from} onChange={e => setFrom(e.target.value)} /></div>
+            <div className="min-w-0 space-y-2"><Label htmlFor="audit-to">To</Label><Input id="audit-to" type="date" className="dark:[color-scheme:dark]" value={to} onChange={e => setTo(e.target.value)} /></div>
+          </div>
+          {exportError && <p role="alert" className="text-sm text-destructive">{exportError}</p>}
+          <div className="flex flex-wrap gap-2">
+            {exportError ? <Button disabled>Download CSV</Button>
+              : <a className={buttonVariants()} href={'/api/admin/audit/export?' + new URLSearchParams({ start: from, end: to })} download>Download CSV</a>}
+            <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
     <div className="flex flex-wrap gap-4">
       <label>Action <select aria-label="Action" value={action} onChange={e => filter(setAction, e.target.value)} className="min-h-11 rounded border bg-background p-2"><option value="">All</option>{actions.map(item => <option key={item}>{item}</option>)}</select></label>
       <label>User <select aria-label="User" value={username} onChange={e => filter(setUsername, e.target.value)} className="min-h-11 rounded border bg-background p-2"><option value="">All</option>{usernames.map(user => <option key={user}>{user}</option>)}</select></label>
