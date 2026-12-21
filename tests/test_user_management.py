@@ -174,26 +174,92 @@ def test_wrong_current_password_is_rate_limited(client):
     assert client.post("/api/me/password", json=body).status_code == 429
 
 
-def test_removing_a_user_named_in_the_rules_file_marks_rules_invalid(client):
+def test_removing_a_user_named_in_the_rules_file_is_refused(client):
     sign_in(client, "admin")
-    assert client.delete("/api/admin/users/rohan").status_code == 200
+    response = client.delete("/api/admin/users/rohan")
+    assert response.status_code == 409
+    assert response.json() == {"detail": "rohan is named in rules.yaml for: HR/Payslips/Rohan. "
+                                          "Remove those grants and reload rules first."}
+    assert accounts.get_user("rohan") is not None
     status = client.get("/api/admin/status").json()
-    assert status["rules_valid"] is False and "user:rohan" in status["rules_error"]
-    assert client.get("/api/admin/users").status_code == 200
-    assert not access.may_read("ananya", "Policies/x.pdf")
-    assert SETTINGS.read_text(encoding="utf-8").count("user:rohan") == 1
+    assert status["rules_valid"] is True
+    assert access.may_read("rohan", "HR/Payslips/Rohan/x.pdf") and access.may_read("ananya", "Policies/x.pdf")
+    assert account_audit() == []
 
 
-def test_removed_user_drops_out_of_app_folder_lists(client):
+def test_rules_file_on_disk_also_blocks_removal(client, tmp_path):
+    sign_in(client, "admin")
+    assert add(client).status_code == 201
+    # Named only in the file on disk (not yet reloaded): a later reload would grant a re-used name.
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(rules.read_text(encoding="utf-8") + f"\nProjects:\n  read: [user:{NEW}]\n", encoding="utf-8")
+    response = client.delete(f"/api/admin/users/{NEW}")
+    assert response.status_code == 409 and "for: Projects." in response.json()["detail"]
+    assert accounts.get_user(NEW) is not None
+
+
+def test_removed_user_leaves_app_folder_lists_and_a_new_account_does_not_inherit(client):
+    sign_in(client, "admin")
+    assert add(client).status_code == 201
+    assert add(client, "lena", roles=["HR"]).status_code == 201
+    sign_in(client, "meera")
+    assert client.post("/api/folders", json={"folder": "Projects", "readers": [NEW], "adders": ["lena"]}).status_code == 201
+    sign_in(client, "admin")
+    assert client.post("/api/admin/users/lena/password", json={"password": "Lena-pass-12345"}).status_code == 200
+    lena = TestClient(client.app)
+    sign_in_as(lena, "lena", "Lena-pass-12345")
+    assert lena.post("/api/folders", json={"folder": "Lena Team", "readers": [NEW, "rohan"], "adders": []}).status_code == 201
+    assert access.may_read(NEW, "Projects/x.pdf") and access.may_add("lena", "Projects")
+    assert access.may_read(NEW, "Lena Team/x.pdf")
+
+    assert client.delete(f"/api/admin/users/{NEW}").status_code == 200
+    assert client.delete("/api/admin/users/lena").status_code == 200
+    assert client.get("/api/admin/status").json()["rules_valid"] is True
+    rules = {row["path"]: row for row in store.top_folder_rules()}
+    assert rules["Projects"]["readers"] == ["meera"] and rules["Projects"]["adders"] == ["meera"]
+    assert rules["Lena Team"]["readers"] == ["rohan"] and rules["Lena Team"]["adders"] == []
+    assert rules["Lena Team"]["created_by"] == "lena (removed)"
+    assert access.may_read("meera", "Projects/x.pdf") and access.may_read("rohan", "Lena Team/x.pdf")
+    assert login(client, NEW).status_code == 401
+    audit = [row for row in account_audit() if row[1] == "user_remove"]
+    assert audit == [
+        ("admin", "user_remove", {"username": NEW, "folders": [
+            {"folder": "Lena Team", "reader": True, "adder": False, "creator": False},
+            {"folder": "Projects", "reader": True, "adder": False, "creator": False}]}),
+        ("admin", "user_remove", {"username": "lena", "folders": [
+            {"folder": "Lena Team", "reader": True, "adder": True, "creator": True},
+            {"folder": "Projects", "reader": False, "adder": True, "creator": False}]}),
+    ]
+
+    # The same usernames again: no read, add or creator rights in those folders.
+    sign_in(client, "admin")
+    assert add(client).status_code == 201
+    assert add(client, "lena", roles=["HR"], secret="Lena-again-12345").status_code == 201
+    for name in (NEW, "lena"):
+        for folder in ("Projects", "Lena Team"):
+            assert not access.may_read(name, f"{folder}/x.pdf") and not access.may_add(name, folder)
+    assert access.created_by("Lena Team") == "lena (removed)"
+    sign_in_as(lena, "lena", "Lena-again-12345")
+    assert lena.get("/api/upload/folder-access", params={"folder": "Lena Team"}).status_code == 403
+    assert lena.patch("/api/folders/Lena Team", json={"readers": ["lena"], "everyone": False, "adders": []}).status_code == 403
+    # The admin can still edit it, and the removed creator is not put back on the lists.
+    response = client.patch("/api/folders/Lena Team", json={"readers": ["rohan"], "everyone": False, "adders": []})
+    assert response.status_code == 200
+    assert response.json()["readers"] == ["rohan"] and response.json()["adders"] == []
+    assert not access.may_read("lena", "Lena Team/x.pdf")
+
+
+def test_failed_account_removal_changes_no_folder_lists(client, monkeypatch):
     sign_in(client, "admin")
     assert add(client).status_code == 201
     sign_in(client, "meera")
     assert client.post("/api/folders", json={"folder": "Projects", "readers": [NEW], "adders": []}).status_code == 201
-    assert access.may_read(NEW, "Projects/x.pdf")
     sign_in(client, "admin")
-    assert client.delete(f"/api/admin/users/{NEW}").status_code == 200
-    assert client.get("/api/admin/status").json()["rules_valid"] is True
-    assert not access.may_read(NEW, "Projects/x.pdf")
+
+    def refuse(username, removed_by):
+        raise accounts.LastAdmin("You cannot remove the last admin.")
+
+    monkeypatch.setattr(accounts, "remove_user", refuse)
+    assert client.delete(f"/api/admin/users/{NEW}").status_code == 409
     assert store.top_folder_rules()[0]["readers"] == [NEW, "meera"]
-    assert access.may_read("meera", "Projects/x.pdf")
-    assert login(client, NEW).status_code == 401
+    assert [row for row in account_audit() if row[1] == "user_remove"] == []

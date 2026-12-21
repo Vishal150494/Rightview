@@ -498,6 +498,18 @@ test('admin resets a password and removes a user after confirming', async () => 
   expect(calls(request, '/api/admin/users/rohan')[0][1].method).toBe('DELETE')
 })
 
+test('removing a user the rules file names shows the refusal in the dialog', async () => {
+  const detail = 'rohan is named in folder_rules.yaml for: HR/Payslips/Rohan. Remove those grants and reload rules first.'
+  startUsers((url, init) => url === '/api/admin/users/rohan' && init.method === 'DELETE'
+    ? Response.json({ detail }, { status: 409 }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for rohan' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove user' }))
+  const remove = within(await screen.findByRole('dialog', { name: 'Remove rohan?' }))
+  fireEvent.click(remove.getByRole('button', { name: 'Remove rohan' }))
+  expect((await remove.findByRole('alert')).textContent).toBe(detail)
+  expect(screen.queryByText('Removed rohan.')).toBeNull()
+})
+
 test('the signed-in admin has no Remove user item', async () => {
   startUsers()
   fireEvent.click(await screen.findByRole('button', { name: 'Actions for admin' }))

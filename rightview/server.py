@@ -1103,15 +1103,28 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.delete("/api/admin/users/{username}")
     def remove_user(username: str, user: Identity = Depends(require_admin)) -> dict[str, str]:
         with shared_lock:
+            if username == user.username:
+                raise HTTPException(409, "You cannot remove your own account.")
+            if accounts.get_user(username) is None:
+                raise HTTPException(404, "User not found")
+            # A rules file grant would pass to any later account with the same name, and removing
+            # the account would make the rules invalid for everyone, so refuse and change nothing (D83).
+            named = access.rules_file_folders_naming(username, rules_path)
+            if named:
+                raise HTTPException(409, f"{username} is named in {Path(rules_path).name} for: {', '.join(named)}. "
+                                         "Remove those grants and reload rules first.")
             try:
-                accounts.remove_user(username, user.username)
+                store.remove_account(user.username, username,
+                                     lambda: accounts.remove_user(username, user.username))
             except accounts.LastAdmin as error:
                 raise HTTPException(409, str(error)) from None
-            except ValueError:
+            except ValueError as error:
+                if isinstance(error, store.StoreError):
+                    raise HTTPException(503, "Catalog unavailable") from None
                 raise HTTPException(404, "User not found") from None
-            # Rules that still name the account make the rules invalid until the file is fixed (D83).
             _refresh_users(app.state)
-            _audit_account(user.username, "user_remove", username)
+            if app.state.rules_valid:
+                _refresh_folder_rules(app.state)
             return {"status": "ok"}
 
     @app.post("/api/admin/users/{username}/password")

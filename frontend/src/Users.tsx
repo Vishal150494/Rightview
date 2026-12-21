@@ -136,7 +136,7 @@ function RemoveUser({ user, done }: { user: User, done: (text: string) => Promis
   return <>
     <Dialog.Title className="font-semibold">Remove {user.username}?</Dialog.Title>
     <p>{user.username} is signed out at once and can no longer log in. Their uploaded files, folders and audit entries stay.</p>
-    <p className="text-sm text-subtle-foreground">If config/folder_rules.yaml names {user.username}, nobody can read files until you edit the file and reload the rules.</p>
+    <p className="text-sm text-subtle-foreground">They also leave the read and add lists of folders created in the app. If config/folder_rules.yaml still names {user.username}, removal is refused until you take those grants out and reload the rules.</p>
     {error && <p role="alert" className="text-destructive">{error}</p>}
     <div className="flex flex-wrap gap-2"><Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close><Button variant="destructive" disabled={busy} onClick={() => void remove()}>Remove {user.username}</Button></div>
   </>

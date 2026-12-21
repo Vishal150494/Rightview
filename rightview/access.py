@@ -193,6 +193,25 @@ def created_by(folder):
     return _created_by.get(_parts(folder))
 
 
+def rules_file_folders_naming(username, settings=None):
+    """Folders in the rules file that grant user:{username}: the loaded rules and the file on disk."""
+    grant = f"user:{username}"
+    found = {folder for folder, permissions in _yaml_grants.items()
+             if any(grant in grants for grants in permissions.values())}
+    if settings is not None:
+        try:
+            document = yaml.load(Path(settings).read_text(encoding="utf-8"), Loader=_RulesLoader)
+        except (OSError, UnicodeError, yaml.YAMLError, SettingsError):
+            document = None
+        if isinstance(document, dict):
+            for path, permissions in document.items():
+                folder = _parts(path.rstrip("/\\"))
+                if folder and isinstance(permissions, dict) and any(
+                        isinstance(grants, list) and grant in grants for grants in permissions.values()):
+                    found.add(folder)
+    return sorted("/".join(folder) for folder in found)
+
+
 def has_add_grant(username):
     if is_admin(username):
         return False

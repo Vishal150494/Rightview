@@ -517,7 +517,8 @@ def update_top_folder(username, folder, readers, everyone, adders):
             raise FileMissing("File operation refused")
         _require(username == row["created_by"] or access.is_admin(username))
         creator = row["created_by"]
-        readers, adders = sorted(set(readers) | {creator}), sorted(set(adders) | {creator})
+        always = set() if creator.endswith(REMOVED_CREATOR) else {creator}
+        readers, adders = sorted(set(readers) | always), sorted(set(adders) | always)
         before = {"readers": json.loads(row["readers"]), "everyone": bool(row["everyone"]),
                   "adders": json.loads(row["adders"])}
         db.execute("UPDATE folders SET readers = ?, everyone = ?, adders = ? WHERE path = ?",
@@ -525,6 +526,37 @@ def update_top_folder(username, folder, readers, everyone, adders):
         _audit_file(db, username, "folder", None, folder, None, None,
                     details={"readers": readers, "everyone": bool(everyone), "adders": adders,
                              "before": before})
+
+
+# A removed creator keeps their name for history, with a suffix no username can have,
+# so a later account with the same name never gets creator rights back.
+REMOVED_CREATOR = " (removed)"
+
+
+def remove_account(admin, username, delete_account):
+    """Take a removed account out of every app folder's lists and audit it, in one catalog transaction.
+
+    delete_account() runs inside the transaction, so a refusal there (last admin) changes nothing here.
+    """
+    with _catalog() as (db, _):
+        db.execute("BEGIN IMMEDIATE")
+        changed = []
+        for row in db.execute("SELECT * FROM folders WHERE readers IS NOT NULL ORDER BY path").fetchall():
+            readers, adders = json.loads(row["readers"]), json.loads(row["adders"])
+            creator = row["created_by"] == username
+            if username not in readers and username not in adders and not creator:
+                continue
+            db.execute("UPDATE folders SET readers = ?, adders = ?, created_by = ? WHERE path = ?",
+                       (json.dumps([name for name in readers if name != username]),
+                        json.dumps([name for name in adders if name != username]),
+                        username + REMOVED_CREATOR if creator else row["created_by"], row["path"]))
+            changed.append({"folder": row["path"], "reader": username in readers,
+                            "adder": username in adders, "creator": creator})
+        details = {"username": username} | ({"folders": changed} if changed else {})
+        db.execute("INSERT INTO audit (occurred_at, username, action, details) VALUES (?, ?, 'user_remove', ?)",
+                   (datetime.now(UTC).isoformat(), admin, json.dumps(details)))
+        delete_account()
+        return changed
 
 
 def top_folder_rules():
