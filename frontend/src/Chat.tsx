@@ -7,8 +7,7 @@ import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
 import { Card, CardContent } from './components/ui/card'
 import { ArrowUp, FileText, Lock, MessageSquare, Plus, ShieldCheck, TriangleAlert } from 'lucide-react'
-import lightMap from './assets/illustrations/access-map-light.svg?no-inline'
-import darkMap from './assets/illustrations/access-map-dark.svg?no-inline'
+import { AccessMap } from './AccessMap'
 
 type Turn = {
   question: string
@@ -131,7 +130,7 @@ export default function Chat() {
         <Button variant="outline" onClick={() => cancel(true)}><Plus size={20} strokeWidth={1.75} />New chat</Button>
       </div>
       {!turns.length && <div className="mx-auto space-y-4 text-center">
-        <img src={lightMap} alt="" className="mx-auto max-w-[560px] w-full dark:hidden" /><img src={darkMap} alt="" className="mx-auto hidden max-w-[560px] w-full dark:block" />
+        <AccessMap className="mx-auto w-full max-w-[560px]" />
         <div className="flex justify-center gap-4 text-sm"><span className="inline-flex items-center gap-2"><span className="size-3 rounded-sm bg-primary" />Lit: you can read</span><span className="inline-flex items-center gap-2"><span className="size-3 rounded-sm border border-dashed border-input" />Dark: locked for you</span></div>
         <p className="text-[40px] leading-[48px] font-semibold">Ask about any document you can see</p>
       <p className="text-sm leading-6 text-muted-foreground">

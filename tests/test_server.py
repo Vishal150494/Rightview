@@ -51,7 +51,8 @@ def test_startup_and_routes(demo, root):
                       "/api/admin/files/{file_id}/override", "/api/admin/files/{file_id}",
                       "/api/admin/rules/reload", "/api/admin/audit", "/api/admin/audit/clear", "/api/admin/audit/export",
                       "/api/admin/leak-check", "/api/admin/leak-check/cancel", "/api/admin/access-test", "/api/admin/users",
-                      "/api/admin/users/{username}", "/api/admin/users/{username}/password", "/api/me/password"})
+                      "/api/admin/users/{username}", "/api/admin/users/{username}/password", "/api/me/password",
+                      "/api/me/access-map"})
         assert {route.path for route in demo.routes} == paths | {
             "/openapi.json", "/api/{path:path}", "/assets/{file_path:path}", "/{path:path}",
         }

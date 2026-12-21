@@ -468,6 +468,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/access-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Access Map */
+        get: operations["my_access_map_api_me_access_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/password": {
         parameters: {
             query?: never;
@@ -1027,6 +1044,26 @@ export interface components {
             /** Wrong */
             wrong: number | null;
         };
+        /** MapFolder */
+        MapFolder: {
+            /** Files */
+            files: number;
+            /** Folder */
+            folder: string;
+            /** Readers */
+            readers: string[] | null;
+            /** Subfolders */
+            subfolders: components["schemas"]["MapSubfolder"][];
+        };
+        /** MapSubfolder */
+        MapSubfolder: {
+            /** Files */
+            files: number;
+            /** Folder */
+            folder: string;
+            /** Readers */
+            readers: string[] | null;
+        };
         /** MoveFileBody */
         MoveFileBody: {
             /**
@@ -1058,6 +1095,16 @@ export interface components {
             size_bytes: number | null;
             /** Status */
             status: string;
+        };
+        /**
+         * MyAccessMap
+         * @description D87: employees get only folders holding a file they may read (no locked names or counts).
+         */
+        MyAccessMap: {
+            /** Admin */
+            admin: boolean;
+            /** Lit */
+            lit: components["schemas"]["MapFolder"][];
         };
         /** NewUserBody */
         NewUserBody: {
@@ -2171,6 +2218,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Identity"];
+                };
+            };
+        };
+    };
+    my_access_map_api_me_access_map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAccessMap"];
                 };
             };
         };

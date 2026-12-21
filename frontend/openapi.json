@@ -1540,6 +1540,80 @@
         "title": "LeakSummary",
         "type": "object"
       },
+      "MapFolder": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers"
+          },
+          "subfolders": {
+            "items": {
+              "$ref": "#/components/schemas/MapSubfolder"
+            },
+            "title": "Subfolders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "files",
+          "readers",
+          "subfolders"
+        ],
+        "title": "MapFolder",
+        "type": "object"
+      },
+      "MapSubfolder": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers"
+          }
+        },
+        "required": [
+          "folder",
+          "files",
+          "readers"
+        ],
+        "title": "MapSubfolder",
+        "type": "object"
+      },
       "MoveFileBody": {
         "additionalProperties": false,
         "properties": {
@@ -1642,6 +1716,28 @@
           "audience"
         ],
         "title": "MovedFile",
+        "type": "object"
+      },
+      "MyAccessMap": {
+        "description": "D87: employees get only folders holding a file they may read (no locked names or counts).",
+        "properties": {
+          "admin": {
+            "title": "Admin",
+            "type": "boolean"
+          },
+          "lit": {
+            "items": {
+              "$ref": "#/components/schemas/MapFolder"
+            },
+            "title": "Lit",
+            "type": "array"
+          }
+        },
+        "required": [
+          "admin",
+          "lit"
+        ],
+        "title": "MyAccessMap",
         "type": "object"
       },
       "NewUserBody": {
@@ -3312,6 +3408,24 @@
           }
         },
         "summary": "Me"
+      }
+    },
+    "/api/me/access-map": {
+      "get": {
+        "operationId": "my_access_map_api_me_access_map_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAccessMap"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "My Access Map"
       }
     },
     "/api/me/password": {

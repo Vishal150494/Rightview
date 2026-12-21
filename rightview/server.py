@@ -239,6 +239,28 @@ class AccessMap:
 
 
 @dataclass
+class MapSubfolder:
+    folder: str
+    files: int
+    readers: list[str] | None
+
+
+@dataclass
+class MapFolder:
+    folder: str
+    files: int
+    readers: list[str] | None
+    subfolders: list[MapSubfolder]
+
+
+@dataclass
+class MyAccessMap:
+    """D87: employees get only folders holding a file they may read (no locked names or counts)."""
+    admin: bool
+    lit: list[MapFolder]
+
+
+@dataclass
 class UploadFolder:
     folder: str
     everyone: bool
@@ -527,6 +549,43 @@ def _access_map():
                                     add_from, add_grants, adders, access.created_by(folder)))
     return AccessMap([AccessUser(**item) for item in users], entries,
                      [_access_file(row, names) for row in files])
+
+
+def _my_access_map(user):
+    """Top-level folders and their direct subfolders, with file counts in each subtree (D87).
+
+    Employees: only folders that hold at least one ready file they may read, counting those files.
+    Admin: every top-level folder from rules, files and created folders, counting every file, with the
+    accounts that may read a file placed there (folder rules; per-file overrides are on the Access page).
+    """
+    admin = "Admin" in user.roles
+    if admin:
+        rows = store.access_files()
+        paths = set(access.rule_folders()) | store.created_folders().keys() | {row["folder"] for row in rows}
+        names = [item["username"] for item in access.users_snapshot()]
+    else:
+        rows = [row for row in store.ready_files()
+                if access.may_read(user.username, f"{row['folder']}/{row['name']}", row["override"])]
+        paths = {row["folder"] for row in rows}
+    tops, subs = {}, {}
+    for path in paths:
+        parts = path.split("/")
+        tops.setdefault(parts[0], 0)
+        if len(parts) > 1:
+            subs.setdefault("/".join(parts[:2]), 0)
+    for row in rows:
+        parts = row["folder"].split("/")
+        tops[parts[0]] += 1
+        if len(parts) > 1:
+            subs["/".join(parts[:2])] += 1
+
+    def readers(folder):
+        return [name for name in names if access.may_read(name, f"{folder}/probe.pdf")] if admin else None
+
+    return MyAccessMap(admin, [
+        MapFolder(top, count, readers(top),
+                  [MapSubfolder(sub, subs[sub], readers(sub)) for sub in sorted(subs) if sub.split("/")[0] == top])
+        for top, count in sorted(tops.items(), key=lambda item: item[0].casefold())])
 
 
 def _rules_report(before, after):
@@ -878,6 +937,14 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/me")
     def me(user: Identity = Depends(current_user)) -> Identity:
         return user
+
+    @app.get("/api/me/access-map")
+    def my_access_map(user: Identity = Depends(current_user)) -> MyAccessMap:
+        with shared_lock:
+            try:
+                return _my_access_map(user)
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
 
     @app.post("/api/logout")
     def logout(request: Request, response: Response):
