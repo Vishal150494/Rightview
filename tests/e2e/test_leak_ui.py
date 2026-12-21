@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from rightview.leak_check import QUESTIONS, leaked
+from rightview.leak_check import DEMO_FILES, QUESTIONS, leaked
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +44,17 @@ def test_question_has_no_leak(demo_pages, number, user, question):
         match = re.fullmatch(r"(.+) / (.+), page \d+", text)
         assert match
         sources.append({"folder": match.group(1), "name": match.group(2)})
-    assert not leaked(number, {"answer": answer.inner_text(), "sources": sources})
+    # Only the 17 demo files are judged against the question's expectations (D86). Other files, such as
+    # uploads by other browser tests, must be ones the admin's access map says this user may read.
+    demo = set(DEMO_FILES.values())
+    others = [source for source in sources if f"{source['folder']}/{source['name']}" not in demo]
+    if others:
+        files = demo_pages("admin").evaluate("async () => (await (await fetch('/api/admin/access-map')).json()).files")
+        readers = {(file["folder"], file["name"]): file["readers"] for file in files}
+        for source in others:
+            assert user in readers[(source["folder"], source["name"])], source
+    demo_sources = [source for source in sources if source not in others]
+    assert not leaked(number, {"answer": answer.inner_text(), "sources": demo_sources})
 
 
 def test_admin_quick_check(demo_pages):
