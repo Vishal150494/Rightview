@@ -46,7 +46,7 @@ def test_quick_check_and_wrong_rule(loaded, tmp_path):
     model = FakeModel(lambda _: pytest.fail("Quick check called the model"))
     with TestClient(server.create_app(loaded, rules, model)) as client:
         sign_in(client, "admin")
-        assert client.get(PATH).json() == {"run": None}
+        assert client.get(PATH).json() == {"run": None, "demo_unavailable": None}
         response = client.post(PATH)
         assert response.status_code == 200
         assert response.headers["Cache-Control"] == "no-store"
@@ -54,7 +54,7 @@ def test_quick_check_and_wrong_rule(loaded, tmp_path):
         assert run["status"] == "done" and run["done"] == run["total"] == 26
         assert run["summary"] == {"pass": 26, "leak": 0, "right": None, "wrong": None}
         assert run["model"] is None and run["results"][13]["group"] == "extra"
-        assert client.get(PATH).json() == {"run": run}
+        assert client.get(PATH).json() == {"run": run, "demo_unavailable": None}
         rules.write_text(original + "\nHR/Reviews: {read: [role:HR, user:rohan]}\n", encoding="utf-8")
         assert client.post("/api/admin/rules/reload").json()["ok"]
         wrong = client.post(PATH, json={"kind": "quick"}).json()
@@ -236,9 +236,12 @@ def test_admin_permissions_and_missing_demo(loaded, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(accounts, "all_users", lambda: users)
             assert client.post(PATH, json={"kind": "quick"}).json() == {
-                "detail": "The leak check needs the demo data. Run python -m scripts.setup_demo."}
+                "detail": "The demo leak check needs the demo users. Missing: finance_user. Restore them with "
+                          "python -m scripts.setup_demo, or use the Access self-test below."}
         archive = next(row for row in store.ready_files() if row["name"].startswith("17"))
         store.remove("admin", archive["id"])
         response = client.post(PATH, json={"kind": "full"})
         assert response.status_code == 409
-        assert response.json() == {"detail": "The leak check needs the demo data. Run python -m scripts.setup_demo."}
+        assert response.json() == {"detail": "The demo leak check needs all 17 numbered demo files. Missing or "
+                                             "renamed: 17. Restore them with python -m scripts.setup_demo, or use "
+                                             "the Access self-test below."}

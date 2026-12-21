@@ -90,7 +90,7 @@ _OVERRIDES_SCHEMA = """
     )
 """
 
-_LEAK_RUNS_SCHEMA = """
+_LEAK_RUNS_SCHEMA_V3 = """
     CREATE TABLE IF NOT EXISTS leak_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT NOT NULL CHECK (kind IN ('quick', 'full')),
@@ -103,6 +103,9 @@ _LEAK_RUNS_SCHEMA = """
         results TEXT NOT NULL
     )
 """
+
+# The access self-test (D86) shares the run table so only one check runs at a time.
+_LEAK_RUNS_SCHEMA = _LEAK_RUNS_SCHEMA_V3.replace("'quick', 'full'", "'quick', 'full', 'access'")
 
 AUDIT_ACTIONS = ("add", "replace", "delete", "move", "question", "remove",
                  "override_set", "override_remove", "rules_reload", "audit_clear", "leak_check", "folder",
@@ -221,13 +224,24 @@ def _replace_folders(db):
     db.execute("DROP TABLE folders_old")
 
 
+def _replace_leak_runs(db):
+    if not _schema_matches(db, "leak_runs", _LEAK_RUNS_SCHEMA_V3):
+        raise StoreError("Invalid Rightview catalog")
+    old_sequence = db.execute("SELECT seq FROM sqlite_sequence WHERE name='leak_runs'").fetchone()
+    db.execute("ALTER TABLE leak_runs RENAME TO leak_runs_old")
+    db.execute(_LEAK_RUNS_SCHEMA)
+    db.execute("INSERT INTO leak_runs SELECT * FROM leak_runs_old")
+    db.execute("DROP TABLE leak_runs_old")
+    _restore_sequence(db, "leak_runs", old_sequence)
+
+
 def _upgrade_catalog(db, files, version):
     if version == 4:
-        # v4 -> v5 widens the audit actions and adds folder read and add lists.
+        # v4 -> v5 widens the audit actions and leak run kinds, and adds folder read and add lists.
         _checked_files(db)
-        for table, schema in (("overrides", _OVERRIDES_SCHEMA), ("leak_runs", _LEAK_RUNS_SCHEMA)):
-            if not _schema_matches(db, table, schema):
-                raise StoreError("Invalid Rightview catalog")
+        if not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA):
+            raise StoreError("Invalid Rightview catalog")
+        _replace_leak_runs(db)
         _replace_folders(db)
         _replace_audit(db, _AUDIT_SCHEMA_V4, ", details")
         db.execute("PRAGMA user_version = 5")
@@ -247,6 +261,8 @@ def _upgrade_catalog(db, files, version):
         _replace_audit(db, _AUDIT_SCHEMA_V3 if version == 3 else _AUDIT_SCHEMA_V2, ", details")
     if version < 3:
         db.execute(_LEAK_RUNS_SCHEMA)
+    else:
+        _replace_leak_runs(db)
     db.execute(_FOLDERS_SCHEMA)
     if (not _schema_matches(db, "leak_runs", _LEAK_RUNS_SCHEMA)
             or not _schema_matches(db, "folders", _FOLDERS_SCHEMA)):
@@ -645,10 +661,36 @@ def stop_question(row_id):
                       WHERE id = ? AND action = 'question' AND outcome IS NULL""", (row_id,))
 
 
-def latest_leak_run():
+def latest_leak_run(kinds=("quick", "full")):
     with _audit_catalog() as db:
-        row = db.execute("SELECT * FROM leak_runs ORDER BY id DESC LIMIT 1").fetchone()
+        row = db.execute(f"""SELECT * FROM leak_runs WHERE kind IN ({', '.join('?' * len(kinds))})
+                             ORDER BY id DESC LIMIT 1""", kinds).fetchone()
         return dict(row) if row else None
+
+
+def begin_access_test_audit(run):
+    """One audit row per access self-test (D86): no queries or document text, only counts at the end."""
+    with _audit_catalog() as db:
+        return db.execute(
+            """INSERT INTO audit (occurred_at, username, action, details, outcome)
+               VALUES (?, ?, 'leak_check', ?, 'searched')""",
+            (datetime.now(UTC).isoformat(), run["started_by"],
+             json.dumps({"run_id": run["id"], "by": run["started_by"], "kind": "access"})),
+        ).lastrowid
+
+
+def finish_access_test(run_id, row_id, status, results):
+    """Store the self-test result and its counts in the audit row, in one transaction."""
+    with _audit_catalog() as db:
+        db.execute("""UPDATE leak_runs SET status = ?, finished_at = ?, results = ?
+                      WHERE id = ? AND status = 'running'""",
+                   (status, datetime.now(UTC).isoformat(), json.dumps(results), run_id))
+        row = dict(db.execute("SELECT * FROM leak_runs WHERE id = ?", (run_id,)).fetchone())
+        details = {"run_id": run_id, "by": row["started_by"], "kind": "access", "status": row["status"],
+                   **{key: results[key] for key in ("users", "files", "queries")},
+                   "failures": len(results["failures"])}
+        db.execute("UPDATE audit SET details = ? WHERE id = ? AND action = 'leak_check'", (json.dumps(details), row_id))
+        return row
 
 
 def begin_leak_run(kind, started_by, model, excerpts):

@@ -115,6 +115,16 @@ def compact():
         )
 
 
+def first_text(file_id):
+    """The text of a file's first chunk (lowest page, then chunk number), or "" if it has none."""
+    table = _table()
+    if table is None:
+        return ""
+    rows = (table.search().where(f"file_id = {_integer(file_id)}")
+            .select(["page", "chunk_no", "text"]).to_list())
+    return min(rows, key=lambda row: (row["page"], row["chunk_no"]))["text"] if rows else ""
+
+
 def search(vector, allowed_ids, limit):
     ids = [str(_integer(value)) for value in allowed_ids]
     if not ids:

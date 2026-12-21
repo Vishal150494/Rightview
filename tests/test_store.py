@@ -77,6 +77,24 @@ def test_upgrade_pre_audit_preserves_existing_catalog(root):
     assert [row["action"] for row in audit_rows(root)] == ["move"]
 
 
+def old_leak_runs(db):
+    """Put back the leak_runs table of catalogs v3 and v4 (no 'access' kind), with one run in it."""
+    db.execute("DROP TABLE leak_runs")
+    db.execute(store._LEAK_RUNS_SCHEMA_V3)
+    db.execute("""INSERT INTO leak_runs (id, kind, status, started_at, started_by, excerpts, results)
+                  VALUES (7, 'quick', 'done', '2026-12-01T00:00:00+00:00', 'admin', 3, '[]')""")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("""INSERT INTO leak_runs (kind, status, started_at, started_by, excerpts, results)
+                      VALUES ('access', 'done', 'x', 'admin', 0, '[]')""")
+
+
+def check_leak_runs_upgraded(root):
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+        assert [tuple(row) for row in db.execute("SELECT id, kind, status FROM leak_runs")] == [(7, "quick", "done")]
+    run = store.begin_leak_run("access", "admin", None, 0)
+    assert run["id"] == 8 and run["kind"] == "access"
+
+
 def test_upgrade_v3_preserves_files_and_backfills_details(root):
     first = store.add("meera", "HR", "first.pdf", b"one")
     store.replace("meera", first, b"replacement")
@@ -97,6 +115,7 @@ def test_upgrade_v3_preserves_files_and_backfills_details(root):
         db.execute("UPDATE audit SET username='finance_user' WHERE action='replace'")
         db.execute("UPDATE sqlite_sequence SET seq=40 WHERE name='audit'")
         db.execute("UPDATE sqlite_sequence SET seq=30 WHERE name='files'")
+        old_leak_runs(db)
         db.execute("PRAGMA user_version = 3")
     history = audit_rows(root)
     replacement = next(row for row in history if row["action"] == "replace")
@@ -117,6 +136,7 @@ def test_upgrade_v3_preserves_files_and_backfills_details(root):
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
     assert store.add("meera", "HR", "new.pdf", b"new") == 31
     assert audit_rows(root)[-1]["id"] == 41
+    check_leak_runs_upgraded(root)
 
 
 def test_upgrade_v4_keeps_every_row_and_allows_export(root):
@@ -137,6 +157,7 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
         db.execute(store._FOLDERS_SCHEMA_V4)
         db.execute("INSERT INTO folders SELECT path, created_by, created_at FROM folders_new")
         db.execute("DROP TABLE folders_new")
+        old_leak_runs(db)
         db.execute("PRAGMA user_version = 4")
         for action in ("export", "user_add", "password_change"):
             with pytest.raises(sqlite3.IntegrityError):
@@ -158,6 +179,7 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
     assert audit_rows(root)[-1]["id"] == 41 and audit_rows(root)[-1]["action"] == "export"
     store.record_user_action("admin", "user_add", "kiran")
     assert audit_rows(root)[-1]["action"] == "user_add"
+    check_leak_runs_upgraded(root)
 
 
 @pytest.mark.parametrize("version", [3, 4, 5])

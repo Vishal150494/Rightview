@@ -1,6 +1,38 @@
 {
   "components": {
     "schemas": {
+      "AccessFailure": {
+        "properties": {
+          "check": {
+            "enum": [
+              "file",
+              "search"
+            ],
+            "title": "Check",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user": {
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "folder",
+          "name",
+          "check"
+        ],
+        "title": "AccessFailure",
+        "type": "object"
+      },
       "AccessFile": {
         "properties": {
           "file_id": {
@@ -163,6 +195,75 @@
           "files"
         ],
         "title": "AccessMap",
+        "type": "object"
+      },
+      "AccessRun": {
+        "properties": {
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/AccessFailure"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "queries": {
+            "title": "Queries",
+            "type": "integer"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "started_by": {
+            "title": "Started By",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "stopped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "started_at",
+          "finished_at",
+          "started_by",
+          "users",
+          "files",
+          "queries",
+          "failures"
+        ],
+        "title": "AccessRun",
         "type": "object"
       },
       "AccessUser": {
@@ -1136,8 +1237,38 @@
         "title": "IndexedFile",
         "type": "object"
       },
+      "LatestAccessRun": {
+        "properties": {
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "title": "LatestAccessRun",
+        "type": "object"
+      },
       "LatestLeakRun": {
         "properties": {
+          "demo_unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Unavailable"
+          },
           "run": {
             "anyOf": [
               {
@@ -1953,6 +2084,40 @@
           }
         },
         "summary": "Access Map"
+      }
+    },
+    "/api/admin/access-test": {
+      "get": {
+        "operationId": "latest_access_test_api_admin_access_test_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LatestAccessRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Latest Access Test"
+      },
+      "post": {
+        "operationId": "start_access_test_api_admin_access_test_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start Access Test"
       }
     },
     "/api/admin/audit": {

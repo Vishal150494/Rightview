@@ -104,7 +104,7 @@ Goal: prove on screen that nothing leaks.
 - Admin only.
 - Runs on the Sahyadri demo data; customer test questions come after the contest.
 
-Status: the leak report page checks all 26 demo questions and reports the 13 headline questions separately from the extras. A deliberately wrong folder rule turns affected questions red.
+Status: the leak report page checks all 26 demo questions and reports the 13 headline questions separately from the extras. A deliberately wrong folder rule turns affected questions red. On an install without the full demo set it names what is missing, and an Access self-test checks retrieval and search as every account for every file on any install (D86).
 
 ## S9. Model switch
 

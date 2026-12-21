@@ -1357,9 +1357,33 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     def latest_leak_check(user: Identity = Depends(require_admin)) -> leak_check.LatestLeakRun:
         try:
             row = store.latest_leak_run()
+            with shared_lock:
+                _, unavailable = leak_check.demo_files()
+        except (store.AuditError, store.StoreError, accounts.AccountsError):
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        return leak_check.LatestLeakRun(leak_check.describe_run(row) if row else None, unavailable)
+
+    @app.post("/api/admin/access-test", status_code=202)
+    async def start_access_test(user: Identity = Depends(require_admin)) -> leak_check.AccessRun:
+        if app.state.answer_queue.closed:
+            raise HTTPException(503, STOPPED)
+        if not app.state.rules_valid:
+            raise HTTPException(409, "Folder rules are invalid. Reload a valid file first.")
+        try:
+            run = await checks.start_access(user.username)
+        except leak_check.LeakCheckConflict as error:
+            raise HTTPException(409, str(error)) from None
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
-        return leak_check.LatestLeakRun(leak_check.describe_run(row) if row else None)
+        return leak_check.describe_access_run(run)
+
+    @app.get("/api/admin/access-test")
+    def latest_access_test(user: Identity = Depends(require_admin)) -> leak_check.LatestAccessRun:
+        try:
+            row = store.latest_leak_run(("access",))
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        return leak_check.LatestAccessRun(leak_check.describe_access_run(row) if row else None)
 
     @app.post("/api/admin/leak-check/cancel")
     async def cancel_leak_check(user: Identity = Depends(require_admin)) -> leak_check.LeakRun:
