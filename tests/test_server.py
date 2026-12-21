@@ -50,7 +50,8 @@ def test_startup_and_routes(demo, root):
         paths.update({"/api/admin/status", "/api/admin/access-map",
                       "/api/admin/files/{file_id}/override", "/api/admin/files/{file_id}",
                       "/api/admin/rules/reload", "/api/admin/audit", "/api/admin/audit/clear", "/api/admin/audit/export",
-                      "/api/admin/leak-check", "/api/admin/leak-check/cancel"})
+                      "/api/admin/leak-check", "/api/admin/leak-check/cancel", "/api/admin/users",
+                      "/api/admin/users/{username}", "/api/admin/users/{username}/password", "/api/me/password"})
         assert {route.path for route in demo.routes} == paths | {
             "/openapi.json", "/api/{path:path}", "/assets/{file_path:path}", "/{path:path}",
         }

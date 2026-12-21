@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 
 const identity = { username: 'demo', roles: [], csrf_token: crypto.randomUUID() }
@@ -143,7 +143,7 @@ test.each([
     if (url === '/api/health') return Response.json({ status: 'ok' })
     if (url === '/api/upload/folders') return Response.json(folders)
     if (url === '/api/admin/status') return Response.json({ rules_valid: true, counts: {}, files: [] })
-    if (url === '/api/admin/access-map') return Response.json({ users: [], folders: [], files: [] })
+    if (url === '/api/admin/users') return Response.json({ users: [], roles: [] })
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
@@ -197,7 +197,7 @@ test('admin pages load on demand behind a loading status', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/me') return Response.json({ username: 'admin', roles: ['Admin'], csrf_token: crypto.randomUUID() })
     if (url === '/api/health') return Response.json({ status: 'ok' })
-    if (url === '/api/admin/access-map') return Response.json({ users: [], folders: [], files: [] })
+    if (url === '/api/admin/users') return Response.json({ users: [], roles: [] })
     throw new Error(`Unexpected request ${url}`)
   }))
   render(<App />)
@@ -218,4 +218,46 @@ test('mobile drawer opens and closes', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
   fireEvent(window, new Event('resize'))
+})
+
+test('every user can change their own password from the rail', async () => {
+  history.replaceState(null, '', '/')
+  const [current, next] = [crypto.randomUUID(), crypto.randomUUID()]
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json(identity)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([])
+    if (url === '/api/me/password') {
+      const body = JSON.parse(init.body as string)
+      return body.current_password === current ? Response.json({ status: 'ok' })
+        : Response.json({ detail: 'Your current password is not right.' }, { status: 400 })
+    }
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  const button = await screen.findByRole('button', { name: 'Change password' })
+  const logOut = screen.getByRole('button', { name: 'Log out' })
+  expect(button.compareDocumentPosition(logOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.click(button)
+  const dialog = await screen.findByRole('dialog', { name: 'Change password' })
+  const fill = (current: string, next: string, confirm = next) => {
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: current } })
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: next } })
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: confirm } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change password' }))
+  }
+  fill(current, 'short')
+  expect(await within(dialog).findByText('Use at least 12 characters.')).toBeTruthy()
+  fill(current, next, next + 'x')
+  expect(await within(dialog).findByText('The new passwords do not match.')).toBeTruthy()
+  expect(request.mock.calls.some(([url]) => url === '/api/me/password')).toBe(false)
+  fill(next, next)
+  expect(await within(dialog).findByText('Your current password is not right.')).toBeTruthy()
+  fill(current, next)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByText('Password changed. Your other sessions were signed out.')).toBeTruthy()
+  const call = request.mock.calls.filter(([url]) => url === '/api/me/password').at(-1)!
+  expect(new Headers(call[1].headers).get('X-CSRF-Token')).toBe(identity.csrf_token)
+  expect(localStorage.length + sessionStorage.length).toBe(0)
 })

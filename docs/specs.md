@@ -53,6 +53,7 @@ Goal: every question is tied to one known person.
 - The admin creates each user with a username, password and role (Employee, HR, Finance, Management or standalone Admin) plus the employee name used for their personal folder.
 - Questions with "my", "me", "I", "mine" or "myself" use the asker's own personal folder and shared documents, plus the personal folders of employees the question names. Normal read permissions apply to every file. Even HR cannot use any other personal folder.
 - Passwords are stored hashed, never as plain text.
+- The admin adds and removes users and resets passwords on the Users page; everyone can change their own password (D83).
 
 Done when: test 10 (Rohan's own pay) and test 13 (Meera asking for "my" pay) both pass.
 

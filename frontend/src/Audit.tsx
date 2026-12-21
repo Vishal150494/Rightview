@@ -9,7 +9,7 @@ import { Label } from './components/ui/label'
 import { Alert, AlertDescription } from './components/ui/alert'
 
 type Entry = components['schemas']['AuditEntry']
-const actions = ['question', 'add', 'replace', 'delete', 'move', 'remove', 'override_set', 'override_remove', 'rules_reload', 'audit_clear', 'export']
+const actions = ['question', 'add', 'replace', 'delete', 'move', 'remove', 'folder', 'override_set', 'override_remove', 'rules_reload', 'audit_clear', 'export', 'user_add', 'user_remove', 'password_reset', 'password_change']
 const DAY = 86_400_000
 // The export takes whole UTC days, like the stored timestamps.
 const utcDate = (daysAgo = 0) => new Date(Date.now() - daysAgo * DAY).toISOString().slice(0, 10)
@@ -30,6 +30,8 @@ function details(entry: Entry) {
   }
   if (entry.action === 'audit_clear') return `deleted ${d.deleted} entries up to #${d.up_to_id}`
   if (entry.action === 'export') return `${d.start} to ${d.end}, ${d.rows} rows`
+  if (['user_add', 'user_remove', 'password_reset', 'password_change'].includes(entry.action)) return String(d.username)
+  if (entry.action === 'folder' && 'readers' in d) return `${'before' in d ? 'access changed' : 'created'}: read ${d.everyone ? 'Everyone' : list(d.readers)}; add ${list(d.adders)}`
   if ((entry.action === 'remove' || entry.action === 'delete') && 'override' in d) return `override was ${list(d.override)}`
   return JSON.stringify(d)
 }

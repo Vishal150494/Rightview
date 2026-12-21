@@ -59,7 +59,7 @@ def _members(grants, folder, users):
         kind, _, name = grant.partition(":")
         if grant == "everyone":
             allowed.update(user for user, info in users.items() if "Admin" not in info["roles"])
-        elif kind == "role" and name in ROLES:
+        elif kind == "role" and (name in ROLES or any(name in info["roles"] for info in users.values())):
             if name == "Admin":
                 raise SettingsError(f"Invalid grant: {grant}")
             allowed.update(user for user, info in users.items() if name in info["roles"])
@@ -181,6 +181,12 @@ def set_catalog_rules(catalog):
 def set_users(users):
     """Recompute every rule for a changed set of accounts, without re-reading the rules file."""
     _apply(_yaml_grants, _catalog_rows, users)
+
+
+def rule_roles():
+    """Role names the loaded rules file grants to."""
+    return {grant[5:] for permissions in _yaml_grants.values() for grants in permissions.values()
+            for grant in grants if isinstance(grant, str) and grant.startswith("role:")}
 
 
 def created_by(folder):

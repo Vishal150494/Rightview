@@ -34,6 +34,7 @@ type Result<P extends keyof paths> = JsonResult<Operation<P, Available<P>>>
 
 export function api(cache: QueryClient, path: '/api/admin/leak-check', method?: 'GET'): Promise<components['schemas']['LatestLeakRun']>
 export function api(cache: QueryClient, path: '/api/admin/leak-check', method: 'POST', body: components['schemas']['LeakCheckBody']): Promise<components['schemas']['LeakRun']>
+export function api(cache: QueryClient, path: '/api/admin/users', method?: 'GET'): Promise<components['schemas']['UsersPage']>
 export function api<P extends keyof paths>(cache: QueryClient, path: P, ...options: Options<P>): Promise<Result<P>>
 export async function api<P extends keyof paths>(
   cache: QueryClient, path: P, ...options: Options<P>

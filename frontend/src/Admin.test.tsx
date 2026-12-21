@@ -423,14 +423,86 @@ test('empty problem report says No problems', async () => {
   expect(within(await screen.findByRole('region', { name: 'Problems' })).getByText('No problems')).toBeTruthy()
 })
 
-test('users page shows read-only user data and setup note', async () => {
-  const { request } = start('/admin/users')
+const usersPage = {
+  users: [
+    { username: 'admin', roles: ['Admin'], employee_folder: null, full_name: null },
+    { username: 'rohan', roles: ['Employee'], employee_folder: 'Rohan', full_name: 'Rohan Mehta' },
+  ],
+  roles: ['Admin', 'Employee', 'Finance', 'HR'],
+}
+
+function startUsers(handle: (url: string, init: RequestInit) => Response | undefined = () => undefined) {
+  return start('/admin/users', admin, fixtures(), (url, init) => handle(url, init) ?? (url === '/api/admin/users' ? Response.json(usersPage) : undefined))
+}
+
+test('users page lists accounts from the users endpoint', async () => {
+  const { request } = startUsers()
   await screen.findByRole('heading', { name: 'Users' })
   const row = (await screen.findByRole('cell', { name: /rohan/ })).parentElement!
+  expect(within(row).getByText('Rohan Mehta')).toBeTruthy()
   expect(within(row).getByRole('cell', { name: 'Roles:Employee' })).toBeTruthy()
   expect(within(row).getByRole('cell', { name: 'Employee folder:Rohan' })).toBeTruthy()
-  expect(screen.getByText('Accounts are created by the setup script for now.')).toBeTruthy()
-  expect(calls(request, '/api/admin/access-map')).toHaveLength(1)
+  expect(calls(request, '/api/admin/access-map')).toHaveLength(0)
+})
+
+test('admin adds a user with roles, other role and employee folder', async () => {
+  const secret = crypto.randomUUID()
+  const { request } = startUsers((url, init) => url === '/api/admin/users' && init.method === 'POST'
+    ? Response.json({ username: 'kiran', roles: ['Employee', 'Sales'], employee_folder: 'Kiran', full_name: 'Kiran Nair' }, { status: 201 }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Add user' }))
+  fireEvent.change(dialog.getByLabelText('Username'), { target: { value: 'Kiran' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
+  expect(await dialog.findByText('Usernames use 2 to 32 lowercase letters, digits, _, . or -.')).toBeTruthy()
+  fireEvent.change(dialog.getByLabelText('Username'), { target: { value: 'kiran' } })
+  fireEvent.change(dialog.getByLabelText('Full name'), { target: { value: 'Kiran Nair' } })
+  expect(dialog.getAllByRole('checkbox').map(box => box.parentElement!.textContent)).toEqual(usersPage.roles)
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Employee' }))
+  fireEvent.change(dialog.getByLabelText('Other role'), { target: { value: 'Sales' } })
+  fireEvent.change(dialog.getByLabelText('Employee folder (optional)'), { target: { value: 'Kiran' } })
+  fireEvent.change(dialog.getByLabelText('Starting password'), { target: { value: 'short' } })
+  fireEvent.change(dialog.getByLabelText('Confirm password'), { target: { value: 'short' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
+  expect(await dialog.findByText('Use at least 12 characters.')).toBeTruthy()
+  fireEvent.change(dialog.getByLabelText('Starting password'), { target: { value: secret } })
+  fireEvent.change(dialog.getByLabelText('Confirm password'), { target: { value: secret } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
+  expect(await screen.findByText('Added kiran.')).toBeTruthy()
+  const call = calls(request, '/api/admin/users').find(([, init]: [string, RequestInit]) => init.method === 'POST')!
+  expect(JSON.parse(call[1].body as string)).toEqual({ username: 'kiran', full_name: 'Kiran Nair', roles: ['Employee', 'Sales'], employee_folder: 'Kiran', password: secret })
+  expect(screen.queryByText(secret)).toBeNull()
+})
+
+test('admin resets a password and removes a user after confirming', async () => {
+  const secret = crypto.randomUUID()
+  const { request } = startUsers((url, init) => {
+    if (url === '/api/admin/users/rohan/password' && init.method === 'POST') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/users/rohan' && init.method === 'DELETE') return Response.json({ status: 'ok' })
+    return undefined
+  })
+  const trigger = await screen.findByRole('button', { name: 'Actions for rohan' })
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Reset password' }))
+  const reset = within(await screen.findByRole('dialog', { name: 'Reset password for rohan' }))
+  fireEvent.change(reset.getByLabelText('New password'), { target: { value: secret } })
+  fireEvent.change(reset.getByLabelText('Confirm password'), { target: { value: secret } })
+  fireEvent.click(reset.getByRole('button', { name: 'Reset password' }))
+  expect(await screen.findByText('Password reset for rohan. They were signed out.')).toBeTruthy()
+  expect(JSON.parse(calls(request, '/api/admin/users/rohan/password')[0][1].body)).toEqual({ password: secret })
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for rohan' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove user' }))
+  const remove = within(await screen.findByRole('dialog', { name: 'Remove rohan?' }))
+  expect(calls(request, '/api/admin/users/rohan')).toHaveLength(0)
+  fireEvent.click(remove.getByRole('button', { name: 'Remove rohan' }))
+  expect(await screen.findByText('Removed rohan.')).toBeTruthy()
+  expect(calls(request, '/api/admin/users/rohan')[0][1].method).toBe('DELETE')
+})
+
+test('the signed-in admin has no Remove user item', async () => {
+  startUsers()
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for admin' }))
+  expect(await screen.findByRole('menuitem', { name: 'Reset password' })).toBeTruthy()
+  expect(screen.queryByRole('menuitem', { name: 'Remove user' })).toBeNull()
 })
 
 

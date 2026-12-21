@@ -3,6 +3,7 @@ import hmac
 import io
 import json
 import logging
+import re
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -29,7 +30,7 @@ from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError, OllamaModel
 from .reconcile import reconcile
 from .settings import load_settings, session_secret
-from .upload_form import multipart_schema, read_pdf, upload_form, validate_folder
+from .upload_form import multipart_schema, read_pdf, upload_form, validate_folder, validate_name
 
 
 logger = logging.getLogger(__name__)
@@ -329,7 +330,7 @@ class FolderPerson:
 
 
 Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_.-]{2,32}$")]
-NewPassword = Annotated[str, StringConstraints(min_length=12)]
+Password = Annotated[str, StringConstraints(max_length=200)]
 
 
 @dataclass
@@ -337,22 +338,28 @@ class NewUserBody:
     __pydantic_config__ = {"extra": "forbid"}
     username: Username
     full_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
-    roles: list[str]
-    employee_folder: str | None
-    password: NewPassword
+    roles: Annotated[list[str], Body(min_length=1, max_length=20)]
+    employee_folder: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] | None
+    password: Password
 
 
 @dataclass
 class ResetPasswordBody:
     __pydantic_config__ = {"extra": "forbid"}
-    password: NewPassword
+    password: Password
 
 
 @dataclass
 class ChangePasswordBody:
     __pydantic_config__ = {"extra": "forbid"}
-    current_password: str
-    new_password: NewPassword
+    current_password: Password
+    new_password: Password
+
+
+@dataclass
+class UsersPage:
+    users: list[AccessUser]
+    roles: list[str]
 
 
 @dataclass
@@ -596,6 +603,31 @@ def _top_folder_access(folder, user):
         raise HTTPException(403, "Only the person who created this folder or an admin can change who can read it.")
     row = next(row for row in store.top_folder_rules() if row["path"] == folder)
     return FolderAccess(folder, creator, row["readers"], row["everyone"], row["adders"])
+
+
+def _check_new_password(password):
+    # Messages name the rule only; the password itself is never echoed or logged.
+    if len(password) < 12:
+        raise HTTPException(422, "Use at least 12 characters.")
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(422, "Use at most 72 bytes.")
+
+
+def _employee_folder(value):
+    if not value:
+        return None
+    name = value.removeprefix("HR/Payslips/")
+    if "/" in name:
+        raise HTTPException(422, "Enter the employee folder name, for example Kiran.")
+    validate_name(name)
+    return name
+
+
+def _audit_account(username, action, target):
+    try:
+        store.record_user_action(username, action, target)
+    except store.AuditError:
+        raise HTTPException(503, store.AUDIT_FAILURE) from None
 
 
 def _refresh_users(state):
@@ -1035,6 +1067,85 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             has_override = moved.override is not None
             return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], has_override,
                              row["size_bytes"], row["added_at"], row["added_by"], audience)
+
+    @app.get("/api/admin/users")
+    def list_users(user: Identity = Depends(require_admin)) -> UsersPage:
+        # From the accounts database, so the page works even while the folder rules are invalid.
+        with shared_lock:
+            users = accounts.all_users()
+            held = {role for info in users.values() for role in info["roles"]}
+            return UsersPage([AccessUser(name, info["roles"], info["employee_folder"], info["full_name"])
+                              for name, info in sorted(users.items())],
+                             sorted(held | access.rule_roles()))
+
+    @app.post("/api/admin/users", status_code=201)
+    def add_user(body: NewUserBody, user: Identity = Depends(require_admin)) -> AccessUser:
+        _check_new_password(body.password)
+        roles = body.roles
+        if (len(set(roles)) != len(roles)
+                or not all(re.fullmatch(accounts.ROLE_NAME, role) for role in roles)):
+            raise HTTPException(422, "Role names use letters, digits, spaces, _ or - and start with a letter.")
+        if "Admin" in roles and len(roles) > 1:
+            raise HTTPException(422, "Admin must be the only role.")
+        folder = _employee_folder(body.employee_folder)
+        full_name = body.full_name or None
+        with shared_lock:
+            if accounts.get_user(body.username) is not None:
+                raise HTTPException(409, "That username is already taken.")
+            try:
+                accounts.create_user(body.username, body.password, roles, folder, full_name=full_name)
+            except accounts.AccountsError:
+                raise HTTPException(409, "That username is already taken.") from None
+            _refresh_users(app.state)
+            _audit_account(user.username, "user_add", body.username)
+            return AccessUser(body.username, roles, folder, full_name)
+
+    @app.delete("/api/admin/users/{username}")
+    def remove_user(username: str, user: Identity = Depends(require_admin)) -> dict[str, str]:
+        with shared_lock:
+            try:
+                accounts.remove_user(username, user.username)
+            except accounts.LastAdmin as error:
+                raise HTTPException(409, str(error)) from None
+            except ValueError:
+                raise HTTPException(404, "User not found") from None
+            # Rules that still name the account make the rules invalid until the file is fixed (D83).
+            _refresh_users(app.state)
+            _audit_account(user.username, "user_remove", username)
+            return {"status": "ok"}
+
+    @app.post("/api/admin/users/{username}/password")
+    def reset_password(username: str, body: ResetPasswordBody, request: Request,
+                       user: Identity = Depends(require_admin)) -> dict[str, str]:
+        _check_new_password(body.password)
+        keep = request.cookies.get("rv_session") if username == user.username else None
+        with shared_lock:
+            try:
+                accounts.set_password(username, body.password, keep_session=keep)
+            except ValueError:
+                raise HTTPException(404, "User not found") from None
+            _audit_account(user.username, "password_reset", username)
+            return {"status": "ok"}
+
+    @app.post("/api/me/password")
+    def change_password(body: ChangePasswordBody, request: Request,
+                        user: Identity = Depends(current_user)) -> dict[str, str]:
+        state = request.app.state
+        key = "password:" + user.username
+        with state.login_lock:
+            _failure_count(state.failures, key, monotonic())
+        _check_new_password(body.new_password)
+        if not accounts.check_password(user.username, body.current_password):
+            with state.login_lock:
+                now = monotonic()
+                state.failures[key] = (_failure_count(state.failures, key, now) + 1, now)
+            raise HTTPException(400, "Your current password is not right.")
+        with state.login_lock:
+            state.failures.pop(key, None)
+        with shared_lock:
+            accounts.set_password(user.username, body.new_password, keep_session=request.cookies.get("rv_session"))
+            _audit_account(user.username, "password_change", user.username)
+            return {"status": "ok"}
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:

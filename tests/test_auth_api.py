@@ -111,10 +111,13 @@ def test_identity_schema(client):
             return [expand(v) for v in node]
         return node
 
-    # D32: only login takes a username. The admin audit filter is the one exception:
-    # it narrows which entries are listed and never identifies the caller.
+    # D32: only login takes a username. The admin audit filter and the admin user routes (D83)
+    # are the exceptions: they name another account and never identify the caller.
     filters = {("/api/admin/audit", "get", "username")}
+    targets = {"/api/admin/users", "/api/admin/users/{username}", "/api/admin/users/{username}/password"}
     for path, methods in schema["paths"].items():
+        if path in targets:
+            continue
         for method, operation in methods.items():
             parameters = [p for p in operation.get("parameters") or []
                           if (path, method, p["name"]) not in filters or p["in"] != "query"]
