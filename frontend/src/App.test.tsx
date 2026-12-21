@@ -167,14 +167,41 @@ test('rail controls store preferences only when pressed', async () => {
   expect(localStorage.length).toBe(0)
   const collapse = screen.getByRole('button', { name: 'Collapse sidebar' })
   expect(collapse.getAttribute('aria-expanded')).toBe('true')
+  expect(collapse.getAttribute('title')).toBe('Collapse sidebar')
+  expect(screen.getByRole('button', { name: 'Log out' }).getAttribute('title')).toBeNull()
   fireEvent.click(collapse)
-  expect(screen.getByRole('button', { name: 'Expand sidebar' }).getAttribute('aria-expanded')).toBe('false')
+  const expand = screen.getByRole('button', { name: 'Expand sidebar' })
+  expect(expand.getAttribute('aria-expanded')).toBe('false')
+  expect(expand.getAttribute('title')).toBe('Expand sidebar')
+  expect(screen.getByRole('button', { name: 'Switch to dark theme' }).getAttribute('title')).toBe('Switch to dark theme')
+  expect(screen.getByRole('button', { name: 'Log out' }).getAttribute('title')).toBe('Log out')
   expect(localStorage.getItem('rightview-rail')).toBe('collapsed')
   fireEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
   expect(document.documentElement.classList.contains('dark')).toBe(true)
   expect(localStorage.getItem('rightview-theme')).toBe('dark')
   fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
   expect(document.documentElement.classList.contains('dark')).toBe(false)
+})
+
+test('desktop rail stays pinned to the viewport while the page scrolls', async () => {
+  start(Response.json(identity)).mockResolvedValueOnce(ok())
+  const rail = (await screen.findByRole('button', { name: 'Log out' })).closest('aside')!
+  expect(rail.className).toMatch(/\bsticky\b/)
+  expect(rail.className).toMatch(/\btop-0\b/)
+  expect(rail.className).toMatch(/\bh-svh\b/)
+  expect(rail.firstElementChild!.className).toMatch(/\boverflow-y-auto\b/)
+})
+
+test('admin pages load on demand behind a loading status', async () => {
+  history.replaceState(null, '', '/admin/users')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'admin', roles: ['Admin'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/access-map') return Response.json({ users: [], folders: [], files: [] })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Users' })).toBeTruthy()
 })
 
 test('mobile drawer opens and closes', async () => {

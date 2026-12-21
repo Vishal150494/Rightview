@@ -1,17 +1,20 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { api, ApiError, getHealth, sessionKey } from './api/client'
-import Access from './Access'
-import Audit from './Audit'
-import LeakReport from './LeakReport'
-import Users from './Users'
 import Chat from './Chat'
 import Login from './Login'
-import Upload, { UploadLoading, UploadLoadError } from './Upload'
+import { UploadLoading, UploadLoadError } from './UploadStatus'
 import { Dialog } from '@base-ui/react/dialog'
 import { KeyRound, LogOut, Menu, MessageSquare, Moon, PanelLeft, ScrollText, ShieldCheck, Sun, Upload as UploadIcon, Users as UsersIcon, X } from 'lucide-react'
 import mark from './assets/brand/rightview-mark.svg?no-inline'
+
+// Admin pages and Uploads load on demand so the first page stays small.
+const Access = lazy(() => import('./Access'))
+const Audit = lazy(() => import('./Audit'))
+const LeakReport = lazy(() => import('./LeakReport'))
+const Users = lazy(() => import('./Users'))
+const Upload = lazy(() => import('./Upload'))
 
 function Layout({ username, roles, admin, canUpload }: { username: string, roles: string[], admin: boolean, canUpload: boolean }) {
   const cache = useQueryClient()
@@ -49,12 +52,12 @@ function Layout({ username, roles, admin, canUpload }: { username: string, roles
   const iconProps = { size: 20, strokeWidth: 1.75 }
   function rail(drawer: boolean) {
     const small = collapsed && !drawer
-    return <div className={`flex h-full flex-col bg-sidebar text-sidebar-foreground ${drawer ? 'w-[300px]' : small ? 'w-[72px]' : 'w-[248px]'}`}>
+    return <div className={`flex h-full flex-col overflow-y-auto bg-sidebar text-sidebar-foreground ${drawer ? 'w-[300px]' : small ? 'w-[72px]' : 'w-[248px]'}`}>
       <div className={`flex min-h-16 items-center gap-2 px-3 ${small ? 'flex-col py-2' : ''}`}>
         <Link to={admin ? '/admin' : '/'} onClick={() => setOpen(false)} className="flex min-h-11 items-center gap-2" aria-label="Rightview home">
           <img src={mark} alt="" className="size-8" />{!small && <span className="text-lg font-semibold">Rightview</span>}
         </Link>
-        <button type="button" className="ml-auto grid size-11 place-items-center rounded-lg hover:bg-sidebar-accent" aria-label={drawer ? 'Close menu' : small ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={drawer ? undefined : !small} onClick={drawer ? () => setOpen(false) : toggleRail}>
+        <button type="button" className="ml-auto grid size-11 place-items-center rounded-lg hover:bg-sidebar-accent" aria-label={drawer ? 'Close menu' : small ? 'Expand sidebar' : 'Collapse sidebar'} title={drawer ? undefined : small ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={drawer ? undefined : !small} onClick={drawer ? () => setOpen(false) : toggleRail}>
           {drawer ? <X {...iconProps} /> : <PanelLeft {...iconProps} />}
         </button>
       </div>
@@ -68,20 +71,20 @@ function Layout({ username, roles, admin, canUpload }: { username: string, roles
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sidebar-accent font-semibold">{username.slice(0, 2).toUpperCase()}</span>
           {!small && <div className="min-w-0"><div className="truncate font-semibold">{username}</div><div className="text-sm text-sidebar-muted">{roles[0] || 'Employee'}</div></div>}
         </div>
-        <button type="button" onClick={toggleTheme} aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'} className="mt-2 flex min-h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-sidebar-accent">{dark ? <Sun {...iconProps} /> : <Moon {...iconProps} />}{!small && (dark ? 'Light theme' : 'Dark theme')}</button>
-        <button type="button" disabled={logout.isPending} onClick={() => logout.mutate()} aria-label="Log out" className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-sidebar-accent"><LogOut {...iconProps} />{!small && 'Log out'}</button>
+        <button type="button" onClick={toggleTheme} aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'} title={small ? (dark ? 'Switch to light theme' : 'Switch to dark theme') : undefined} className="mt-2 flex min-h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-sidebar-accent">{dark ? <Sun {...iconProps} /> : <Moon {...iconProps} />}{!small && (dark ? 'Light theme' : 'Dark theme')}</button>
+        <button type="button" disabled={logout.isPending} onClick={() => logout.mutate()} aria-label="Log out" title={small ? 'Log out' : undefined} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-sidebar-accent"><LogOut {...iconProps} />{!small && 'Log out'}</button>
         <div role="status" className={`${small ? 'sr-only' : 'flex'} items-center gap-2 px-1 pt-2 text-xs text-sidebar-muted`}><span aria-hidden="true" className={`size-2 rounded-full ${status === 'ok' ? 'bg-success' : status === 'unavailable' ? 'bg-destructive' : 'bg-sidebar-muted'}`} />Server status: {status}</div>
       </div>
     </div>
   }
   return <div className="flex min-h-svh bg-background">
-    {!narrow && <aside className="shrink-0">{rail(false)}</aside>}
+    {!narrow && <aside className="sticky top-0 h-svh shrink-0 self-start">{rail(false)}</aside>}
     <div className="min-w-0 flex-1">
       {narrow && <Dialog.Root open={open} onOpenChange={setOpen}>
         <div className="flex h-14 items-center gap-2 border-b px-2"><Dialog.Trigger aria-label="Open menu" aria-expanded={open} className="grid size-11 place-items-center"><Menu {...iconProps} /></Dialog.Trigger><img src={mark} alt="" className="size-8" /><span className="font-semibold">{title}</span><div id="upload-mobile-actions" className="ml-auto" /></div>
         <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" /><Dialog.Popup className="fixed inset-y-0 left-0 z-50 outline-none"><Dialog.Title className="sr-only">Navigation</Dialog.Title>{rail(true)}</Dialog.Popup></Dialog.Portal>
       </Dialog.Root>}
-      <main className={`mx-auto w-full min-w-0 px-4 py-4 md:px-8 md:py-7 ${location.pathname === '/' ? 'max-w-[760px]' : 'max-w-[1200px]'}`}><Outlet /></main>
+      <main className={`mx-auto w-full min-w-0 px-4 py-4 md:px-8 md:py-7 ${location.pathname === '/' ? 'max-w-[760px]' : 'max-w-[1200px]'}`}><Suspense fallback={<p role="status">Loading…</p>}><Outlet /></Suspense></main>
     </div>
   </div>
 }

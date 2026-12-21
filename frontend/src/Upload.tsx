@@ -3,12 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError, sessionKey, upload, type Identity } from './api/client'
 import { Dialog } from '@base-ui/react/dialog'
-import { ArrowLeft, Check, FileText, Globe, Info, TriangleAlert, RotateCw, Upload as UploadIcon, X } from 'lucide-react'
+import { ArrowLeft, Check, FileText, Globe, Info, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react'
 import amberFolder from './assets/illustrations/folder-3d-amber.svg?no-inline'
 import navyFolder from './assets/illustrations/folder-3d-navy.svg?no-inline'
 import slateFolder from './assets/illustrations/folder-3d-slate.svg?no-inline'
 import tealFolder from './assets/illustrations/folder-3d-teal.svg?no-inline'
 import { UploadBrowse, type FileAction } from './UploadBrowse'
+import { UploadLoading, UploadLoadError } from './UploadStatus'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
@@ -21,25 +22,6 @@ type Row = { file: File, folder: string, state: string, existing?: number }
 const detail = (error: unknown) => error instanceof ApiError ? error.detail : 'Request failed'
 const join = (base: string, extra: string) => [base, extra.replace(/^\/+|\/+$/g, '')].filter(Boolean).join('/')
 const names = (audience: Pick<Audience, 'everyone' | 'readers'>) => audience.everyone ? 'Everyone in the company' : audience.readers.join(', ') || 'Nobody'
-
-export function UploadLoading() {
-  const block = 'rounded-lg bg-muted motion-safe:animate-pulse'
-  return <div role="status" aria-label="Loading folders" className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-    <span className="sr-only">Loading folders</span>
-    <div data-skeleton className={block + ' h-56'} />
-    <div className="min-w-0 space-y-4">
-      <div className="flex gap-3"><div data-skeleton className={block + ' h-36 w-32'} /><div data-skeleton className={block + ' h-36 w-32'} /></div>
-      {[0, 1, 2].map(row => <div key={row} data-skeleton className={block + ' h-14 w-full'} />)}
-    </div>
-  </div>
-}
-
-export function UploadLoadError({ retry }: { retry: () => void }) {
-  return <Alert variant="destructive" className="space-y-2">
-    <AlertDescription>Couldn't load your files. Check that Rightview is running, then try again.</AlertDescription>
-    <Button variant="outline" onClick={retry}><RotateCw aria-hidden="true" /> Try again</Button>
-  </Alert>
-}
 
 export default function Upload({ folders }: { folders: Folder[] }) {
   const cache = useQueryClient()
