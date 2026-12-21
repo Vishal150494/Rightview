@@ -125,7 +125,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const ready = queue.filter(x => x.state === 'Ready').length
   const unreadable = queue.filter(x => x.state.startsWith('Saved but unreadable')).length
   const targetFolder = folders.find(item => item.folder === target)
-  const folderImage = !targetFolder?.file_count ? slateFolder : targetFolder.everyone ? amberFolder : targetFolder.personal_owner ? navyFolder : tealFolder
+  const folderImage = !targetFolder?.total_files ? slateFolder : targetFolder.everyone ? amberFolder : targetFolder.personal_owner ? navyFolder : tealFolder
   const selectStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base md:text-sm'
   if (files.isPending) return <UploadLoading />
   if (files.isError) return <UploadLoadError retry={() => { void files.refetch() }} />

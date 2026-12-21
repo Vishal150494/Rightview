@@ -1527,6 +1527,13 @@
               }
             ],
             "title": "Rule Folder"
+          },
+          "usernames": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Usernames",
+            "type": "array"
           }
         },
         "required": [
@@ -1534,7 +1541,8 @@
           "everyone",
           "readers",
           "rule_folder",
-          "override"
+          "override",
+          "usernames"
         ],
         "title": "UploadAudience",
         "type": "object"
@@ -1585,6 +1593,10 @@
             },
             "title": "Readers",
             "type": "array"
+          },
+          "total_files": {
+            "title": "Total Files",
+            "type": "integer"
           }
         },
         "required": [
@@ -1593,6 +1605,7 @@
           "readers",
           "personal_owner",
           "file_count",
+          "total_files",
           "last_added_at",
           "created"
         ],

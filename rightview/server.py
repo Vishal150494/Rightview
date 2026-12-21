@@ -1,6 +1,5 @@
 import hmac
 import logging
-from collections import defaultdict
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
 from functools import partial
@@ -239,6 +238,7 @@ class UploadFolder:
     readers: list[str]
     personal_owner: str | None
     file_count: int
+    total_files: int
     last_added_at: str | None
     created: bool
 
@@ -250,6 +250,7 @@ class UploadAudience:
     readers: list[str]
     rule_folder: str | None
     override: bool
+    usernames: list[str]
 
 
 @dataclass
@@ -452,7 +453,11 @@ def _file_operation(request, *, duplicate_detail="A file with that name already 
 
 def _folder_audience(username, folder):
     rule_folder, grants, readers = access.rule_for(folder, "read")
-    return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder, False)
+    # A file inside the folder decides who can read it; may_read already excludes admins.
+    probe = folder + "/probe.pdf"
+    usernames = [user["username"] for user in access.users_snapshot() if access.may_read(user["username"], probe)]
+    return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder, False,
+                          usernames)
 
 
 def _addable_folders(username, files, created_folders):
@@ -467,10 +472,14 @@ def _addable_folders(username, files, created_folders):
 
 def _upload_folder(username, folder, files, created_at):
     audience = _folder_audience(username, folder)
-    last_added_at = max((row["added_at"] for row in files if row["added_at"] is not None),
+    direct = [row for row in files if row["folder"] == folder]
+    readable = [row for row in files
+                if (row["folder"] == folder or row["folder"].startswith(folder + "/"))
+                and access.may_read(username, f"{row['folder']}/{row['name']}", row["override"])]
+    last_added_at = max((row["added_at"] for row in readable if row["added_at"] is not None),
                         default=created_at)
     return UploadFolder(folder, audience.everyone, audience.readers, access.personal_owner(folder + "/x"),
-                        len(files), last_added_at, created_at is not None)
+                        len(direct), len(readable), last_added_at, created_at is not None)
 
 
 def _file_entry(row):
@@ -484,7 +493,8 @@ def _file_audience(username, folder, file_id):
         _editable_file(file_id, username)
         file = _current_access_file(file_id)
         if file.override is not None:
-            return UploadAudience(audience.can_add, "everyone" in file.override, file.readers, None, True)
+            return UploadAudience(audience.can_add, "everyone" in file.override, file.readers, None, True,
+                                  file.readers)
     return audience
 
 
@@ -758,10 +768,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         with _file_operation(request):
             files = store.access_files()
             created = store.created_folders()
-            by_folder = defaultdict(list)
-            for row in files:
-                by_folder[row["folder"]].append(row)
-            return [_upload_folder(user.username, folder, by_folder[folder], created.get(folder))
+            return [_upload_folder(user.username, folder, files, created.get(folder))
                     for folder in _addable_folders(user.username, files, created)]
 
     @app.post("/api/folders", status_code=201, responses={409: {"model": ConflictDetail}})

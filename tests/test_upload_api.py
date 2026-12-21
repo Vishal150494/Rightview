@@ -80,11 +80,12 @@ def test_s3_upload_and_audience(upload_client):
     assert {k: folders["Policies"][k] for k in ("everyone", "readers")} == {
         "everyone": True, "readers": ["ananya", "finance_user", "meera", "rohan"]}
     expected = {"can_add": True, "everyone": False, "readers": ["meera", "rohan"],
-                "rule_folder": PAYSLIPS, "override": False}
+                "rule_folder": PAYSLIPS, "override": False, "usernames": ["meera", "rohan"]}
     assert audience(client, PAYSLIPS).json() == expected
     assert audience(client, PAYSLIPS + "/November").json() == expected
     assert audience(client, "Unmapped").json() == {
-        "can_add": False, "everyone": False, "readers": [], "rule_folder": None, "override": False}
+        "can_add": False, "everyone": False, "readers": [], "rule_folder": None, "override": False,
+        "usernames": []}
 
     result = add(client)
     file_id = result["file_id"]
@@ -139,7 +140,8 @@ def test_everyone_confirmation_and_move(upload_client):
     assert result.status_code == 200
     assert result.json()["folder"] == "Policies" and result.json()["has_override"] is False
     assert result.json()["audience"] == {"can_add": True, "everyone": True, "rule_folder": "Policies",
-                                         "readers": ["ananya", "finance_user", "meera", "rohan"], "override": False}
+                                         "readers": ["ananya", "finance_user", "meera", "rohan"], "override": False,
+                                         "usernames": ["ananya", "finance_user", "meera", "rohan"]}
     sign_in(client, "ananya")
     assert found(client, file_id, "Velvet comet marks the uploaded slip")
     sign_in(client, "meera")
@@ -158,12 +160,13 @@ def test_move_preserves_override_and_reports_effective_readers(upload_client):
     assert response.status_code == 200
     sign_in(client, "meera")
     before = client.get("/api/upload/audience", params={"folder": "Policies", "file_id": file_id})
-    assert before.json() == {"can_add": True, "everyone": False, "readers": ["meera"], "rule_folder": None, "override": True}
+    assert before.json() == {"can_add": True, "everyone": False, "readers": ["meera"], "rule_folder": None, "override": True,
+                             "usernames": ["meera"]}
     assert next(row for row in client.get("/api/files").json() if row["file_id"] == file_id)["has_override"] is True
     response = move(client, file_id, "Policies")
     assert response.status_code == 200 and response.json()["has_override"] is True
     assert response.json()["audience"] == {"can_add": True, "everyone": False, "readers": ["meera"],
-                                           "rule_folder": None, "override": True}
+                                           "rule_folder": None, "override": True, "usernames": ["meera"]}
     assert found(client, file_id, "Velvet comet marks the uploaded slip")
     sign_in(client, "rohan")
     assert not found(client, file_id, "Velvet comet marks the uploaded slip")
@@ -396,7 +399,7 @@ def test_create_folder(upload_client):
     audit = store.read_audit(action="folder")[0]
     assert [(row["username"], row["folder"], row["file_id"]) for row in audit] == [("meera", folder, None)]
     expected = {"folder": folder, "everyone": False, "readers": ["meera"], "personal_owner": "Kiran",
-                "file_count": 0, "last_added_at": audit[0]["occurred_at"], "created": True}
+                "file_count": 0, "total_files": 0, "last_added_at": audit[0]["occurred_at"], "created": True}
     assert response.json() == expected
     assert expected in client.get("/api/upload/folders").json()
     for path in ("HR", "HR/Reviews", folder):
@@ -417,12 +420,16 @@ def test_folder_list_includes_file_ancestors_and_current_details(upload_client):
     counts = {"HR": 1, "HR/Compensation": 1, "HR/Payslips": 0, "HR/Payslips/Ananya": 2,
               PAYSLIPS: 2, "HR/Reviews": 1, "Policies": 5}
     assert [row["folder"] for row in folders] == sorted(counts)
+    totals = {"HR": 7, "HR/Compensation": 1, "HR/Payslips": 4, "HR/Payslips/Ananya": 2,
+              PAYSLIPS: 2, "HR/Reviews": 1, "Policies": 5}
     files = client.get("/api/files").json()
     for row in folders:
         folder = row["folder"]
         assert row["file_count"] == counts[folder] and row["created"] is False
+        assert row["total_files"] == totals[folder]
         assert row["last_added_at"] == max(
-            (file["added_at"] for file in files if file["folder"] == folder), default=None)
+            (file["added_at"] for file in files
+             if file["folder"] == folder or file["folder"].startswith(folder + "/")), default=None)
     by_path = {row["folder"]: row for row in folders}
     assert by_path[PAYSLIPS]["personal_owner"] == "Rohan"
     assert by_path["Policies"]["personal_owner"] is None
@@ -432,6 +439,37 @@ def test_folder_list_includes_file_ancestors_and_current_details(upload_client):
     for user in ("rohan", "ananya"):
         sign_in(client, user)
         assert client.get("/api/upload/folders").json() == []
+
+
+def test_folder_totals_count_only_readable_files_in_the_subtree(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    slip = add(client)
+    sign_in(client, "admin")
+    assert client.put(f"/api/admin/files/{slip['file_id']}/override",
+                      json={"grants": ["user:rohan"]}).status_code == 200
+    sign_in(client, "meera")
+    by_path = {row["folder"]: row for row in client.get("/api/upload/folders").json()}
+    for folder, total in (("HR", 7), ("HR/Payslips", 4), (PAYSLIPS, 2)):
+        assert by_path[folder]["total_files"] == total
+    assert by_path[PAYSLIPS]["file_count"] == 3
+    assert by_path["HR/Payslips"]["file_count"] == 0
+    assert by_path["HR/Payslips"]["last_added_at"] is not None
+    assert by_path["HR/Payslips"]["personal_owner"] is None
+    hidden = next(row["added_at"] for row in store.access_files() if row["file_id"] == slip["file_id"])
+    assert by_path["HR/Payslips"]["last_added_at"] < hidden
+    assert by_path[PAYSLIPS]["last_added_at"] < hidden
+
+
+def test_audience_usernames_list_the_accounts_that_can_read(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    assert audience(client, "HR/Reviews/New").json()["usernames"] == ["meera"]
+    assert audience(client, "HR/Payslips/Kiran").json()["usernames"] == ["meera"]
+    assert audience(client, PAYSLIPS + "/Extra").json()["usernames"] == ["meera", "rohan"]
+    everyone = audience(client, "Policies/Travel").json()
+    assert everyone["everyone"] is True
+    assert everyone["usernames"] == ["ananya", "finance_user", "meera", "rohan"]
 
 
 def test_file_search_checks_read_access_and_does_not_audit(upload_client):

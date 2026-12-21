@@ -880,6 +880,8 @@ export interface components {
             readers: string[];
             /** Rule Folder */
             rule_folder: string | null;
+            /** Usernames */
+            usernames: string[];
         };
         /** UploadFolder */
         UploadFolder: {
@@ -897,6 +899,8 @@ export interface components {
             personal_owner: string | null;
             /** Readers */
             readers: string[];
+            /** Total Files */
+            total_files: number;
         };
         /** ValidationError */
         ValidationError: {

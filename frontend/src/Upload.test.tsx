@@ -332,7 +332,7 @@ type Folder = components['schemas']['UploadFolder']
 type Entry = components['schemas']['FileEntry']
 
 function folder(overrides: Partial<Folder>): Folder {
-  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, ...overrides }
+  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, total_files: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, ...overrides }
 }
 
 function startBrowse(folders: Folder[], files: Entry[] = []) {
@@ -350,7 +350,7 @@ function startBrowse(folders: Folder[], files: Entry[] = []) {
 test('orders recent folders by latest addition, then path with undated folders last', async () => {
   startBrowse([
     folder({ folder: 'Z' }),
-    folder({ folder: 'Archive', file_count: 0, last_added_at: null }),
+    folder({ folder: 'Archive', file_count: 0, total_files: 0, last_added_at: null }),
     folder({ folder: 'HR/Latest', last_added_at: '2026-12-03T00:00:00.000001+00:00' }),
     folder({ folder: 'Older', last_added_at: '2026-12-03T00:00:00+00:00' }),
     folder({ folder: 'HR' }),
@@ -367,18 +367,19 @@ test('orders recent folders by latest addition, then path with undated folders l
   const breadcrumb = within(screen.getByRole('navigation', { name: 'Breadcrumb' }))
   fireEvent.click(breadcrumb.getByRole('link', { name: 'HR' }))
   expect(screen.getByRole('heading', { name: 'Files in HR' })).toBeTruthy()
-  const tree = within(screen.getByRole('complementary', { name: 'Folders you can add to' }))
-  const child = tree.getByRole('button', { name: 'HR/Latest' })
-  fireEvent.click(child)
-  expect(child.getAttribute('aria-current')).toBe('true')
+  const tree = within(screen.getByRole('tree', { name: 'Folders you can add to' }))
+  const child = tree.getByRole('treeitem', { name: 'HR/Latest' })
+  fireEvent.click(within(child).getByText('Latest'))
+  expect(child.getAttribute('aria-selected')).toBe('true')
   expect(screen.getByRole('heading', { name: 'Files in HR/Latest' })).toBeTruthy()
 })
 
 test.each([
-  [folder({ folder: 'Policies/Travel', file_count: 0, last_added_at: null, created: true, everyone: true }), 'slate', 'Policies · Travel', 'Everyone', 'Empty · new'],
+  [folder({ folder: 'Policies/Travel', file_count: 0, total_files: 0, last_added_at: null, created: true, everyone: true }), 'slate', 'Policies · Travel', 'Everyone', 'Empty · new'],
   [folder({ folder: 'Policies', everyone: true, personal_owner: 'rohan' }), 'amber', 'Policies', 'Everyone', '1 file · 2 Dec'],
   [folder({ folder: 'HR/Payslips/Rohan', personal_owner: 'rohan', readers: ['meera', 'rohan', 'a', 'b'] }), 'navy', 'Payslips · Rohan', 'meera, rohan +2', '1 file · 2 Dec'],
-  [folder({ folder: 'HR', file_count: 2 }), 'teal', 'HR', 'meera', '2 files · 2 Dec'],
+  [folder({ folder: 'HR', file_count: 2, total_files: 2 }), 'teal', 'HR', 'meera', '2 files · 2 Dec'],
+  [folder({ folder: 'HR/Payslips', file_count: 0, total_files: 4 }), 'teal', 'HR · Payslips', 'meera', '4 files · 2 Dec'],
 ] as const)('shows the %s folder card', async (entry, colour, title, readers, meta) => {
   startBrowse([entry])
   const card = within(within(await screen.findByRole('list', { name: 'Recent folders' })).getByRole('button'))
@@ -431,9 +432,8 @@ test('toggles the file view and formats file details including missing values', 
 })
 
 test('shows an empty folder and opens the existing upload form from it', async () => {
-  startBrowse([folder({}), folder({ folder: 'HR/Empty', readers: ['meera', 'rohan'], file_count: 0, last_added_at: null })])
-  fireEvent.click(await screen.findByRole('button', { name: 'All folders (2)' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'HR/Empty' }))
+  startBrowse([folder({}), folder({ folder: 'HR/Empty', readers: ['meera', 'rohan'], file_count: 0, total_files: 0, last_added_at: null })])
+  fireEvent.click(await screen.findByRole('button', { name: /^HR · Empty/ }))
   const heading = screen.getByRole('heading', { name: 'No files in HR/Empty yet' })
   const empty = within(heading.parentElement!)
   expect(empty.getByAltText('').getAttribute('src')).toMatch('folder-3d-slate.svg')
@@ -486,10 +486,10 @@ test.each([false, true])('creates a folder or shows a conflict (%s)', async conf
     if (url === '/api/health') return Response.json({ status: 'ok' })
     if (url === '/api/upload/folders') return Response.json(folders)
     if (url === '/api/files') return Response.json([])
-    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false, usernames: ['meera', 'rohan'] })
     if (url === '/api/folders' && init.method === 'POST') {
       if (conflict) return Response.json({ detail: 'Folder already exists' }, { status: 409 })
-      folders = [...folders, folder({ folder: 'HR/New', file_count: 0, last_added_at: null, created: true })]
+      folders = [...folders, folder({ folder: 'HR/New', file_count: 0, total_files: 0, last_added_at: null, created: true })]
       return Response.json(folders[1], { status: 201 })
     }
     throw new Error(url)
@@ -498,7 +498,8 @@ test.each([false, true])('creates a folder or shows a conflict (%s)', async conf
   render(<App />)
   fireEvent.click(await screen.findByRole('button', { name: 'New folder' }))
   fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'New' } })
-  expect(await screen.findByText(/Who can read it: meera/)).toBeTruthy()
+  expect(await screen.findByText('Who can read it: meera, rohan')).toBeTruthy()
+  expect(screen.queryByText(/same as|ask your admin/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Create folder' }))
   if (conflict) expect(await screen.findByText('Folder already exists')).toBeTruthy()
   else expect(await screen.findByRole('heading', { name: 'Files in HR/New' })).toBeTruthy()
@@ -512,7 +513,7 @@ test('drops files into the selected folder like the file picker', async () => {
   const request = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
     if (url === '/api/health') return Response.json({ status: 'ok' })
-    if (url === '/api/upload/folders') return Response.json([folder({}), folder({ folder: 'HR/Team', file_count: 0, last_added_at: null })])
+    if (url === '/api/upload/folders') return Response.json([folder({}), folder({ folder: 'HR/Team', file_count: 0, total_files: 0, last_added_at: null })])
     if (url === '/api/files' && init.method === 'POST') return Response.json({ file_id: 1, folder: 'HR/Team', name: 'drop.pdf', status: 'ready', reason: null }, { status: 201 })
     if (url === '/api/files') return Response.json([])
     if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
@@ -520,8 +521,9 @@ test('drops files into the selected folder like the file picker', async () => {
   })
   vi.stubGlobal('fetch', request)
   render(<App />)
-  fireEvent.click(await screen.findByRole('button', { name: 'All folders (2)' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'HR/Team' }))
+  const tree = within(await screen.findByRole('tree', { name: 'Folders you can add to' }))
+  fireEvent.click(tree.getByRole('button', { name: 'Expand HR' }))
+  fireEvent.keyDown(tree.getByRole('treeitem', { name: 'HR/Team' }), { key: 'Enter' })
   await openUploadForm()
   expect((screen.getByLabelText('Target folder') as HTMLSelectElement).value).toBe('HR/Team')
   expect(screen.queryByLabelText('New subfolder')).toBeNull()
@@ -567,4 +569,103 @@ test.each(['/api/upload/folders', '/api/files'])('retries a failed %s load', asy
   expect(await screen.findByText("Couldn't load your files. Check that Rightview is running, then try again.")).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByRole('heading', { name: 'Files in HR' })).toBeTruthy()
+})
+
+const treeFolders = () => [
+  folder({ folder: 'HR', file_count: 1, total_files: 7, last_added_at: '2026-12-01T00:00:00Z' }),
+  folder({ folder: 'HR/Payslips', file_count: 0, total_files: 4, last_added_at: '2026-12-03T00:00:00Z' }),
+  folder({ folder: 'HR/Payslips/Rohan', file_count: 2, total_files: 2, personal_owner: 'Rohan', last_added_at: '2026-12-03T00:00:00Z' }),
+  folder({ folder: 'HR/Reviews', file_count: 1, total_files: 1, last_added_at: '2026-11-01T00:00:00Z' }),
+  folder({ folder: 'Policies', file_count: 5, total_files: 5, everyone: true, last_added_at: '2026-11-02T00:00:00Z' }),
+]
+
+test('the folder tree expands, collapses and moves with the arrow keys', async () => {
+  startBrowse(treeFolders())
+  const tree = within(await screen.findByRole('tree', { name: 'Folders you can add to' }))
+  expect(screen.queryByRole('button', { name: /^All folders/ })).toBeNull()
+  // The newest folder (HR/Payslips) is selected, so only its ancestor HR starts expanded.
+  const hr = tree.getByRole('treeitem', { name: 'HR' })
+  const payslips = tree.getByRole('treeitem', { name: 'HR/Payslips' })
+  expect(hr.getAttribute('aria-expanded')).toBe('true')
+  expect(hr.getAttribute('aria-level')).toBe('1')
+  expect(payslips.getAttribute('aria-level')).toBe('2')
+  expect(payslips.getAttribute('aria-selected')).toBe('true')
+  expect(payslips.getAttribute('aria-expanded')).toBe('false')
+  expect(payslips.getAttribute('tabindex')).toBe('0')
+  expect(tree.queryByRole('treeitem', { name: 'HR/Payslips/Rohan' })).toBeNull()
+  expect(tree.getByRole('treeitem', { name: 'Policies' }).getAttribute('aria-expanded')).toBeNull()
+  expect(within(payslips).getByText('4')).toBeTruthy()
+  expect(within(hr).getAllByRole('group')).toHaveLength(1)
+
+  payslips.focus()
+  fireEvent.keyDown(payslips, { key: 'ArrowRight' })
+  expect(payslips.getAttribute('aria-expanded')).toBe('true')
+  expect(tree.getByRole('button', { name: 'Collapse HR/Payslips' }).getAttribute('aria-expanded')).toBe('true')
+  fireEvent.keyDown(payslips, { key: 'ArrowRight' })
+  const rohan = tree.getByRole('treeitem', { name: 'HR/Payslips/Rohan' })
+  expect(document.activeElement).toBe(rohan)
+  expect(rohan.getAttribute('aria-level')).toBe('3')
+  fireEvent.keyDown(rohan, { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(tree.getByRole('treeitem', { name: 'HR/Reviews' }))
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+  expect(document.activeElement).toBe(rohan)
+  fireEvent.keyDown(rohan, { key: 'ArrowLeft' })
+  expect(document.activeElement).toBe(payslips)
+  fireEvent.keyDown(payslips, { key: 'ArrowLeft' })
+  expect(payslips.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.keyDown(payslips, { key: 'ArrowLeft' })
+  expect(document.activeElement).toBe(hr)
+  fireEvent.keyDown(hr, { key: 'ArrowLeft' })
+  expect(hr.getAttribute('aria-expanded')).toBe('false')
+  expect(tree.queryByRole('treeitem', { name: 'HR/Payslips' })).toBeNull()
+  fireEvent.keyDown(hr, { key: 'ArrowDown' })
+  const policies = tree.getByRole('treeitem', { name: 'Policies' })
+  expect(document.activeElement).toBe(policies)
+  fireEvent.keyDown(policies, { key: ' ' })
+  expect(policies.getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('heading', { name: 'Files in Policies' })).toBeTruthy()
+  fireEvent.click(tree.getByRole('button', { name: 'Expand HR' }))
+  expect(hr.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('heading', { name: 'Files in Policies' })).toBeTruthy()
+})
+
+test('a folder picked from the cards opens its branch in the tree', async () => {
+  startBrowse(treeFolders())
+  const tree = within(await screen.findByRole('tree', { name: 'Folders you can add to' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Payslips · Rohan/ }))
+  const rohan = tree.getByRole('treeitem', { name: 'HR/Payslips/Rohan' })
+  expect(rohan.getAttribute('aria-selected')).toBe('true')
+  expect(tree.getByRole('treeitem', { name: 'HR/Payslips' }).getAttribute('aria-expanded')).toBe('true')
+})
+
+test('under 1024px the folders sit in a closed card above the recent folders', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 })
+  try {
+    startBrowse(treeFolders())
+    const toggle = await screen.findByRole('button', { name: 'Show folders' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('tree')).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Folders you can add to' })).toBeNull()
+    expect(toggle.compareDocumentPosition(screen.getByRole('list', { name: 'Recent folders' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Hide folders' }).getAttribute('aria-expanded')).toBe('true')
+    const tree = within(screen.getByRole('tree', { name: 'Folders you can add to' }))
+    fireEvent.click(within(tree.getByRole('treeitem', { name: 'HR/Reviews' })).getByText('Reviews'))
+    expect(screen.getByRole('heading', { name: 'Files in HR/Reviews' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide folders' }))
+    expect(screen.queryByRole('tree')).toBeNull()
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
+  }
+})
+
+test('the files list scrolls inside its own box with a sticky header', async () => {
+  const file: Entry = { file_id: 1, folder: 'HR', name: 'first.pdf', size_bytes: 1, added_at: null, added_by: null, has_override: false, status: 'ready', reason: null }
+  startBrowse([folder({})], [file])
+  const table = await screen.findByRole('table')
+  expect(table.parentElement!.className).toContain('max-h-[min(60svh,640px)]')
+  expect(table.parentElement!.className).toContain('overflow-y-auto')
+  expect(table.querySelector('thead')!.className).toMatch(/\bsticky\b.*\btop-0\b/)
+  fireEvent.click(screen.getByRole('button', { name: 'Grid view' }))
+  expect(screen.getByText('first.pdf').closest('ul')!.parentElement!.className).toContain('max-h-[min(60svh,640px)]')
 })

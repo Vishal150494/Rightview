@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ChevronDown, ChevronLeft, ChevronRight, Ellipsis, FileText, Folder, FolderOpen,
@@ -27,6 +27,8 @@ const sectionLabel = 'text-xs/4 font-semibold uppercase tracking-[0.06em] text-s
 const pill = 'inline-flex min-h-6 min-w-0 items-center gap-1 rounded-full px-2 text-xs font-medium'
 const menuItem = 'flex min-h-11 cursor-default items-center rounded-lg px-3 outline-none data-highlighted:bg-muted [overflow-wrap:anywhere]'
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+// Long folders scroll inside this box so the page keeps the folders and header in reach.
+const fileBox = 'max-h-[min(60svh,640px)] min-w-0 overflow-y-auto'
 
 const dayMonth = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const fullDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -52,41 +54,118 @@ function FolderTree({ folders, selected, select }: {
   folders: UploadFolder[], selected: string, select: (folder: string) => void,
 }) {
   const paths = new Set(folders.map(folder => folder.folder))
+  const parentOf = (path: string) => {
+    let parent = path.slice(0, Math.max(0, path.lastIndexOf('/')))
+    while (parent && !paths.has(parent)) parent = parent.slice(0, Math.max(0, parent.lastIndexOf('/')))
+    return parent
+  }
+  const ancestors = (path: string) => {
+    const list: string[] = []
+    for (let parent = parentOf(path); parent; parent = parentOf(parent)) list.push(parent)
+    return list
+  }
   const children = new Map<string, UploadFolder[]>()
   for (const folder of folders) {
-    let parent = folder.folder.slice(0, Math.max(0, folder.folder.lastIndexOf('/')))
-    while (parent && !paths.has(parent)) parent = parent.slice(0, Math.max(0, parent.lastIndexOf('/')))
+    const parent = parentOf(folder.folder)
     const siblings = children.get(parent) ?? []
     siblings.push(folder)
     children.set(parent, siblings)
   }
+  const [expanded, setExpanded] = useState(() => new Set(ancestors(selected)))
+  const [focused, setFocused] = useState(selected)
+  const [shown, setShown] = useState(selected)
+  if (shown !== selected) {
+    // A folder picked elsewhere (cards, breadcrumb) opens its ancestors so it stays visible here.
+    setShown(selected)
+    setFocused(selected)
+    setExpanded(current => new Set([...current, ...ancestors(selected)]))
+  }
+  const items = useRef(new Map<string, HTMLLIElement>())
+  const visible: UploadFolder[] = []
+  const walk = (parent: string) => {
+    for (const folder of children.get(parent) ?? []) {
+      visible.push(folder)
+      if (expanded.has(folder.folder)) walk(folder.folder)
+    }
+  }
+  walk('')
+  const tabStop = [focused, selected].find(path => visible.some(folder => folder.folder === path)) ?? visible[0]?.folder
 
-  function branch(parent: string) {
-    const entries = children.get(parent)
-    if (!entries) return null
-    return <ul className={parent ? 'pl-5' : ''}>
-      {entries.map(folder => {
-        const current = folder.folder === selected
-        const Icon = current ? FolderOpen : Folder
-        const label = parent ? folder.folder.slice(parent.length + 1) : folder.folder
-        return <li key={folder.folder}>
-          <button type="button" aria-current={current || undefined} aria-label={folder.folder}
-            className={'flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-muted ' + focusRing + (current ? ' bg-secondary text-secondary-foreground' : '')}
-            onClick={() => select(folder.folder)}>
-            <Icon className="size-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1 font-mono [overflow-wrap:anywhere]">{label}</span>
-            <span className={pill + ' shrink-0 bg-muted text-muted-foreground'}>{folder.file_count ?? 0}</span>
-          </button>
-          {branch(folder.folder)}
-        </li>
-      })}
-    </ul>
+  function toggle(path: string, open = !expanded.has(path)) {
+    setExpanded(current => {
+      const next = new Set(current)
+      if (open) next.add(path)
+      else next.delete(path)
+      return next
+    })
+  }
+  function focus(path: string) {
+    setFocused(path)
+    items.current.get(path)?.focus()
+  }
+  function keyDown(event: KeyboardEvent<HTMLLIElement>, path: string) {
+    if (event.target !== event.currentTarget) return
+    const index = visible.findIndex(folder => folder.folder === path)
+    const kids = children.get(path)
+    const open = expanded.has(path)
+    if (event.key === 'ArrowDown') { if (index < visible.length - 1) focus(visible[index + 1].folder) }
+    else if (event.key === 'ArrowUp') { if (index > 0) focus(visible[index - 1].folder) }
+    else if (event.key === 'ArrowRight') { if (kids) { if (open) focus(kids[0].folder); else toggle(path, true) } }
+    else if (event.key === 'ArrowLeft') { if (kids && open) toggle(path, false); else if (parentOf(path)) focus(parentOf(path)) }
+    else if (event.key === 'Home') focus(visible[0].folder)
+    else if (event.key === 'End') focus(visible[visible.length - 1].folder)
+    else if (event.key === 'Enter' || event.key === ' ') select(path)
+    else return
+    event.preventDefault()
   }
 
-  return <aside className={card + ' hidden space-y-2 self-start p-3 lg:block'} aria-labelledby="upload-folder-tree">
+  function branch(parent: string, level: number) {
+    return (children.get(parent) ?? []).map(folder => {
+      const current = folder.folder === selected
+      const kids = children.has(folder.folder)
+      const open = expanded.has(folder.folder)
+      const Icon = current ? FolderOpen : Folder
+      const label = parent ? folder.folder.slice(parent.length + 1) : folder.folder
+      return <li key={folder.folder} role="treeitem" aria-level={level} aria-selected={current} aria-expanded={kids ? open : undefined}
+        aria-label={folder.folder} tabIndex={folder.folder === tabStop ? 0 : -1}
+        ref={element => { if (element) items.current.set(folder.folder, element); else items.current.delete(folder.folder) }}
+        onKeyDown={event => keyDown(event, folder.folder)}
+        onFocus={event => { if (event.target === event.currentTarget) setFocused(folder.folder) }}
+        className="rounded-lg outline-none [&:focus-visible>div]:outline-2 [&:focus-visible>div]:-outline-offset-2 [&:focus-visible>div]:outline-ring">
+        <div className={'flex min-h-11 cursor-default items-center gap-1 rounded-lg pr-2 text-sm hover:bg-muted' + (current ? ' bg-secondary text-secondary-foreground' : '')}
+          onClick={() => { setFocused(folder.folder); select(folder.folder) }}>
+          {kids ? <button type="button" tabIndex={-1} aria-expanded={open} aria-label={(open ? 'Collapse ' : 'Expand ') + folder.folder}
+            className={'grid size-11 shrink-0 place-items-center rounded-lg hover:bg-muted ' + focusRing}
+            onClick={event => { event.stopPropagation(); toggle(folder.folder) }}>
+            <ChevronRight aria-hidden="true" className={'size-4 motion-safe:transition-transform' + (open ? ' rotate-90' : '')} />
+          </button> : <span aria-hidden="true" className="size-11 shrink-0" />}
+          <Icon className="size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 font-mono [overflow-wrap:anywhere]">{label}</span>
+          <span className={pill + ' shrink-0 bg-muted text-muted-foreground'}>{folder.total_files}</span>
+        </div>
+        {kids && open && <ul role="group" className="pl-4">{branch(folder.folder, level + 1)}</ul>}
+      </li>
+    })
+  }
+
+  return <ul role="tree" aria-label="Folders you can add to" className="min-w-0">{branch('', 1)}</ul>
+}
+
+function FolderPanel({ narrow, children }: { narrow: boolean, children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  if (!narrow) return <aside className={card + ' space-y-2 self-start p-3'} aria-labelledby="upload-folder-tree">
     <h2 id="upload-folder-tree" className={sectionLabel}>Folders you can add to</h2>
-    {branch('')}
+    {children}
   </aside>
+  return <section className={card + ' space-y-2 p-3'} aria-labelledby="upload-folder-card">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="upload-folder-card" className={sectionLabel}>Folders</h2>
+      <Button variant="outline" aria-expanded={open} aria-controls="upload-folder-card-tree" onClick={() => setOpen(!open)}>
+        <ChevronDown aria-hidden="true" className={open ? 'rotate-180' : ''} />{open ? 'Hide folders' : 'Show folders'}
+      </Button>
+    </div>
+    <div id="upload-folder-card-tree" hidden={!open}>{children}</div>
+  </section>
 }
 
 function FolderRail({ folders, selected, select }: {
@@ -124,19 +203,13 @@ function FolderRail({ folders, selected, select }: {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className={sectionLabel}>Recent folders · newest upload first</h2>
       <div className="flex flex-wrap items-center gap-2">
-        <Menu.Root>
-          <Menu.Trigger render={<Button variant="outline" />}><Folder aria-hidden="true" /> All folders ({folders.length}) <ChevronDown aria-hidden="true" /></Menu.Trigger>
-          <MenuPanel>
-            {folders.map(folder => <Menu.Item key={folder.folder} className={menuItem + ' font-mono'} onClick={() => select(folder.folder)}>{folder.folder}</Menu.Item>)}
-          </MenuPanel>
-        </Menu.Root>
         <Button size="icon" variant="outline" className="rounded-full" aria-label="Scroll folders left" disabled={edges.start} onClick={() => scroll(-1)}><ChevronLeft aria-hidden="true" /></Button>
         <Button size="icon" variant="outline" className="rounded-full" aria-label="Scroll folders right" disabled={edges.end} onClick={() => scroll(1)}><ChevronRight aria-hidden="true" /></Button>
       </div>
     </div>
     <ul ref={rail} aria-label="Recent folders" className="relative flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-1 pb-4 pt-3 motion-reduce:scroll-auto">
       {folders.map(folder => {
-        const count = folder.file_count ?? 0
+        const count = folder.total_files
         const parts = folder.folder.split('/')
         const image = !count ? slateFolder : folder.everyone ? amberFolder : folder.personal_owner ? navyFolder : tealFolder
         const Icon = folder.everyone ? Globe : folder.personal_owner ? Lock : Users
@@ -206,7 +279,7 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
-  if (view === 'grid') return <ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
+  if (view === 'grid') return <div className={fileBox + ' p-1'}><ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
     {files.map(file => <li key={file.file_id} className={card + ' flex flex-col gap-2 p-3' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
       <div className="grid h-[92px] place-items-center rounded-lg bg-muted"><FileText aria-hidden="true" className="size-10 text-primary" /></div>
       <FileName file={file} />
@@ -216,9 +289,9 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
         <FileStatus status={file.status} />{file.view_only ? <span className={pill + " bg-secondary text-secondary-foreground"}><Eye className="size-3" />View only</span> : <FileActions file={file} open={open} />}
       </div>
     </li>)}
-  </ul>
+  </ul></div>
 
-  if (mobile) return <ul className="min-w-0">
+  if (mobile) return <div className={fileBox}><ul className="min-w-0">
     {files.map(file => <li key={file.file_id} className={'flex min-w-0 items-start gap-2 border-b py-3 last:border-b-0' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
       <div className="min-w-0 flex-1 space-y-1">
         <FileName file={file} />
@@ -228,11 +301,11 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
       </div>
       {file.view_only ? <span className={pill + ' bg-secondary text-secondary-foreground'}><Eye className="size-3" />View only</span> : <FileActions file={file} open={open} />}
     </li>)}
-  </ul>
+  </ul></div>
 
-  return <div className="relative min-w-0 overflow-x-auto">
+  return <div className={fileBox + ' relative overflow-x-auto'}>
     <table className="w-full min-w-[640px] text-left text-sm">
-      <thead className="text-subtle-foreground">
+      <thead className="sticky top-0 z-10 bg-card text-subtle-foreground shadow-[inset_0_-1px_var(--border)]">
         <tr className="border-b">
           <th scope="col" className="w-[30%] p-2 font-medium">Name</th>
           <th scope="col" className="p-2 text-right font-medium">Size</th>
@@ -311,6 +384,13 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
   const path = folder.folder.split('/')
   const uploadButton = <Button onClick={openUpload}><Upload aria-hidden="true" /> Upload PDFs</Button>
   const mobileActions = document.getElementById('upload-mobile-actions')
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 1024)
+  useEffect(() => {
+    const resize = () => setNarrow(window.innerWidth < 1024)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  const tree = <FolderTree folders={[...folders].sort((a, b) => a.folder.localeCompare(b.folder))} selected={folder.folder} select={selectFolder} />
   function openNewFolder() {
     setParent(folder.folder); setFolderName(''); setFolderError(''); setNewFolder(true)
   }
@@ -336,7 +416,7 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
       </div>
     </header>
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 pb-20 md:pb-0 lg:grid-cols-[260px_minmax(0,1fr)]">
-      <FolderTree folders={[...folders].sort((a, b) => a.folder.localeCompare(b.folder))} selected={folder.folder} select={selectFolder} />
+      {!narrow && <FolderPanel narrow={false}>{tree}</FolderPanel>}
       <div className="min-w-0 space-y-3">
         {active ? <div className="space-y-3">
           {query !== searchText.trim() || search.isPending ? <p role="status">Searching…</p>
@@ -352,6 +432,7 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
               <p className="text-sm text-subtle-foreground">View only: you can read these in chat, but only people who can add to that folder can replace, move or delete them. Search covers names, folders and who added a file, never file contents.</p>
             </>}
         </div> : <>
+        {narrow && <FolderPanel narrow>{tree}</FolderPanel>}
         <FolderRail folders={folders} selected={folder.folder} select={selectFolder} />
         <nav aria-label="Breadcrumb">
           <ol className="flex flex-wrap items-center gap-x-1 font-mono text-sm text-subtle-foreground">
@@ -395,7 +476,7 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
           <div className="space-y-2"><Label htmlFor="folder-name">Folder name</Label><Input id="folder-name" required className="h-11" value={folderName} onChange={event => setFolderName(event.target.value)} /></div>
           {folderName && <p className="font-mono text-sm">{candidate}</p>}
           {folderName && !validName && <p className="text-destructive">Enter a folder name without /.</p>}
-          {validName && audience.data && <p>Who can read it: {audience.data.everyone ? 'Everyone in the company' : audience.data.readers.join(', ') || 'Nobody'} (same as {audience.data.rule_folder ?? 'no folder'}). To let someone else read it, ask your admin to add a folder rule.</p>}
+          {validName && audience.data && <p>Who can read it: {audience.data.everyone ? 'Everyone' : audience.data.usernames.join(', ') || 'Nobody'}</p>}
           {validName && audience.isError && <p role="alert">{audience.error instanceof ApiError ? audience.error.detail : 'Request failed'}</p>}
           {folderError && <p role="alert" className="text-destructive">{folderError}</p>}
           <div className="flex flex-wrap gap-2"><Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close><Button disabled={!validName || creating} onClick={createFolder}>Create folder</Button></div>

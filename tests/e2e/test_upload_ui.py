@@ -25,8 +25,18 @@ def open_upload(page):
 
 
 def select_folder(page, folder):
-    page.get_by_role("button", name=re.compile(r"^All folders \(")).click()
-    page.get_by_role("menuitem", name=folder, exact=True).click()
+    """Pick a folder in the folder tree; under 1024px the tree sits in the closed Folders card."""
+    show = page.get_by_role("button", name="Show folders", exact=True)
+    if show.is_visible():
+        show.click()
+    tree = page.get_by_role("tree", name="Folders you can add to")
+    parts = folder.split("/")
+    for n in range(1, len(parts)):
+        expand = tree.get_by_role("button", name="Expand " + "/".join(parts[:n]), exact=True)
+        if expand.count():
+            expand.click()
+    tree.get_by_role("treeitem", name=folder, exact=True).press("Enter")
+    expect(page.get_by_role("heading", name=f"Files in {folder}", exact=True)).to_be_visible()
 
 
 def browse_folder(page, folder):
@@ -257,3 +267,36 @@ def test_same_file_can_be_picked_again_after_saving(login, tmp_path):
     expect(meera.locator("main li").filter(has_text=name)).to_contain_text("Waiting")
     browse_folder(meera, "HR")
     expect(file_row(meera, name)).to_contain_text("Ready")
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (360, 740)])
+def test_folder_tree_counts_subfolders(login, width, height):
+    meera = login("meera", width, height)
+    open_browse(meera)
+    expect(meera.get_by_role("button", name=re.compile(r"^All folders"))).to_have_count(0)
+    payslips = meera.get_by_role("list", name="Recent folders").get_by_role("button", name=re.compile(r"^HR · Payslips"))
+    expect(payslips.locator("img")).to_have_attribute("src", re.compile(r"folder-3d-teal"))
+    expect(payslips).to_contain_text(re.compile(r"\d+ files"))
+    expect(payslips).not_to_contain_text("Empty")
+    rohan = meera.get_by_role("list", name="Recent folders").get_by_role("button", name=re.compile(r"^Payslips · Rohan"))
+    expect(rohan.locator("img")).to_have_attribute("src", re.compile(r"folder-3d-navy"))
+    select_folder(meera, "HR/Payslips/Rohan")
+    tree = meera.get_by_role("tree", name="Folders you can add to")
+    expect(tree.get_by_role("treeitem", name="HR/Payslips", exact=True)).to_have_attribute("aria-expanded", "true")
+    item = tree.get_by_role("treeitem", name="HR/Payslips/Rohan", exact=True)
+    expect(item).to_have_attribute("aria-selected", "true")
+    item.press("ArrowLeft")
+    expect(tree.get_by_role("treeitem", name="HR/Payslips", exact=True)).to_be_focused()
+    assert no_sideways_scroll(meera)
+
+
+def test_new_folder_names_its_readers(login):
+    meera = login("meera")
+    open_browse(meera)
+    select_folder(meera, "HR/Payslips/Rohan")
+    meera.get_by_role("button", name="New folder", exact=True).click()
+    dialog = meera.get_by_role("dialog")
+    dialog.get_by_label("Folder name").fill(unique("Bonus"))
+    expect(dialog).to_contain_text("Who can read it: meera, rohan")
+    expect(dialog).not_to_contain_text("same as")
+    dialog.get_by_role("button", name="Cancel").click()
