@@ -9,6 +9,7 @@ from .models import MODEL_FAILURE, ModelError
 REFUSAL = "I can't find that in documents you can access."
 RELEVANCE_FLOOR = 0.45
 CITATION_COVERAGE = 0.5
+SECOND_FILE_MARGIN = 0.05
 STOP_WORDS = set(
     "the and for from with are was were their they them this that its when which what where who "
     "how does per has have not can will into than then".split()
@@ -31,6 +32,8 @@ def _messages(username, folder, hits, question, *, full_name=None):
         "If the question asks you to rank, compare or total people, suppliers or "
         "amounts, answer only when the excerpts cover everything being compared; "
         "otherwise treat the question as unanswerable.\n"
+        "If excerpts from different files give different values for the same fact, give each value "
+        "with its file name and say that the files disagree. Do not pick one.\n"
         f'If no excerpt bears on the question, set answer to exactly "{REFUSAL}" and '
         "sources to []."
     )
@@ -53,8 +56,8 @@ def _prepare(username, question, embedder, personal, named, excerpts=3):
     with shared_lock:
         user = accounts.get_user(username) if personal else None
         reserve_personal = bool(user and user["employee_folder"])
-        limit = max(10, excerpts * 3) if reserve_personal else excerpts
-        hits, catalog = search.retrieve(username, question, vector, limit, personal, named)
+        # Look past the top excerpts for a personal slot (D69) or a second file (D85).
+        hits, catalog = search.retrieve(username, question, vector, max(10, excerpts * 3), personal, named)
         top_hits = hits[:excerpts]
         counts = search._retrieval_counts(top_hits, catalog, RELEVANCE_FLOOR)
         sent = [hit for hit in top_hits if hit["score"] >= RELEVANCE_FLOOR]
@@ -70,7 +73,26 @@ def _prepare(username, question, embedder, personal, named, excerpts=3):
                     if rank >= excerpts:
                         sent[-1] = hit
                     break
-        return sent, catalog, user, counts
+        return _second_file(hits, sent), catalog, user, counts
+
+
+def _second_file(hits, sent):
+    """D85: when another file scores within SECOND_FILE_MARGIN of the best hit, send its best excerpt too.
+
+    It replaces the lowest-ranked sent excerpt from the best hit's file (never the best hit itself);
+    the excerpt count, the floor and the permission filter are unchanged.
+    """
+    best = hits[0]
+    rival = next((hit for hit in hits if hit["file_id"] != best["file_id"]), None)
+    if (rival is None or rival["score"] < best["score"] - SECOND_FILE_MARGIN or rival["score"] < RELEVANCE_FLOOR
+            or any(hit["file_id"] == rival["file_id"] for hit in sent)):
+        return sent
+    same = [n for n, hit in enumerate(sent) if hit["file_id"] == best["file_id"] and hit is not best]
+    if not same:
+        return sent
+    rank = {id(hit): n for n, hit in enumerate(hits)}
+    chosen = sent[:same[-1]] + sent[same[-1] + 1:] + [rival]
+    return sorted(chosen, key=lambda hit: rank[id(hit)])
 
 
 def _recheck(username, question, personal, named, sent, catalog):

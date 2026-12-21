@@ -95,6 +95,8 @@ def test_default_floor_and_instructions(loaded, monkeypatch):
         "When the answer is yes or no, also give the figures or facts from the excerpts that it rests on.\n"
         "If the question asks you to rank, compare or total people, suppliers or amounts, answer only when the "
         "excerpts cover everything being compared; otherwise treat the question as unanswerable.\n"
+        "If excerpts from different files give different values for the same fact, give each value with its "
+        "file name and say that the files disagree. Do not pick one.\n"
         'If no excerpt bears on the question, set answer to exactly "I can\'t find that in documents you can access." '
         "and sources to []."
     )}
@@ -134,8 +136,8 @@ def ranked_hits(monkeypatch):
         (True, "Rohan", 0.45, 3, [1, 2, 4], 10),
         (True, "Rohan", 0.44, 3, [1, 2, 3], 10),
         (True, "Rohan", 0.54, 2, [1, 2, 4], 10),
-        (False, "Rohan", 0.52, 3, [1, 2, 3], 3),
-        (True, None, 0.52, 3, [1, 2, 3], 3),
+        (False, "Rohan", 0.52, 3, [1, 2, 3], 10),
+        (True, None, 0.52, 3, [1, 2, 3], 10),
     ],
     ids=["reserve", "at-floor", "below-floor", "already-selected", "non-personal", "no-employee-folder"],
 )
