@@ -42,6 +42,9 @@ function folderTree(folders: AccessFolder[]) {
   return roots
 }
 
+// Long lists scroll inside their own box so the rest of the page stays in reach.
+const scrollBox = 'max-h-[min(50svh,520px)] min-w-0'
+
 function message(error: unknown) {
   return error instanceof ApiError ? error.detail : 'Request failed'
 }
@@ -301,7 +304,7 @@ export default function Access() {
     {map.data && status.data?.rules_valid && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
       <section aria-label="Folders" className="min-w-0 space-y-3">
         <h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Folders</h2>
-        <div className="overflow-x-auto rounded-[14px] border bg-card shadow-card"><table aria-label="Folders" className="w-full text-left text-sm"><thead className="bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
+        <div className={`${scrollBox} overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full text-left text-sm"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
           <FolderBranch key={node.path} node={node} map={map.data} expanded={expanded}
             toggle={toggle} select={setSelectedId} />)}</tbody></table></div>
       </section>
@@ -312,12 +315,12 @@ export default function Access() {
     {status.data && <section role="region" aria-label="Problems" className="min-w-0 space-y-3">
       <h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Problems</h2>
       {!status.data.problems.length && <p className="text-sm text-muted-foreground">No problems</p>}
-      <ul className="space-y-3">{status.data.problems.map(problem => <li key={problem.file_id}
+      {!!status.data.problems.length && <ul className={`${scrollBox} space-y-3 overflow-y-auto`}>{status.data.problems.map(problem => <li key={problem.file_id}
         className="min-w-0 space-y-2 rounded-[14px] border bg-card p-3 text-sm shadow-card [overflow-wrap:anywhere]">
         <p>#{problem.file_id} · <span className="font-mono">{problem.folder}</span> · <span className="inline-flex h-6 items-center rounded-full bg-destructive-soft px-2 text-xs font-medium text-destructive">{problem.status}</span></p>
         <button type="button" className="min-h-11 text-left underline" onClick={() => selectProblem(problem)}>{problem.name}</button>
         <RemoveAction file={problem} onRemoved={onRemoved} refresh={refresh} />
-      </li>)}</ul>
+      </li>)}</ul>}
     </section>}
   </section>
 }

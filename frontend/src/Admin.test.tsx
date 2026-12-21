@@ -445,3 +445,14 @@ test('access table shows folder reader grants, counts and overrides', async () =
   fireEvent.click(within(table).getByRole('button', { name: 'handbook.pdf' }))
   expect(screen.getByRole('region', { name: 'File detail' })).toBeTruthy()
 })
+
+test('the folders table and the problems list scroll in their own boxes', async () => {
+  start()
+  const table = await screen.findByRole('table', { name: 'Folders' })
+  expect(table.parentElement!.className).toContain('max-h-[min(50svh,520px)]')
+  expect(table.parentElement!.className).toContain('overflow-auto')
+  expect(table.querySelector('thead')!.className).toMatch(/\bsticky\b.*\btop-0\b/)
+  const list = within(screen.getByRole('region', { name: 'Problems' })).getByRole('list')
+  expect(list.className).toContain('max-h-[min(50svh,520px)]')
+  expect(list.className).toContain('overflow-y-auto')
+})

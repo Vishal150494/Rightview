@@ -1,10 +1,12 @@
-"""Sprint 8c admin screens."""
+"""Sprint 8c admin screens: audit export and the Access page scroll boxes."""
 import csv
 import io
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from playwright.sync_api import expect
+
+from tests.e2e.helpers import no_sideways_scroll
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -29,3 +31,21 @@ def test_audit_log_downloads_as_csv(login, theme):
     dialog.get_by_role("button", name="Close").click()
     admin.get_by_label("Action").select_option("export")
     expect(admin.get_by_role("cell", name=f"{start} to {today}, {len(rows) - 1} rows").first).to_be_visible()
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (360, 740)])
+def test_access_tables_scroll_in_their_own_boxes(login, width, height):
+    admin = login("admin", width, height)
+    folders = admin.get_by_role("table", name="Folders")
+    expect(folders).to_be_visible()
+    box = folders.locator("xpath=..")
+    assert box.evaluate("e => getComputedStyle(e).overflowY") == "auto"
+    assert box.evaluate("e => e.getBoundingClientRect().height") <= min(0.5 * height, 520) + 1
+    assert folders.locator("thead").evaluate("e => getComputedStyle(e).position") == "sticky"
+    region = admin.get_by_role("region", name="Problems")
+    expect(region).to_be_visible()
+    problems = region.get_by_role("list")
+    if problems.count():  # The demo data normally has no problems.
+        assert problems.evaluate("e => getComputedStyle(e).overflowY") == "auto"
+        assert problems.evaluate("e => e.getBoundingClientRect().height") <= min(0.5 * height, 520) + 1
+    assert no_sideways_scroll(admin)
