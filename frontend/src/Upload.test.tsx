@@ -332,7 +332,7 @@ type Folder = components['schemas']['UploadFolder']
 type Entry = components['schemas']['FileEntry']
 
 function folder(overrides: Partial<Folder>): Folder {
-  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, total_files: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, ...overrides }
+  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, total_files: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, can_edit_access: false, ...overrides }
 }
 
 function startBrowse(folders: Folder[], files: Entry[] = []) {
@@ -668,4 +668,85 @@ test('the files list scrolls inside its own box with a sticky header', async () 
   expect(table.querySelector('thead')!.className).toMatch(/\bsticky\b.*\btop-0\b/)
   fireEvent.click(screen.getByRole('button', { name: 'Grid view' }))
   expect(screen.getByText('first.pdf').closest('ul')!.parentElement!.className).toContain('max-h-[min(60svh,640px)]')
+})
+
+const people = [
+  { username: 'ananya', full_name: 'Ananya Rao', can_add: false },
+  { username: 'finance_user', full_name: null, can_add: true },
+  { username: 'meera', full_name: 'Meera Iyer', can_add: true },
+  { username: 'rohan', full_name: 'Rohan Mehta', can_add: false },
+]
+
+test('creates a top-level folder with chosen readers and adders', async () => {
+  history.replaceState(null, '', '/upload')
+  let folders = [folder({})]
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json(folders)
+    if (url === '/api/files') return Response.json([])
+    if (url === '/api/upload/people') return Response.json(people)
+    if (url === '/api/folders' && init.method === 'POST') {
+      folders = [...folders, folder({ folder: 'Projects', readers: ['meera', 'rohan'], file_count: 0, total_files: 0, last_added_at: null, created: true, can_edit_access: true })]
+      return Response.json(folders[1], { status: 201 })
+    }
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'New folder' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'New folder' }))
+  fireEvent.change(dialog.getByLabelText('Inside'), { target: { value: '' } })
+  expect((dialog.getByRole('option', { name: 'Top level (new main folder)' }) as HTMLOptionElement).selected).toBe(true)
+  fireEvent.change(dialog.getByLabelText('Folder name'), { target: { value: 'Projects' } })
+  const readers = within(await dialog.findByRole('group', { name: 'Who can read it' }))
+  const adders = within(dialog.getByRole('group', { name: 'Who can add files' }))
+  const creator = readers.getByRole('checkbox', { name: /meera/ }) as HTMLInputElement
+  expect(creator.checked && creator.disabled).toBe(true)
+  expect(readers.getByText('· Rohan Mehta')).toBeTruthy()
+  expect(adders.getAllByRole('checkbox').map(box => box.parentElement!.textContent)).toEqual(['finance_user', 'meera · Meera Iyer (creator)'])
+  fireEvent.click(readers.getByRole('checkbox', { name: 'Everyone in the company' }))
+  expect(dialog.getByText('Everyone in the company will be able to read files in this folder.')).toBeTruthy()
+  expect((readers.getByRole('checkbox', { name: /rohan/ }) as HTMLInputElement).disabled).toBe(true)
+  fireEvent.click(readers.getByRole('checkbox', { name: 'Everyone in the company' }))
+  fireEvent.click(readers.getByRole('checkbox', { name: /rohan/ }))
+  fireEvent.click(adders.getByRole('checkbox', { name: /finance_user/ }))
+  expect(request.mock.calls.some(([url]) => String(url).startsWith('/api/upload/audience'))).toBe(false)
+  fireEvent.click(dialog.getByRole('button', { name: 'Create folder' }))
+  expect(await screen.findByRole('heading', { name: 'Files in Projects' })).toBeTruthy()
+  const call = request.mock.calls.find(([url]) => url === '/api/folders')
+  expect(JSON.parse(call![1].body as string)).toEqual({ folder: 'Projects', readers: ['rohan'], everyone: false, adders: ['finance_user'] })
+  expect(screen.getByRole('button', { name: 'Edit access' })).toBeTruthy()
+})
+
+test('the creator edits who can read a top-level folder', async () => {
+  history.replaceState(null, '', '/upload')
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([folder({ folder: 'Projects', readers: ['meera', 'rohan'], created: true, can_edit_access: true })])
+    if (url === '/api/files') return Response.json([])
+    if (url === '/api/upload/people') return Response.json(people)
+    if (url === '/api/upload/folder-access?folder=Projects') return Response.json({ folder: 'Projects', created_by: 'meera', readers: ['meera', 'rohan', 'gone'], everyone: false, adders: ['meera'] })
+    if (url === '/api/folders/Projects' && init.method === 'PATCH') return Response.json({ folder: 'Projects', created_by: 'meera', readers: ['ananya', 'meera'], everyone: false, adders: ['meera'] })
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', request)
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit access' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit access to Projects' }))
+  const readers = within(await dialog.findByRole('group', { name: 'Who can read it' }))
+  expect((readers.getByRole('checkbox', { name: /rohan/ }) as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(readers.getByRole('checkbox', { name: /rohan/ }))
+  fireEvent.click(readers.getByRole('checkbox', { name: /ananya/ }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Save access' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const call = request.mock.calls.find(([url]) => url === '/api/folders/Projects')
+  expect(JSON.parse(call![1].body as string)).toEqual({ readers: ['meera', 'ananya'], everyone: false, adders: ['meera'] })
+})
+
+test('folders created by someone else have no Edit access button', async () => {
+  startBrowse([folder({ folder: 'Projects', created: true, can_edit_access: false })])
+  await screen.findByRole('heading', { name: 'Files in Projects' })
+  expect(screen.queryByRole('button', { name: 'Edit access' })).toBeNull()
 })

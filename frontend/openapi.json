@@ -79,6 +79,17 @@
             "title": "Adders",
             "type": "array"
           },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
           "folder": {
             "title": "Folder",
             "type": "string"
@@ -116,7 +127,8 @@
           "readers",
           "add_from",
           "add_grants",
-          "adders"
+          "adders",
+          "created_by"
         ],
         "title": "AccessFolder",
         "type": "object"
@@ -166,6 +178,17 @@
             ],
             "title": "Employee Folder"
           },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
           "roles": {
             "items": {
               "type": "string"
@@ -181,7 +204,8 @@
         "required": [
           "username",
           "roles",
-          "employee_folder"
+          "employee_folder",
+          "full_name"
         ],
         "title": "AccessUser",
         "type": "object"
@@ -580,9 +604,48 @@
       "CreateFolderBody": {
         "additionalProperties": false,
         "properties": {
+          "adders": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adders"
+          },
+          "everyone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone"
+          },
           "folder": {
             "title": "Folder",
             "type": "string"
+          },
+          "readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers"
           }
         },
         "required": [
@@ -825,6 +888,75 @@
         "title": "FileSearchResult",
         "type": "object"
       },
+      "FolderAccess": {
+        "properties": {
+          "adders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Adders",
+            "type": "array"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "everyone": {
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "readers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Readers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "created_by",
+          "readers",
+          "everyone",
+          "adders"
+        ],
+        "title": "FolderAccess",
+        "type": "object"
+      },
+      "FolderAccessBody": {
+        "additionalProperties": false,
+        "properties": {
+          "adders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Adders",
+            "type": "array"
+          },
+          "everyone": {
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "readers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Readers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "readers",
+          "everyone",
+          "adders"
+        ],
+        "title": "FolderAccessBody",
+        "type": "object"
+      },
       "FolderChange": {
         "properties": {
           "adders_after": {
@@ -868,6 +1000,36 @@
           "adders_after"
         ],
         "title": "FolderChange",
+        "type": "object"
+      },
+      "FolderPerson": {
+        "properties": {
+          "can_add": {
+            "title": "Can Add",
+            "type": "boolean"
+          },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "full_name",
+          "can_add"
+        ],
+        "title": "FolderPerson",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1549,6 +1711,10 @@
       },
       "UploadFolder": {
         "properties": {
+          "can_edit_access": {
+            "title": "Can Edit Access",
+            "type": "boolean"
+          },
           "created": {
             "title": "Created",
             "type": "boolean"
@@ -1607,7 +1773,8 @@
           "file_count",
           "total_files",
           "last_added_at",
-          "created"
+          "created",
+          "can_edit_access"
         ],
         "title": "UploadFolder",
         "type": "object"
@@ -2551,6 +2718,55 @@
         "summary": "Create Folder"
       }
     },
+    "/api/folders/{folder}": {
+      "patch": {
+        "operationId": "edit_folder_access_api_folders__folder__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderAccessBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Folder Access"
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health_api_health_get",
@@ -2732,6 +2948,45 @@
         "summary": "Upload Audience"
       }
     },
+    "/api/upload/folder-access": {
+      "get": {
+        "operationId": "folder_access_api_upload_folder_access_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Folder Access"
+      }
+    },
     "/api/upload/folders": {
       "get": {
         "operationId": "upload_folders_api_upload_folders_get",
@@ -2752,6 +3007,28 @@
           }
         },
         "summary": "Upload Folders"
+      }
+    },
+    "/api/upload/people": {
+      "get": {
+        "operationId": "folder_people_api_upload_people_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FolderPerson"
+                  },
+                  "title": "Response Folder People Api Upload People Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Folder People"
       }
     }
   }

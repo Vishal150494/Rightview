@@ -1,4 +1,5 @@
 from pathlib import Path
+from unicodedata import normalize
 
 import yaml
 
@@ -30,6 +31,10 @@ ROLES = {"Employee", "HR", "Finance", "Management", "Admin"}
 _rules = {}
 _grant_rules = {}
 _users = {}
+# Validated folder_rules.yaml grants, and top-level folder rules created in the app (D82).
+_yaml_grants = {}
+_catalog_rows = ()
+_created_by = {}
 
 
 def _parts(path):
@@ -70,44 +75,122 @@ def _members(grants, folder, users):
     return allowed
 
 
-@locked
-def load_rules(settings, users):
-    global _rules, _grant_rules, _users
+def folder_key(name):
+    """Compare top-level folder names the way people read them: case and width folded."""
+    return normalize("NFKC", name).strip().casefold()
+
+
+def _catalog_members(grants, users):
+    members = set()
+    for grant in grants:
+        if grant == "everyone":
+            members.update(user for user, info in users.items() if "Admin" not in info["roles"])
+        elif grant.startswith("user:"):
+            name = grant[5:]
+            # A removed account simply drops out; the stored rule is not edited (D83).
+            if name in users and "Admin" not in users[name]["roles"]:
+                members.add(name)
+    return members
+
+
+def _build(yaml_grants, catalog_rows, users):
+    rules = {folder: {permission: _members(grants, folder, users) for permission, grants in permissions.items()}
+             for folder, permissions in yaml_grants.items()}
+    raw = {folder: {permission: list(grants) for permission, grants in permissions.items()}
+           for folder, permissions in yaml_grants.items()}
+    # The rules file wins: an app-created rule may only name a single top-level folder
+    # that no rule in the file starts with, compared case-insensitively.
+    taken = {folder_key(folder[0]) for folder in yaml_grants}
+    created_by = {}
+    for row in catalog_rows:
+        folder = _parts(row["path"])
+        if len(folder) != 1 or folder_key(folder[0]) in taken:
+            continue
+        taken.add(folder_key(folder[0]))
+        read = ["everyone"] if row["everyone"] else [f"user:{name}" for name in row["readers"]]
+        add = [f"user:{name}" for name in row["adders"]]
+        rules[folder] = {"read": _catalog_members(read, users), "add": _catalog_members(add, users)}
+        raw[folder] = {"read": read, "add": add}
+        created_by[folder] = row["created_by"]
+    return rules, raw, created_by
+
+
+def _apply(yaml_grants, catalog_rows, users):
+    global _rules, _grant_rules, _users, _yaml_grants, _catalog_rows, _created_by
     # Deny access until the entire replacement has passed validation.
     _rules = {}
     _grant_rules = {}
     _users = {}
+    _yaml_grants = {}
+    _catalog_rows = ()
+    _created_by = {}
+    if any("Admin" in info["roles"] and len(info["roles"]) != 1 for info in users.values()):
+        raise SettingsError("Admin must be the only role")
+    rules, raw, created_by = _build(yaml_grants, catalog_rows, users)
+    _rules = rules
+    _grant_rules = raw
+    _created_by = created_by
+    _yaml_grants = yaml_grants
+    _catalog_rows = tuple(catalog_rows)
+    _users = {name: {"roles": tuple(info["roles"]),
+                     "employee_folder": info.get("employee_folder"),
+                     "full_name": info.get("full_name")}
+              for name, info in users.items()}
+
+
+@locked
+def load_rules(settings, users, catalog=()):
+    global _rules, _grant_rules, _users, _yaml_grants, _catalog_rows, _created_by
+    _rules = {}
+    _grant_rules = {}
+    _users = {}
+    _yaml_grants = {}
+    _catalog_rows = ()
+    _created_by = {}
     try:
         document = yaml.load(Path(settings).read_text(encoding="utf-8"), Loader=_RulesLoader)
     except (OSError, UnicodeError, yaml.YAMLError) as error:
         raise SettingsError(f"Cannot load YAML settings: {error}") from error
     if not isinstance(document, dict):
         raise SettingsError("Expected a mapping of folders to permissions")
-    if any("Admin" in info["roles"] and len(info["roles"]) != 1 for info in users.values()):
-        raise SettingsError("Admin must be the only role")
 
-    rules = {}
     raw = {}
     for path, permissions in document.items():
         folder = _parts(path.rstrip("/\\"))
         if not folder:
             raise SettingsError(f"Invalid folder: {path}")
-        if folder in rules:
+        if folder in raw:
             raise SettingsError(f"Duplicate folder: {path}")
         if not isinstance(permissions, dict):
             raise SettingsError(f"Expected permissions for {path}")
-        rules[folder] = {}
         raw[folder] = {}
         for permission, grants in permissions.items():
             if permission not in ("read", "add") or not isinstance(grants, list):
                 raise SettingsError(f"Expected a read or add list in {path}: {permission}")
-            rules[folder][permission] = _members(grants, folder, users)
             raw[folder][permission] = list(grants)
-    _rules = rules
-    _grant_rules = raw
-    _users = {name: {"roles": tuple(info["roles"]),
-                     "employee_folder": info.get("employee_folder")}
-              for name, info in users.items()}
+    _apply(raw, catalog, users)
+
+
+@locked
+def set_catalog_rules(catalog):
+    """Replace the app-created top-level folder rules; the rules file stays as loaded."""
+    _apply(_yaml_grants, catalog, {name: dict(info, roles=list(info["roles"])) for name, info in _users.items()})
+
+
+@locked
+def set_users(users):
+    """Recompute every rule for a changed set of accounts, without re-reading the rules file."""
+    _apply(_yaml_grants, _catalog_rows, users)
+
+
+def created_by(folder):
+    return _created_by.get(_parts(folder))
+
+
+def has_add_grant(username):
+    if is_admin(username):
+        return False
+    return any(username in rule.get("add", ()) for rule in _rules.values())
 
 
 def _allowed(rules, username, path, permission):
@@ -129,16 +212,19 @@ def is_admin(username):
 
 def users_snapshot():
     return [{"username": name, "roles": list(_users[name]["roles"]),
-             "employee_folder": _users[name]["employee_folder"]}
+             "employee_folder": _users[name]["employee_folder"], "full_name": _users[name]["full_name"]}
             for name in sorted(_users)]
 
 
 @locked
 def invalidate_rules():
-    global _rules, _grant_rules, _users
+    global _rules, _grant_rules, _users, _yaml_grants, _catalog_rows, _created_by
     _rules = {}
     _grant_rules = {}
     _users = {}
+    _yaml_grants = {}
+    _catalog_rows = ()
+    _created_by = {}
 
 
 def rule_folders():

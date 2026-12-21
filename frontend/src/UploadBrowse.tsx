@@ -12,6 +12,8 @@ import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 import type { components } from './api/schema'
 import { Button } from './components/ui/button'
+import { EditFolderAccess, FolderPeoplePicker } from './FolderAccess'
+import { dialogPopup, usePeople, type FolderPeople } from './folderPeople'
 import amberFolder from './assets/illustrations/folder-3d-amber.svg?no-inline'
 import navyFolder from './assets/illustrations/folder-3d-navy.svg?no-inline'
 import slateFolder from './assets/illustrations/folder-3d-slate.svg?no-inline'
@@ -342,7 +344,12 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
   const [folderName, setFolderName] = useState('')
   const [folderError, setFolderError] = useState('')
   const [creating, setCreating] = useState(false)
-  const candidate = parent + '/' + folderName.trim()
+  const [editAccess, setEditAccess] = useState(false)
+  // An empty parent means a new top-level folder with its own readers (D82).
+  const top = parent === ''
+  const [people, setPeople] = useState<FolderPeople>({ readers: [], everyone: false, adders: [] })
+  const peopleList = usePeople(newFolder && top)
+  const candidate = top ? folderName.trim() : parent + '/' + folderName.trim()
   const validName = !!folderName.trim() && !folderName.includes('/')
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(searchText.trim()), 250)
@@ -358,7 +365,7 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
   const audience = useQuery({
     queryKey: ['folder-audience', username, candidate],
     queryFn: () => api(cache, '/api/upload/audience', 'GET', { folder: candidate }),
-    enabled: newFolder && validName,
+    enabled: newFolder && validName && !top,
     retry: false,
   })
   async function createFolder() {
@@ -366,7 +373,7 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
     setCreating(true)
     setFolderError('')
     try {
-      await api(cache, '/api/folders', 'POST', { folder: candidate })
+      await api(cache, '/api/folders', 'POST', top ? { folder: candidate, ...people } : { folder: candidate })
       await cache.invalidateQueries({ queryKey: ['upload', 'folders'] })
       selectFolder(candidate)
       setSearchText('')
@@ -393,6 +400,7 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
   const tree = <FolderTree folders={[...folders].sort((a, b) => a.folder.localeCompare(b.folder))} selected={folder.folder} select={selectFolder} />
   function openNewFolder() {
     setParent(folder.folder); setFolderName(''); setFolderError(''); setNewFolder(true)
+    setPeople({ readers: [], everyone: false, adders: [] })
   }
   return <>
     {mobileActions && createPortal(<Button variant="ghost" size="icon" aria-label="New folder" onClick={openNewFolder}><Plus aria-hidden="true" /></Button>, mobileActions)}
@@ -450,9 +458,12 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
           </ol>
         </nav>
         <section className={card + ' space-y-4 p-4'}>
-          <div className="[overflow-wrap:anywhere]">
-            <h2 className="text-xl font-semibold">Files in <span className="font-mono">{folder.folder}</span></h2>
-            <p className="text-sm text-subtle-foreground">Readable by {readers}</p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <h2 className="text-xl font-semibold">Files in <span className="font-mono">{folder.folder}</span></h2>
+              <p className="text-sm text-subtle-foreground">Readable by {readers}</p>
+            </div>
+            {folder.can_edit_access && <Button variant="outline" onClick={() => setEditAccess(true)}><Users aria-hidden="true" /> Edit access</Button>}
           </div>
           {loading ? <p role="status" className="text-sm text-subtle-foreground">Loading…</p>
             : files.length ? <FileList files={files} view={view} open={openAction} />
@@ -470,18 +481,22 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
     <Dialog.Root open={newFolder} onOpenChange={setNewFolder}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Popup className="fixed bottom-3 left-1/2 z-50 max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 md:bottom-auto md:top-1/2 md:-translate-y-1/2 space-y-3 overflow-y-auto rounded-[14px] border bg-card p-4 shadow-card [overflow-wrap:anywhere]">
+        <Dialog.Popup className={dialogPopup}>
           <Dialog.Title className="font-semibold">New folder</Dialog.Title>
-          <div className="space-y-2"><Label htmlFor="folder-parent">Inside</Label><select id="folder-parent" className="h-11 w-full rounded-lg border border-input bg-transparent px-2.5" value={parent} onChange={event => setParent(event.target.value)}>{folders.map(item => <option key={item.folder}>{item.folder}</option>)}</select></div>
+          <div className="space-y-2"><Label htmlFor="folder-parent">Inside</Label><select id="folder-parent" className="h-11 w-full rounded-lg border border-input bg-transparent px-2.5" value={parent} onChange={event => setParent(event.target.value)}><option value="">Top level (new main folder)</option>{folders.map(item => <option key={item.folder}>{item.folder}</option>)}</select></div>
           <div className="space-y-2"><Label htmlFor="folder-name">Folder name</Label><Input id="folder-name" required className="h-11" value={folderName} onChange={event => setFolderName(event.target.value)} /></div>
           {folderName && <p className="font-mono text-sm">{candidate}</p>}
           {folderName && !validName && <p className="text-destructive">Enter a folder name without /.</p>}
-          {validName && audience.data && <p>Who can read it: {audience.data.everyone ? 'Everyone' : audience.data.usernames.join(', ') || 'Nobody'}</p>}
-          {validName && audience.isError && <p role="alert">{audience.error instanceof ApiError ? audience.error.detail : 'Request failed'}</p>}
+          {!top && validName && audience.data && <p>Who can read it: {audience.data.everyone ? 'Everyone' : audience.data.usernames.join(', ') || 'Nobody'}</p>}
+          {!top && validName && audience.isError && <p role="alert">{audience.error instanceof ApiError ? audience.error.detail : 'Request failed'}</p>}
+          {top && (peopleList.data && username ? <FolderPeoplePicker people={peopleList.data} creator={username} value={people} onChange={setPeople} />
+            : peopleList.isError ? <p role="alert">{peopleList.error instanceof ApiError ? peopleList.error.detail : 'Request failed'}</p>
+            : <p role="status">Loading people…</p>)}
           {folderError && <p role="alert" className="text-destructive">{folderError}</p>}
-          <div className="flex flex-wrap gap-2"><Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close><Button disabled={!validName || creating} onClick={createFolder}>Create folder</Button></div>
+          <div className="flex flex-wrap gap-2"><Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close><Button disabled={!validName || creating || (top && !peopleList.data)} onClick={createFolder}>Create folder</Button></div>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
+    {folder.can_edit_access && <EditFolderAccess folder={folder.folder} open={editAccess} onOpenChange={setEditAccess} />}
   </>
 }

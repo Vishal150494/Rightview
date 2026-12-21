@@ -12,10 +12,10 @@ const employee = { username: 'rohan', roles: ['Employee'], csrf_token: crypto.ra
 function fixtures() {
   const map: AccessMap = {
     folders: [
-      { folder: 'Policies', read_from: 'Policies', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'HR', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'HR/Payslips', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'Unmapped', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [] },
+      { folder: 'Policies', read_from: 'Policies', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies', add_grants: ['role:HR'], adders: ['meera'], created_by: null },
+      { folder: 'HR', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'], created_by: null },
+      { folder: 'HR/Payslips', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'], created_by: null },
+      { folder: 'Unmapped', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [], created_by: null },
     ],
     files: [
       { file_id: 1, folder: 'Policies', name: 'handbook.pdf', status: 'ready', override: null, readers: ['rohan', 'meera'] },
@@ -23,9 +23,9 @@ function fixtures() {
       { file_id: 3, folder: 'Unmapped', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing', override: null, readers: [] },
     ],
     users: [
-      { username: 'admin', roles: ['Admin'], employee_folder: null },
-      { username: 'rohan', roles: ['Employee'], employee_folder: 'Rohan' },
-      { username: 'meera', roles: ['HR'], employee_folder: null },
+      { username: 'admin', roles: ['Admin'], employee_folder: null, full_name: null },
+      { username: 'rohan', roles: ['Employee'], employee_folder: 'Rohan', full_name: 'Rohan Mehta' },
+      { username: 'meera', roles: ['HR'], employee_folder: null, full_name: 'Meera Iyer' },
     ],
   }
   const status: AdminStatus = {
@@ -455,4 +455,15 @@ test('the folders table and the problems list scroll in their own boxes', async 
   const list = within(screen.getByRole('region', { name: 'Problems' })).getByRole('list')
   expect(list.className).toContain('max-h-[min(50svh,520px)]')
   expect(list.className).toContain('overflow-y-auto')
+})
+
+test('folders created in the app show who created them', async () => {
+  const data = fixtures()
+  data.map.folders.push({ folder: 'Projects', read_from: 'Projects', read_grants: ['user:meera', 'user:rohan'], readers: ['meera', 'rohan'], add_from: 'Projects', add_grants: ['user:meera'], adders: ['meera'], created_by: 'meera' })
+  start('/admin', admin, data)
+  const table = within(await screen.findByRole('table', { name: 'Folders' }))
+  expect(table.getByText('Created by meera')).toBeTruthy()
+  expect(table.getAllByText(/^Created by/)).toHaveLength(1)
+  fireEvent.click(table.getByRole('button', { name: 'Folder Projects' }))
+  expect(table.getByRole('button', { name: 'Edit access' })).toBeTruthy()
 })

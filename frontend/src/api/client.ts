@@ -17,7 +17,7 @@ export class ApiError extends Error {
   }
 }
 
-type Method = 'get' | 'post' | 'put' | 'delete'
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 type Available<P extends keyof paths> = { [M in Method]: paths[P][M] extends undefined ? never : M }[Method]
 type Operation<P extends keyof paths, M extends Available<P>> = NonNullable<paths[P][M]>
 type PathArgs<O> = O extends { parameters: { path: infer Params } } ? [params: Params] : []
@@ -39,8 +39,10 @@ export async function api<P extends keyof paths>(
   cache: QueryClient, path: P, ...options: Options<P>
 ): Promise<Result<P>> {
   const [method = 'GET', first, second, third] = options
-  const templated = path.includes('{file_id}')
-  let url: string = templated ? path.replace('{file_id}', String((first as { file_id: number }).file_id)) : path
+  const templated = /\{\w+\}/.test(path)
+  let url: string = templated
+    ? path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String((first as Record<string, string | number>)[name])))
+    : path
   if (method === 'GET' && first) {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(first)) if (value != null) params.set(key, String(value))

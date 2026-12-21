@@ -35,6 +35,7 @@ Goal: documents arrive through an upload page into a store only the server can r
 - Added files are indexed, replaced files re-indexed, moved files get their new folder's access, and deleted or removed files leave the search.
 - Anyone who may add to a folder may replace, delete or move files in it. A move needs add rights on both folders and shows the new audience.
 - Uploaders can create empty folders wherever they may add files. The folder uses the existing read rules.
+- Uploaders can also create a new top-level folder and choose who may read it and add to it; the creator or the admin can change that later. Folders in the settings file always win (D82).
 - Uploaders can search readable files by name, folder or uploader. Results mark files in folders where they lack add rights as view only.
 - The admin can remove any file by name without opening it.
 - Core handles digital PDFs only; scanned PDFs come after the contest (S11).

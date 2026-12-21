@@ -205,6 +205,7 @@ class AccessUser:
     username: str
     roles: list[str]
     employee_folder: str | None
+    full_name: str | None
 
 
 @dataclass
@@ -216,6 +217,7 @@ class AccessFolder:
     add_from: str | None
     add_grants: list[str]
     adders: list[str]
+    created_by: str | None
 
 
 @dataclass
@@ -245,6 +247,7 @@ class UploadFolder:
     total_files: int
     last_added_at: str | None
     created: bool
+    can_edit_access: bool
 
 
 @dataclass
@@ -295,6 +298,61 @@ class MoveFileBody:
 class CreateFolderBody:
     __pydantic_config__ = {"extra": "forbid"}
     folder: str
+    # Only for a top-level folder (D82); a subfolder inherits its readers.
+    readers: list[str] | None = None
+    everyone: StrictBool | None = None
+    adders: list[str] | None = None
+
+
+@dataclass
+class FolderAccessBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    readers: list[str]
+    everyone: StrictBool
+    adders: list[str]
+
+
+@dataclass
+class FolderAccess:
+    folder: str
+    created_by: str
+    readers: list[str]
+    everyone: bool
+    adders: list[str]
+
+
+@dataclass
+class FolderPerson:
+    username: str
+    full_name: str | None
+    can_add: bool
+
+
+Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_.-]{2,32}$")]
+NewPassword = Annotated[str, StringConstraints(min_length=12)]
+
+
+@dataclass
+class NewUserBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    username: Username
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+    roles: list[str]
+    employee_folder: str | None
+    password: NewPassword
+
+
+@dataclass
+class ResetPasswordBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    password: NewPassword
+
+
+@dataclass
+class ChangePasswordBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    current_password: str
+    new_password: NewPassword
 
 
 @dataclass
@@ -432,7 +490,7 @@ def _access_map():
         read_from, read_grants, readers = access.rule_for(folder, "read")
         add_from, add_grants, adders = access.rule_for(folder, "add")
         entries.append(AccessFolder(folder, read_from, read_grants, readers,
-                                    add_from, add_grants, adders))
+                                    add_from, add_grants, adders, access.created_by(folder)))
     return AccessMap([AccessUser(**item) for item in users], entries,
                      [_access_file(row, names) for row in files])
 
@@ -504,7 +562,52 @@ def _upload_folder(username, folder, files, created_at):
     last_added_at = max((row["added_at"] for row in readable if row["added_at"] is not None),
                         default=created_at)
     return UploadFolder(folder, audience.everyone, audience.readers, access.personal_owner(folder + "/x"),
-                        len(direct), len(readable), last_added_at, created_at is not None)
+                        len(direct), len(readable), last_added_at, created_at is not None,
+                        access.created_by(folder) == username)
+
+
+def _check_people(names, allowed, label):
+    if len(names) > 500 or len(set(names)) != len(names) or any(name not in allowed for name in names):
+        raise HTTPException(422, f"Unknown {label}: choose from the list.")
+
+
+def _check_folder_people(readers, adders, creator):
+    users = [user["username"] for user in access.users_snapshot() if not access.is_admin(user["username"])]
+    _check_people(readers, set(users), "reader")
+    _check_people(adders, {name for name in users if access.has_add_grant(name)} | {creator}, "adder")
+
+
+def _refresh_folder_rules(state):
+    # Readers are checked at question time, so the new lists apply to the very next request.
+    try:
+        access.set_catalog_rules(store.top_folder_rules())
+    except (store.StoreError, access.SettingsError):
+        access.invalidate_rules()
+        state.rules_valid = False
+        state.rules_error = "Catalog unavailable"
+        raise HTTPException(503, "Catalog unavailable") from None
+
+
+def _top_folder_access(folder, user):
+    creator = access.created_by(folder)
+    if creator is None or "/" in folder:
+        raise HTTPException(404, "Folder not found")
+    if user.username != creator and "Admin" not in user.roles:
+        raise HTTPException(403, "Only the person who created this folder or an admin can change who can read it.")
+    row = next(row for row in store.top_folder_rules() if row["path"] == folder)
+    return FolderAccess(folder, creator, row["readers"], row["everyone"], row["adders"])
+
+
+def _refresh_users(state):
+    # Account changes rebuild rule members from the loaded rules; the rules file is not re-read.
+    if not state.rules_valid:
+        return
+    try:
+        access.set_users(accounts.all_users())
+    except (access.SettingsError, accounts.AccountsError) as error:
+        access.invalidate_rules()
+        state.rules_valid = False
+        state.rules_error = str(error)
 
 
 def _file_entry(row):
@@ -653,6 +756,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 app.state.excerpts = settings.excerpts
                 app.state.model_name = getattr(model, "model", settings.model)
                 store.ensure_catalog()
+                access.set_catalog_rules(store.top_folder_rules())
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
                 store.mark_unfinished_questions_stopped()
@@ -802,10 +906,45 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         with _file_operation(request, duplicate_detail="That folder already exists."):
             folder = body.folder
             validate_folder(folder)
-            if not access.may_add(user.username, folder):
+            if "/" in folder:
+                if body.readers is not None or body.everyone is not None or body.adders is not None:
+                    raise HTTPException(422, "Only a top-level folder can have its own readers.")
+                if not access.may_add(user.username, folder):
+                    raise HTTPException(403, "Adding folders here is not allowed")
+                created_at = store.create_folder(user.username, folder)
+                return _upload_folder(user.username, folder, [], created_at)
+            if folder != folder.strip():
+                raise HTTPException(422, "Folder names cannot start or end with a space.")
+            if not access.has_add_grant(user.username):
                 raise HTTPException(403, "Adding folders here is not allowed")
-            created_at = store.create_folder(user.username, folder)
+            readers, adders = body.readers or [], body.adders or []
+            _check_folder_people(readers, adders, user.username)
+            created_at = store.create_top_folder(user.username, folder, readers, bool(body.everyone), adders)
+            _refresh_folder_rules(request.app.state)
             return _upload_folder(user.username, folder, [], created_at)
+
+    @app.get("/api/upload/people")
+    def folder_people(request: Request, user: Identity = Depends(current_user)) -> list[FolderPerson]:
+        with _file_operation(request):
+            if "Admin" not in user.roles and not access.has_add_grant(user.username):
+                raise HTTPException(403, "Only people who can add files can choose readers")
+            return [FolderPerson(item["username"], item["full_name"], access.has_add_grant(item["username"]))
+                    for item in access.users_snapshot() if not access.is_admin(item["username"])]
+
+    @app.get("/api/upload/folder-access")
+    def folder_access(folder: str, request: Request, user: Identity = Depends(current_user)) -> FolderAccess:
+        with _file_operation(request):
+            return _top_folder_access(folder, user)
+
+    @app.patch("/api/folders/{folder}")
+    def edit_folder_access(folder: str, body: FolderAccessBody, request: Request,
+                           user: Identity = Depends(current_user)) -> FolderAccess:
+        with _file_operation(request):
+            current = _top_folder_access(folder, user)
+            _check_folder_people(body.readers, body.adders, current.created_by)
+            store.update_top_folder(user.username, folder, body.readers, body.everyone, body.adders)
+            _refresh_folder_rules(request.app.state)
+            return _top_folder_access(folder, user)
 
     @app.get("/api/upload/audience")
     def upload_audience(folder: str, request: Request, file_id: int | None = None, user: Identity = Depends(require_uploader)) -> UploadAudience:
@@ -956,7 +1095,11 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             except store.StoreError:
                 raise HTTPException(503, "Catalog unavailable") from None
             try:
-                access.load_rules(rules_path, accounts.all_users())
+                catalog = store.top_folder_rules()
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
+            try:
+                access.load_rules(rules_path, accounts.all_users(), catalog)
             except access.SettingsError as error:
                 report = RulesReport(False, str(error), [], [])
             else:

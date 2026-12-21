@@ -313,6 +313,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/folders/{folder}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Folder Access */
+        patch: operations["edit_folder_access_api_folders__folder__patch"];
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -415,6 +432,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upload/folder-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Folder Access */
+        get: operations["folder_access_api_upload_folder_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload/folders": {
         parameters: {
             query?: never;
@@ -424,6 +458,23 @@ export interface paths {
         };
         /** Upload Folders */
         get: operations["upload_folders_api_upload_folders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/upload/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Folder People */
+        get: operations["folder_people_api_upload_people_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -459,6 +510,8 @@ export interface components {
             add_grants: string[];
             /** Adders */
             adders: string[];
+            /** Created By */
+            created_by: string | null;
             /** Folder */
             folder: string;
             /** Read From */
@@ -481,6 +534,8 @@ export interface components {
         AccessUser: {
             /** Employee Folder */
             employee_folder: string | null;
+            /** Full Name */
+            full_name: string | null;
             /** Roles */
             roles: string[];
             /** Username */
@@ -593,8 +648,14 @@ export interface components {
         };
         /** CreateFolderBody */
         CreateFolderBody: {
+            /** Adders */
+            adders?: string[] | null;
+            /** Everyone */
+            everyone?: boolean | null;
             /** Folder */
             folder: string;
+            /** Readers */
+            readers?: string[] | null;
         };
         /** FileChange */
         FileChange: {
@@ -664,6 +725,28 @@ export interface components {
             /** View Only */
             view_only: boolean;
         };
+        /** FolderAccess */
+        FolderAccess: {
+            /** Adders */
+            adders: string[];
+            /** Created By */
+            created_by: string;
+            /** Everyone */
+            everyone: boolean;
+            /** Folder */
+            folder: string;
+            /** Readers */
+            readers: string[];
+        };
+        /** FolderAccessBody */
+        FolderAccessBody: {
+            /** Adders */
+            adders: string[];
+            /** Everyone */
+            everyone: boolean;
+            /** Readers */
+            readers: string[];
+        };
         /** FolderChange */
         FolderChange: {
             /** Adders After */
@@ -676,6 +759,15 @@ export interface components {
             readers_after: string[];
             /** Readers Before */
             readers_before: string[];
+        };
+        /** FolderPerson */
+        FolderPerson: {
+            /** Can Add */
+            can_add: boolean;
+            /** Full Name */
+            full_name: string | null;
+            /** Username */
+            username: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -902,6 +994,8 @@ export interface components {
         };
         /** UploadFolder */
         UploadFolder: {
+            /** Can Edit Access */
+            can_edit_access: boolean;
             /** Created */
             created: boolean;
             /** Everyone */
@@ -1625,6 +1719,41 @@ export interface operations {
             };
         };
     };
+    edit_folder_access_api_folders__folder__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                folder: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderAccessBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderAccess"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_api_health_get: {
         parameters: {
             query?: never;
@@ -1783,6 +1912,37 @@ export interface operations {
             };
         };
     };
+    folder_access_api_upload_folder_access_get: {
+        parameters: {
+            query: {
+                folder: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderAccess"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_folders_api_upload_folders_get: {
         parameters: {
             query?: never;
@@ -1799,6 +1959,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadFolder"][];
+                };
+            };
+        };
+    };
+    folder_people_api_upload_people_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderPerson"][];
                 };
             };
         };

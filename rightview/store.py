@@ -33,13 +33,20 @@ _FILES_SCHEMA = _FILES_SCHEMA_V3.replace(
     "        size_bytes INTEGER,\n        added_at TEXT,\n        added_by TEXT,\n        UNIQUE (folder, name)",
 )
 
-_FOLDERS_SCHEMA = """
+_FOLDERS_SCHEMA_V4 = """
     CREATE TABLE IF NOT EXISTS folders (
         path TEXT PRIMARY KEY,
         created_by TEXT NOT NULL,
         created_at TEXT NOT NULL
     )
 """
+
+# Top-level folders created in the app carry their own read and add lists (D82); subfolders keep NULLs.
+_FOLDERS_SCHEMA = _FOLDERS_SCHEMA_V4.replace(
+    "        created_at TEXT NOT NULL",
+    "        created_at TEXT NOT NULL,\n        readers TEXT,\n        everyone INTEGER CHECK (everyone IN (0, 1)),"
+    "\n        adders TEXT",
+)
 
 
 _AUDIT_SCHEMA_V1 = """
@@ -73,7 +80,8 @@ _AUDIT_SCHEMA_V2 = (_AUDIT_SCHEMA_V1
 
 _AUDIT_SCHEMA_V3 = _AUDIT_SCHEMA_V2.replace("'audit_clear'", "'audit_clear', 'leak_check'")
 _AUDIT_SCHEMA_V4 = _AUDIT_SCHEMA_V3.replace("'leak_check'", "'leak_check', 'folder'")
-_AUDIT_SCHEMA = _AUDIT_SCHEMA_V4.replace("'folder'", "'folder', 'export'")
+_AUDIT_SCHEMA = _AUDIT_SCHEMA_V4.replace(
+    "'folder'", "'folder', 'export', 'user_add', 'user_remove', 'password_reset', 'password_change'")
 
 _OVERRIDES_SCHEMA = """
     CREATE TABLE IF NOT EXISTS overrides (
@@ -98,7 +106,7 @@ _LEAK_RUNS_SCHEMA = """
 
 AUDIT_ACTIONS = ("add", "replace", "delete", "move", "question", "remove",
                  "override_set", "override_remove", "rules_reload", "audit_clear", "leak_check", "folder",
-                 "export")
+                 "export", "user_add", "user_remove", "password_reset", "password_change")
 
 
 class StoreError(ValueError):
@@ -203,14 +211,24 @@ def _replace_files(db, files, old_rows):
     _restore_sequence(db, "files", old_sequence)
 
 
+def _replace_folders(db):
+    if not _schema_matches(db, "folders", _FOLDERS_SCHEMA_V4):
+        raise StoreError("Invalid Rightview catalog")
+    db.execute("ALTER TABLE folders RENAME TO folders_old")
+    db.execute(_FOLDERS_SCHEMA)
+    db.execute("""INSERT INTO folders (path, created_by, created_at)
+                  SELECT path, created_by, created_at FROM folders_old""")
+    db.execute("DROP TABLE folders_old")
+
+
 def _upgrade_catalog(db, files, version):
     if version == 4:
-        # v4 -> v5 only widens the audit actions; every other table must already be current.
+        # v4 -> v5 widens the audit actions and adds folder read and add lists.
         _checked_files(db)
-        for table, schema in (("folders", _FOLDERS_SCHEMA), ("overrides", _OVERRIDES_SCHEMA),
-                              ("leak_runs", _LEAK_RUNS_SCHEMA)):
+        for table, schema in (("overrides", _OVERRIDES_SCHEMA), ("leak_runs", _LEAK_RUNS_SCHEMA)):
             if not _schema_matches(db, table, schema):
                 raise StoreError("Invalid Rightview catalog")
+        _replace_folders(db)
         _replace_audit(db, _AUDIT_SCHEMA_V4, ", details")
         db.execute("PRAGMA user_version = 5")
         return
@@ -464,9 +482,69 @@ def create_folder(username, folder):
         return now
 
 
+def _top_level_taken(db, folder):
+    key = access.folder_key(folder)
+    names = {path.split("/")[0] for path in access.rule_folders()}
+    for table, column in (("files", "folder"), ("folders", "path")):
+        names.update(row[0].split("/")[0] for row in db.execute(f"SELECT DISTINCT {column} FROM {table}"))
+    return any(access.folder_key(name) == key for name in names)
+
+
+def create_top_folder(username, folder, readers, everyone, adders):
+    """Create a top-level folder with its own read and add lists. The caller validates the names."""
+    folder = _folder(folder)
+    _require("/" not in folder and access.has_add_grant(username))
+    readers, adders = sorted(set(readers) | {username}), sorted(set(adders) | {username})
+    with _catalog() as (db, _):
+        db.execute("BEGIN IMMEDIATE")
+        if _top_level_taken(db, folder):
+            raise FolderExists("File operation refused")
+        now = datetime.now(UTC).isoformat()
+        db.execute("""INSERT INTO folders (path, created_by, created_at, readers, everyone, adders)
+                      VALUES (?, ?, ?, ?, ?, ?)""",
+                   (folder, username, now, json.dumps(readers), int(everyone), json.dumps(adders)))
+        _audit_file(db, username, "folder", None, folder, None, None, occurred_at=now,
+                    details={"readers": readers, "everyone": bool(everyone), "adders": adders})
+        return now
+
+
+def update_top_folder(username, folder, readers, everyone, adders):
+    """Change the read and add lists of an app-created top-level folder (creator or admin)."""
+    with _catalog() as (db, _):
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM folders WHERE path = ? AND readers IS NOT NULL", (folder,)).fetchone()
+        if row is None:
+            raise FileMissing("File operation refused")
+        _require(username == row["created_by"] or access.is_admin(username))
+        creator = row["created_by"]
+        readers, adders = sorted(set(readers) | {creator}), sorted(set(adders) | {creator})
+        before = {"readers": json.loads(row["readers"]), "everyone": bool(row["everyone"]),
+                  "adders": json.loads(row["adders"])}
+        db.execute("UPDATE folders SET readers = ?, everyone = ?, adders = ? WHERE path = ?",
+                   (json.dumps(readers), int(everyone), json.dumps(adders), folder))
+        _audit_file(db, username, "folder", None, folder, None, None,
+                    details={"readers": readers, "everyone": bool(everyone), "adders": adders,
+                             "before": before})
+
+
+def top_folder_rules():
+    with _catalog() as (db, _):
+        return [{"path": row["path"], "created_by": row["created_by"], "readers": json.loads(row["readers"]),
+                 "everyone": bool(row["everyone"]), "adders": json.loads(row["adders"])}
+                for row in db.execute("SELECT * FROM folders WHERE readers IS NOT NULL ORDER BY path")]
+
+
 def created_folders():
     with _catalog() as (db, _):
         return dict(db.execute("SELECT path, created_at FROM folders"))
+
+
+def record_user_action(username, action, target):
+    """Audit an account change. Details hold the account name only, never a password."""
+    _require(action in ("user_add", "user_remove", "password_reset", "password_change"))
+    with _audit_catalog() as db:
+        db.execute("""INSERT INTO audit (occurred_at, username, action, details) VALUES (?, ?, ?, ?)""",
+                   (datetime.now(UTC).isoformat(), username, action, json.dumps({"username": target})))
 
 
 # Internal pipeline and search operations. Callers must enforce user access.

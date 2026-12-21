@@ -133,9 +133,14 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
         db.execute("INSERT INTO audit SELECT * FROM audit_new")
         db.execute("DROP TABLE audit_new")
         db.execute("UPDATE sqlite_sequence SET seq=40 WHERE name='audit'")
+        db.execute("ALTER TABLE folders RENAME TO folders_new")
+        db.execute(store._FOLDERS_SCHEMA_V4)
+        db.execute("INSERT INTO folders SELECT path, created_by, created_at FROM folders_new")
+        db.execute("DROP TABLE folders_new")
         db.execute("PRAGMA user_version = 4")
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO audit (occurred_at, username, action) VALUES ('x', 'admin', 'export')")
+        for action in ("export", "user_add", "password_change"):
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO audit (occurred_at, username, action) VALUES ('x', 'admin', ?)", (action,))
     history = audit_rows(root)
     with pytest.raises(store.StoreError, match="Invalid Rightview catalog"):
         store.file_record(first)
@@ -146,8 +151,13 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
     assert audit_rows(root) == history
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert [tuple(row) for row in db.execute("SELECT path, readers, everyone, adders FROM folders")] == [
+            ("HR/Empty", None, None, None)]
+    assert store.top_folder_rules() == []
     store.export_audit("admin", datetime(2026, 1, 1).date(), datetime(2026, 1, 2).date())
     assert audit_rows(root)[-1]["id"] == 41 and audit_rows(root)[-1]["action"] == "export"
+    store.record_user_action("admin", "user_add", "kiran")
+    assert audit_rows(root)[-1]["action"] == "user_add"
 
 
 @pytest.mark.parametrize("version", [3, 4, 5])

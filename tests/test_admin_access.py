@@ -11,9 +11,11 @@ from test_documents import text_pdf
 from test_my import loaded
 from test_search_api import sign_in
 from test_store import audit_rows
+from scripts.setup_demo import DEMO_USERS
 
 
 MAP = "/api/admin/access-map"
+FULL_NAMES = {name: full_name for name, _, _, full_name in DEMO_USERS}
 QUESTION = "How many earned leave days do I get per year?"
 
 
@@ -45,7 +47,7 @@ def test_access_map_contract_and_reference_readers(client):
     assert set(body) == {"users", "folders", "files"}
     assert body["users"] == [
         {"username": name, "roles": USERS[name]["roles"],
-         "employee_folder": USERS[name]["employee_folder"]}
+         "employee_folder": USERS[name]["employee_folder"], "full_name": FULL_NAMES[name]}
         for name in sorted(USERS)
     ]
     assert [row["folder"] for row in body["folders"]] == sorted(row["folder"] for row in body["folders"])
@@ -57,7 +59,8 @@ def test_access_map_contract_and_reference_readers(client):
     assert folders["HR/Payslips"]["add_from"] == "HR"
     for folder, readers in folders.items():
         assert set(readers) == {"folder", "read_from", "read_grants", "readers",
-                                "add_from", "add_grants", "adders"}
+                                "add_from", "add_grants", "adders", "created_by"}
+        assert readers["created_by"] is None
         if folder + "/" in ADD:
             assert set(readers["adders"]) == ADD[folder + "/"]
     assert len(body["files"]) == 17

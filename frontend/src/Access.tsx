@@ -5,6 +5,7 @@ import { api, ApiError } from './api/client'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
 import { Folder, RotateCw } from 'lucide-react'
+import { EditFolderAccess } from './FolderAccess'
 import lightMap from './assets/illustrations/access-map-light.svg?no-inline'
 import darkMap from './assets/illustrations/access-map-dark.svg?no-inline'
 
@@ -173,6 +174,9 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
   node: FolderNode, map: AccessMap, expanded: string[], toggle: (path: string) => void, select: (id: number) => void,
 }) {
   const open = expanded.includes(node.path)
+  const [editing, setEditing] = useState(false)
+  const cache = useQueryClient()
+  const createdBy = node.folder?.created_by
   const files = map.files.filter(file => file.folder === node.path)
   const descendants = map.files.filter(file => file.folder === node.path || file.folder.startsWith(`${node.path}/`))
   const hasOverride = descendants.some(file => file.override !== null)
@@ -188,12 +192,15 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
           <span className="sr-only">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}{hasOverride && ' Override'}</span>
         </button>
       </td>
-      <td className={cell}><div className="flex flex-wrap gap-1">{node.folder?.read_grants.length ? node.folder.read_grants.map(grant => <span key={grant} className={`${pill} ${grant === 'everyone' ? 'bg-warning-soft text-warning-foreground' : 'bg-secondary text-secondary-foreground'}`}>{plain(grant)}</span>) : <span className={`${pill} bg-muted text-muted-foreground`}>Nobody</span>}</div></td>
+      <td className={cell}><div className="flex flex-wrap gap-1">{node.folder?.read_grants.length ? node.folder.read_grants.map(grant => <span key={grant} className={`${pill} ${grant === 'everyone' ? 'bg-warning-soft text-warning-foreground' : 'bg-secondary text-secondary-foreground'}`}>{plain(grant)}</span>) : <span className={`${pill} bg-muted text-muted-foreground`}>Nobody</span>}{createdBy && <span className={`${pill} bg-muted text-foreground`}>Created by {createdBy}</span>}</div></td>
       <td className={cell}>{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</td>
       <td className={cell}>{hasOverride ? <span className={`${pill} bg-warning-soft text-warning-foreground`}>Override</span> : <span className={`${pill} bg-muted text-muted-foreground`}>None</span>}</td>
     </tr>
     {open && <>
-      {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) && <tr className="border-t"><td colSpan={4} className={`${cell} text-xs text-muted-foreground`}>Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.</td></tr>}
+      {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) && <tr className="border-t"><td colSpan={4} className={`${cell} text-xs text-muted-foreground`}>Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.
+        {createdBy && <> Created in the app by {createdBy}. <Button variant="outline" className="ml-1" onClick={() => setEditing(true)}>Edit access</Button>
+          <EditFolderAccess folder={node.path} open={editing} onOpenChange={setEditing}
+            onSaved={() => Promise.all([cache.invalidateQueries({ queryKey: ['admin', 'map'] }), cache.invalidateQueries({ queryKey: ['admin', 'status'] })])} /></>}</td></tr>}
       {files.map(file => <tr key={file.file_id} className="border-t"><td colSpan={4} className={cell}>
         <button type="button" aria-label={file.name} onClick={() => select(file.file_id)} className="flex min-h-11 items-center gap-2 text-left hover:text-primary focus-visible:outline-2" style={{ paddingLeft: `${node.path.split('/').length * 16}px` }}>
           <span className="font-mono [overflow-wrap:anywhere]">{file.name}</span>
