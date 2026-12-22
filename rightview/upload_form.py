@@ -18,7 +18,21 @@ def validate_folder(folder):
         validate_name(part)
 
 
+# Blank-looking letters and symbols that are not format characters or spaces by category.
+INVISIBLE = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+INVISIBLE_DETAIL = "Folder and file names cannot contain invisible characters or special spaces."
+
+
+def _invisible(char):
+    kind = category(char)
+    return kind in ("Cf", "Zl", "Zp") or (kind == "Zs" and char != " ") or char in INVISIBLE
+
+
 def validate_name(name):
+    # Zero-width, direction and other format characters, and spaces other than the plain space,
+    # would let a name look exactly like another one ("HR\u200b" next to "HR").
+    if isinstance(name, str) and any(_invisible(char) for char in name):
+        raise HTTPException(422, INVISIBLE_DETAIL)
     if (not name or name in {".", ".."} or len(name) > 255
             or any(char in name for char in "/\\:") or ntpath.isreserved(name)
             or any(category(char) == "Cc" for char in name)):

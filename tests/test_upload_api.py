@@ -517,3 +517,34 @@ def test_file_search_orders_metadata_and_limits_results(upload_client):
     expected = ["HR/Reviews/batch-25.pdf", "HR/batch-25.pdf"] + sorted(
         f"{folder}/batch-{i:02d}.pdf" for folder in ("HR", "HR/Reviews") for i in range(1, 25))
     assert [f"{row['folder']}/{row['name']}" for row in rows] == expected
+
+
+INVISIBLE = ["\u200b", "\u200e", "\u202e", "\ufeff", "\u00a0", "\u3000", "\u2028", "\u2029", "\u2060", "\u3164"]
+INVISIBLE_DETAIL = {"detail": "Folder and file names cannot contain invisible characters or special spaces."}
+
+
+@pytest.mark.parametrize("char", INVISIBLE)
+def test_invisible_and_special_space_characters_are_refused(upload_client, char):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    file_id = add(client)["file_id"]
+    before = writes()
+    folders_before = store.created_folders()
+    for folder in (f"HR{char}", f"{char}HR", f"H{char}R", f"HR/Sub{char}", f"Team{char}Plans"):
+        response = client.post("/api/folders", json={"folder": folder, **({} if "/" in folder else {"readers": []})})
+        assert response.status_code == 422 and response.json() == INVISIBLE_DETAIL, (folder, response.text)
+        for response in (upload(client, folder), move(client, file_id, folder)):
+            assert response.status_code == 422 and response.json() == INVISIBLE_DETAIL
+    for name in (f"slip{char}.pdf", f"{char}slip.pdf"):
+        for response in (upload(client, name=name), replace(client, file_id, name=name)):
+            assert response.status_code == 422 and response.json() == INVISIBLE_DETAIL
+    assert store.created_folders() == folders_before
+    assert writes() == before
+
+
+def test_plain_spaces_and_letters_from_other_scripts_stay_allowed(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    assert client.post("/api/folders", json={"folder": "HR/Team Plans"}).status_code == 201
+    assert client.post("/api/folders", json={"folder": "HR/ಕನ್ನಡ ಫೈಲ್"}).status_code == 201
+    assert upload(client, "HR/Team Plans", name="Café plan 2027.pdf").status_code == 201
