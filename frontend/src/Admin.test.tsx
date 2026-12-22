@@ -94,6 +94,7 @@ test('admin login opens the access area', async () => {
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
   await screen.findByRole('heading', { name: 'Access map' })
+  expect(screen.getByText('Who can read each folder, from the folder rules file and folders created in Rightview. Admins never see what files say.')).toBeTruthy()
   expect(location.pathname).toBe('/admin')
   expect(screen.queryByText('Ask your documents')).toBeNull()
 })
@@ -542,6 +543,8 @@ test('the folders table and the problems list scroll in their own boxes', async 
   expect(table.querySelector('thead')!.className).toMatch(/\bsticky\b.*\btop-0\b/)
   // On a phone the table scrolls sideways in its box rather than breaking folder names letter by letter.
   expect(table.className).toContain('min-w-[560px]')
+  // Beside the file detail on a wide screen the four columns fit without that minimum (checked at 1280px in e2e).
+  expect(table.className).toContain('lg:min-w-0')
   const names = table.querySelectorAll('button[aria-label^="Folder "] span.font-mono')
   expect(names.length).toBeGreaterThan(0)
   for (const name of Array.from(names)) {

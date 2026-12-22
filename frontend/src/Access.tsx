@@ -181,7 +181,7 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
   const hasOverride = descendants.some(file => file.override !== null)
 
   const pill = 'inline-flex h-6 items-center rounded-full px-2 text-xs font-medium'
-  const cell = 'px-[14px] py-3 align-top'
+  const cell = 'px-[14px] py-3 align-top lg:px-2.5'
   return <Fragment>
     <tr className="border-t">
       <td className={cell}>
@@ -192,7 +192,7 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
         </button>
       </td>
       <td className={cell}><div className="flex flex-wrap gap-1">{node.folder?.read_grants.length ? node.folder.read_grants.map(grant => <span key={grant} className={`${pill} ${grant === 'everyone' ? 'bg-warning-soft text-warning-foreground' : 'bg-secondary text-secondary-foreground'}`}>{plain(grant)}</span>) : <span className={`${pill} bg-muted text-muted-foreground`}>Nobody</span>}{createdBy && <span className={`${pill} bg-muted text-foreground`}>Created by {createdBy}</span>}</div></td>
-      <td className={cell}>{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</td>
+      <td className={`${cell} whitespace-nowrap`}>{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</td>
       <td className={cell}>{hasOverride ? <span className={`${pill} bg-warning-soft text-warning-foreground`}>Override</span> : <span className={`${pill} bg-muted text-muted-foreground`}>None</span>}</td>
     </tr>
     {open && <>
@@ -275,7 +275,7 @@ export default function Access() {
   }
 
   return <section className="min-w-0 space-y-6">
-    <div className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-[28px] leading-9 font-semibold">Access</h1><p className="text-[15px] text-muted-foreground">Who can read each folder, from the folder rules file. Admins never see what files say.</p></div><div className="flex items-center gap-3">{status.data && <span className={`inline-flex h-6 items-center rounded-full px-3 text-xs font-medium ${status.data.problems.length ? 'bg-destructive-soft text-destructive' : 'bg-success-soft text-success'}`}>{status.data.problems.length ? `${status.data.problems.length} problems` : 'No problems'}</span>}{status.data?.rules_valid !== false && reloadControl}</div></div>
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-[28px] leading-9 font-semibold">Access</h1><p className="text-[15px] text-muted-foreground">Who can read each folder, from the folder rules file and folders created in Rightview. Admins never see what files say.</p></div><div className="flex items-center gap-3">{status.data && <span className={`inline-flex h-6 items-center rounded-full px-3 text-xs font-medium ${status.data.problems.length ? 'bg-destructive-soft text-destructive' : 'bg-success-soft text-success'}`}>{status.data.problems.length ? `${status.data.problems.length} problems` : 'No problems'}</span>}{status.data?.rules_valid !== false && reloadControl}</div></div>
     {map.data && <div className="flex flex-wrap items-center gap-6 rounded-[14px] border bg-card p-5 shadow-card"><div className="w-full max-w-[380px]"><AccessMap /></div><div><h2 className="text-xl font-semibold">Access map</h2><p className="text-muted-foreground">{map.data.folders.length} folders, {map.data.files.length} files, {map.data.files.filter(file => file.override !== null).length} file-level overrides</p></div></div>}
     {reloadError && <Alert variant="destructive"><AlertDescription>{reloadError}</AlertDescription></Alert>}
     {report && (report.ok ? <section className="space-y-2 text-sm [overflow-wrap:anywhere]">
@@ -310,7 +310,7 @@ export default function Access() {
     {map.data && status.data?.rules_valid && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
       <section aria-label="Folders" className="min-w-0 space-y-3">
         <h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Folders</h2>
-        <div className={`${scrollBox} overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full min-w-[560px] text-left text-sm"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
+        <div className={`${scrollBox} overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full min-w-[560px] text-left text-sm lg:min-w-0"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3 whitespace-nowrap lg:px-2.5">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
           <FolderBranch key={node.path} node={node} map={map.data} expanded={expanded}
             toggle={toggle} select={setSelectedId} />)}</tbody></table></div>
       </section>

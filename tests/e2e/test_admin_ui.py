@@ -57,6 +57,14 @@ def test_access_tables_scroll_in_their_own_boxes(login, width, height):
     if width < 560:
         assert box.evaluate("e => e.scrollWidth > e.clientWidth")
         assert box.evaluate("e => getComputedStyle(e).overflowX") == "auto"
+    else:
+        # All four columns fit beside the file detail, also with nested folders open.
+        folders.get_by_role("button", name="Folder HR").click()
+        folders.get_by_role("button", name="Folder Payslips").click()
+        assert box.evaluate("e => e.scrollWidth <= e.clientWidth")
+        overrides = folders.get_by_role("columnheader", name="Overrides")
+        assert overrides.evaluate("e => e.getBoundingClientRect().right") <= box.evaluate(
+            "e => e.getBoundingClientRect().right") + 0.5
     region = admin.get_by_role("region", name="Problems")
     expect(region).to_be_visible()
     problems = region.get_by_role("list")
