@@ -4,12 +4,13 @@ from pathlib import Path
 
 import anyio
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from rightview import store
 from rightview.models import FakeModel, quote_first
 from rightview.server import create_app
-from rightview.upload_form import validate_folder, validate_name
+from rightview.upload_form import validate_folder, validate_name, validate_top_name
 from test_access import SETTINGS
 from test_documents import text_pdf
 from test_my import loaded
@@ -662,3 +663,9 @@ def test_folder_list_hides_folders_known_only_from_unreadable_files(upload_clien
     assert client.post("/api/folders", json={"folder": "HR/Plans"}).status_code == 201
     store.set_override("admin", add(client, folder="HR/Plans")["file_id"], [])
     assert "HR/Plans" in listed()
+
+
+@pytest.mark.parametrize("folder", ["Pol\u0131cies", "POL\u0130CIES", "Wor\u0138"])
+def test_latin_letters_that_pass_for_english_ones_are_refused(folder):
+    with pytest.raises(HTTPException):
+        validate_top_name(folder)

@@ -56,7 +56,7 @@ def _top_name_script(char):
         return ""
     code, kind = ord(char), category(char)
     if ("A" <= char <= "Z" or "a" <= char <= "z"
-            or (0xC0 <= code <= 0x17F and char not in "\u00d7\u00f7" and kind.startswith("L"))):
+            or (0xC0 <= code <= 0x17F and char not in "\u00d7\u00f7\u0130\u0131\u0138" and kind.startswith("L"))):  # dotted I, dotless i, kra
         return "Latin"
     for script, low, high in _INDIC_BLOCKS:
         if low <= code <= high and (kind.startswith("L") or kind in ("Mn", "Mc")):
