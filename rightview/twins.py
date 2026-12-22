@@ -3,10 +3,12 @@
 Two files are versions of one document when their names match once list numbering, a "(1)" copy mark and
 words such as "corrected" are removed: 11_Hiring_Plan_Q1_2027.pdf and Hiring_Plan_Q1_2027.pdf. Dates, other
 numbers and people's names stay in. Files in different people's payslip folders are never versions of each
-other, and files in unrelated folders are only when the shared name is long enough to be telling.
+other. Under one main folder they must share a folder or sit in one below the other; across main folders the
+shared name must be long enough to be telling.
 """
 
 import re
+from difflib import SequenceMatcher
 
 from . import access
 
@@ -39,7 +41,8 @@ def is_twin(first, second):
     if len({access.personal_owner(folder + "/x") for folder in folders}) > 1:
         return False
     near = any(a == b or b.startswith(a + "/") for a, b in (folders, folders[::-1]))
-    return near or len(words) >= TELLING_WORDS
+    # Pune/Report.pdf and Nashik/Report.pdf under one main folder are two reports, not two versions.
+    return near or (folders[0].split("/")[0] != folders[1].split("/")[0] and len(words) >= TELLING_WORDS)
 
 
 def _plain(text):
@@ -79,6 +82,13 @@ def _figures(question, answer, text):
             and not re.fullmatch(r"(?:19|20)\d\d|q[1-4]", word)}
 
 
+def _swapped(answer, second_answer, own, other):
+    """The answers read alike except that one value stands where the other file's value does."""
+    first, second = (VALUE.findall(_plain(text).casefold()) for text in (answer, second_answer))
+    return any(tag == "replace" and set(first[a:b]) <= own and set(second[c:d]) <= other
+               for tag, a, b, c, d in SequenceMatcher(None, first, second, autojunk=False).get_opcodes())
+
+
 def differs(question, answer, second_answer, first, second, sent):
     """Each answer holds a value that only its own file has. Figures decide when both answers have them."""
     mine, theirs = _text(first["file_id"], sent), _text(second["file_id"], sent)
@@ -86,7 +96,7 @@ def differs(question, answer, second_answer, first, second, sent):
     other = {word.casefold() for word in _values(question, second_answer, theirs, mine)}
     figures, other_figures = _figures(question, answer, mine), _figures(question, second_answer, theirs)
     if figures and other_figures:
-        return bool(own & figures and other & other_figures)
+        return bool(own & figures and other & other_figures) or _swapped(answer, second_answer, own, other)
     return bool(own and other)
 
 

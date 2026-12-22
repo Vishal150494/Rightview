@@ -4,7 +4,7 @@ import re
 from . import access, accounts, search, store, twins
 from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError
-from .rows import applies, narrowed_to_named_row, wrong_row
+from .rows import applies, narrowed_to_named_row, prompt_hits, wrong_row
 
 
 REFUSAL = "I can't find that in documents you can access."
@@ -228,7 +228,8 @@ def answer(username, question, embedder, model, personal, named=None, *, excerpt
             on_sent(sent)
         result, outcome = _refusal(), "refused"
         if sent:
-            messages = _messages(username, user["employee_folder"], sent, question, full_name=user["full_name"])
+            messages = _messages(username, user["employee_folder"], prompt_hits(question, sent), question,
+                                 full_name=user["full_name"])
             reply = _complete(model, messages)
             if wrong_row(question, reply["answer"], sent):
                 # Ask once more with only the named row; refuse if the answer is still another row's.

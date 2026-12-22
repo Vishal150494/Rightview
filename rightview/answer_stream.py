@@ -12,7 +12,7 @@ from .answer_queue import BUSY, STOPPED, QueueBusy, QueueStopped
 from .embeddings import EmbeddingError
 from .lock import locked
 from .models import MODEL_FAILURE, ModelError
-from .rows import applies, narrowed_to_named_row, wrong_row
+from .rows import applies, narrowed_to_named_row, prompt_hits, wrong_row
 from .streaming import AnswerDecoder
 
 
@@ -81,7 +81,7 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             decoder = AnswerDecoder()
             buffer = []
             last_release = None
-            messages = answers._messages(username, user["employee_folder"], sent, question,
+            messages = answers._messages(username, user["employee_folder"], prompt_hits(question, sent), question,
                                          full_name=user["full_name"])
             # An answer that may need the row check is shown only once it has passed.
             held = applies(question, sent)

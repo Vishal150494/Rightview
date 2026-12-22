@@ -84,3 +84,15 @@ def narrowed_to_named_row(question, hits):
         drop = {line for _, rows in _tables(hit["text"]) if row in rows for line in rows if line != row}
         narrowed.append({**hit, "text": "\n".join(l for l in hit["text"].splitlines() if l not in drop)})
     return narrowed
+
+
+def prompt_hits(question, hits):
+    """When two files each hold a table with the named row, send only that row from each (D89)."""
+    if applies(question, hits):
+        return hits  # one table: wrong_row checks the reply
+    narrowed = {}
+    for file_id in {hit["file_id"] for hit in hits}:
+        own = [hit for hit in hits if hit["file_id"] == file_id]
+        if applies(question, own):
+            narrowed.update((id(old), new) for old, new in zip(own, narrowed_to_named_row(question, own)))
+    return [narrowed.get(id(hit), hit) for hit in hits]

@@ -93,6 +93,8 @@ def test_document_key(first, second, same):
     ("Slip_Dec_2026_Final_Pay.pdf", "HR/Payslips/Rohan", "HR/Payslips/Ananya", False),
     ("Budget.pdf", "Projects/Alpha", "Projects/Beta", False),
     ("Budget.pdf", "Projects", "Projects/Beta", True),
+    ("Performance_Review_FY_2026.pdf", "HR/Reviews/Rohan", "HR/Reviews/Ananya", False),
+    ("Monthly_Safety_Report_Oct_2026.pdf", "Policies/Pune", "Policies/Nashik", False),
     ("Hiring_Plan_Q1_2027.pdf", "HR", "Testing", True),
 ])
 def test_same_name_in_two_folders(loaded, name, first, second, same):  # noqa: F811
@@ -182,3 +184,25 @@ def test_deleting_folders(loaded, tmp_path):  # noqa: F811
     rows = store.read_audit(action="folder")[0]
     assert [row["folder"] for row in rows if row["details"] == {"deleted": True}] == [
         "Projects", "Projects", "Projects/Alpha"]
+
+
+@pytest.mark.parametrize("answer, second, expected", [
+    ("Neha, extension 120", "Karan, extension 120", True),
+    ("The contact is Neha Joshi on 120.", "The contact is Karan Rao on 120.", True),
+    ("It starts on 5 March 2027", "It starts on 5 April 2027", True),
+    ("A 12 month bond ends in 2027", "A 12 month bond ends in 2029", True),
+    ("Rs. 5,000 in Pune", "Rs. 5,000 from April", False),
+])
+def test_a_shared_figure_does_not_hide_a_different_value(answer, second, expected):
+    sent = [{"file_id": 1, "folder": "HR", "name": "Plan.pdf", "text": answer},
+            {"file_id": 2, "folder": "HR", "name": "Plan_v2.pdf", "text": second}]
+    assert twins.differs("What does the plan say?", answer, second, *sent, sent) is expected
+
+
+def test_two_tables_send_only_the_named_rows():
+    row = "Name Role Extension\nVikram Shah Finance {}\nMeera Iyer HR {}\nRohan Mehta Planner {}"
+    sent = [{"file_id": 1, "folder": "HR", "name": "Phones.pdf", "text": row.format(511, 512, 513)},
+            {"file_id": 2, "folder": "HR", "name": "Phones_v2.pdf", "text": row.format(611, 612, 613)}]
+    text = " ".join(hit["text"] for hit in answers.prompt_hits("What is Vikram Shah's extension?", sent))
+    assert "511" in text and "611" in text and not any(n in text for n in ("512", "513", "612", "613"))
+    assert answers.prompt_hits("Who is in HR?", sent) == sent
