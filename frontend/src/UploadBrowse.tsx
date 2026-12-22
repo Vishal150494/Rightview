@@ -96,7 +96,7 @@ function FolderTree({ folders, files, selected, select, picked, pickFile }: {
   if (shown !== selected) {
     // A folder picked elsewhere (cards, breadcrumb) opens its ancestors so it stays visible here.
     setShown(selected)
-    setFocused(selected)
+    setFocused(picked === null ? selected : 'file:' + picked)
     setExpanded(current => new Set([...current, ...ancestors(selected)]))
   }
   const items = useRef(new Map<string, HTMLLIElement>())
@@ -304,7 +304,7 @@ function FileList({ files, view, open, search = false, picked = null }: { files:
   useEffect(() => { if (picked !== null) pickedRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [picked, files.length])
   const mark = (file: Entry) => file.file_id === picked
     ? { ref: (element: HTMLElement | null) => { if (element) pickedRow.current = element }, 'aria-current': true as const } : {}
-  const tint = (file: Entry) => file.status === 'unreadable' ? ' bg-destructive-soft' : file.file_id === picked ? ' bg-secondary' : ''
+  const tint = (file: Entry) => file.status === 'unreadable' ? ' bg-destructive-soft' : file.file_id === picked ? ' bg-secondary scroll-mb-24 md:scroll-mb-0' : ''
   const [mobile, setMobile] = useState(() => window.innerWidth < 768)
   useEffect(() => {
     const resize = () => setMobile(window.innerWidth < 768)
@@ -367,6 +367,7 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
 }) {
   const files = allFiles.filter(file => file.folder === folder.folder)
   const [picked, setPicked] = useState<number | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const cache = useQueryClient()
   const username = cache.getQueryData<Identity>(sessionKey)?.username
   const [searchText, setSearchText] = useState('')
@@ -494,7 +495,7 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
         <section className={card + ' space-y-4 p-4'}>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 [overflow-wrap:anywhere]">
-              <h2 className="text-xl font-semibold">Files in <span className="font-mono">{folder.folder}</span></h2>
+              <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">Files in <span className="font-mono">{folder.folder}</span></h2>
               <p className="text-sm text-subtle-foreground">Readable by {readers}</p>
             </div>
             <div className="flex flex-wrap items-start gap-2">
@@ -505,6 +506,7 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
                   const parent = folder.folder.slice(0, Math.max(0, folder.folder.lastIndexOf('/')))
                   selectFolder(folders.find(item => item.folder === parent)?.folder ?? folders.find(item => item.folder !== folder.folder)?.folder ?? '')
                   await cache.invalidateQueries({ queryKey: ['upload', 'folders'] })
+                  window.setTimeout(() => heading.current?.focus())
                 }} />}
             </div>
           </div>

@@ -154,7 +154,7 @@ export function DeleteFolder({ folder, empty, onDeleted }: { folder: string, emp
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Popup className={dialogPopup}>
           <Dialog.Title className="font-semibold">Delete <span className="font-mono">{folder}</span>?</Dialog.Title>
-          <p>The folder is empty, so no files are lost.</p>
+          <p>Only an empty folder can be deleted, so no files are lost.</p>
           {error && <p role="alert" className="text-destructive">{error}</p>}
           <div className="flex flex-wrap gap-2"><Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close><Button disabled={busy} onClick={() => void remove()}>Confirm delete</Button></div>
         </Dialog.Popup>

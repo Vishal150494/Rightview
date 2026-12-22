@@ -79,15 +79,67 @@ def test_a_version_the_asker_cannot_read_is_never_used(loaded, monkeypatch):  # 
     ("13_Salary_Slip_Nov2026_Rohan_Mehta.pdf", "14_Salary_Slip_Nov2026_Ananya_Rao.pdf", False),
     ("Hiring_Plan_Q1_2027.pdf", "Hiring_Plan_Q2_2027.pdf", False),
     ("Leave_Policy_2026.pdf", "Leave_Policy_2027.pdf", False),
+    ("01-10-2026_Minutes.pdf", "15-10-2026_Minutes.pdf", False),
+    ("10_Salary_Slip_Rohan.pdf", "11_Salary_Slip_Rohan.pdf", False),
+    ("Payslip_2026_1.pdf", "Payslip_2026_2.pdf", False),
+    ("Old_Pension_Scheme.pdf", "New_Pension_Scheme.pdf", False),
 ])
 def test_document_key(first, second, same):
-    assert twins.is_twin({"file_id": 1, "name": first}, {"file_id": 2, "name": second}) is same
+    assert twins.is_twin({"file_id": 1, "folder": "HR", "name": first},
+                         {"file_id": 2, "folder": "HR", "name": second}) is same
+
+
+@pytest.mark.parametrize("name, first, second, same", [
+    ("Slip_Dec_2026_Final_Pay.pdf", "HR/Payslips/Rohan", "HR/Payslips/Ananya", False),
+    ("Budget.pdf", "Projects/Alpha", "Projects/Beta", False),
+    ("Budget.pdf", "Projects", "Projects/Beta", True),
+    ("Hiring_Plan_Q1_2027.pdf", "HR", "Testing", True),
+])
+def test_same_name_in_two_folders(loaded, name, first, second, same):  # noqa: F811
+    assert twins.is_twin({"file_id": 1, "folder": first, "name": name},
+                         {"file_id": 2, "folder": second, "name": name}) is same
+
+
+@pytest.mark.parametrize("answer, second, expected", [
+    ("Rs. 5,000 in Pune", "Rs. 5,000 from April 2027", False),
+    ("Rs. 5,000 in Pune", "Rs. 6,000 from April 2027", True),
+    ("Pune", "April", True),
+])
+def test_extra_words_are_not_a_disagreement(answer, second, expected):
+    sent = [{"file_id": 1, "folder": "HR", "name": "Plan.pdf", "text": "Allowance Rs. 5,000 in Pune"},
+            {"file_id": 2, "folder": "HR", "name": "Plan_v2.pdf",
+             "text": "Allowance Rs. " + second.split("Rs. ")[-1] + " from April 2027"}]
+    assert twins.differs("What is the allowance?", answer, second, *sent, sent) is expected
+
+
+def test_second_version_gets_the_row_check():
+    row = "Name Role Extension\nVikram Shah Finance {}\nMeera Iyer HR {}\nRohan Mehta Planner {}"
+    sent = [{"file_id": 1, "folder": "HR", "name": "Phones.pdf", "text": row.format(511, 512, 513)},
+            {"file_id": 2, "folder": "HR", "name": "Phones_v2.pdf", "text": row.format(611, 612, 613)}]
+    question, first = "What is Vikram Shah's extension?", {"answer": "511", "sources": [1]}
+    other = answers._version_check(question, first, sent)
+    assert "611" in other[0]["text"] and "612" not in other[0]["text"]
+    assert answers._with_version(question, first, {"answer": "612", "sources": [1]}, sent) is first
+    assert "611" in answers._with_version(question, first, {"answer": "611", "sources": [1]}, sent)["answer"]
+
+
+def test_access_lost_before_the_second_call_sends_nothing_more(plans, monkeypatch):
+    model = stubborn()
+    monkeypatch.setattr(answers, "_recheck", lambda *args: None)
+    result = answers.answer("meera", QUESTION, plans, model, False, excerpts=50)
+    assert len(model.calls) == 1 and result["refused"]
+
+
+def test_page_with_a_single_digit_value_stays_cited():
+    sent = [{"file_id": 1, "text": "Casual leave entitlement days carry forward rules for staff"},
+            {"file_id": 1, "text": "Casual leave entitlement is 8 days"}]
+    assert 2 in answers._checked_citations("Casual leave entitlement is 8 days", sent, {1, 2})
 
 
 def test_no_two_demo_files_are_versions_of_each_other():
     demo = Path(__file__).resolve().parents[1] / "demo"
     keys = [twins.document_key(path.name) for path in demo.rglob("*.pdf")]
-    assert len(keys) == 17 == len(set(keys))
+    assert len(keys) == 17 == len({words for _, words in keys})
 
 
 def test_same_value_in_both_versions_asks_once():

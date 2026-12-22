@@ -680,7 +680,8 @@ def _upload_folder(username, folder, files, created_at):
     return UploadFolder(folder, audience.everyone, audience.readers, access.personal_owner(folder + "/x"),
                         len(direct), len(readable), last_added_at, created_at is not None,
                         access.created_by(folder) == username,
-                        created_at is not None and ("/" in folder or access.created_by(folder) == username))
+                        created_at is not None and (access.created_by(folder) == username or
+                                                       "/" in folder and folder not in access.rule_folders()))
 
 
 def _check_people(names, allowed, label):
@@ -1095,7 +1096,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             creator = access.created_by(folder)
             allowed = ("Admin" in user.roles or user.username == creator) if creator is not None \
                 else access.may_add(user.username, folder)
-            if not allowed or folder not in store.created_folders():
+            claimed = creator is None and folder in access.rule_folders()  # folder_rules.yaml owns it now
+            if not allowed or claimed or folder not in store.created_folders():
                 raise HTTPException(404, "Folder not found")
             store.delete_folder(user.username, folder)
             if creator is not None:

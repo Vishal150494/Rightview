@@ -4,7 +4,7 @@ import re
 from . import access, accounts, search, store, twins
 from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError
-from .rows import narrowed_to_named_row, wrong_row
+from .rows import applies, narrowed_to_named_row, wrong_row
 
 
 REFUSAL = "I can't find that in documents you can access."
@@ -137,8 +137,12 @@ def _checked_citations(text, sent, cited):
 
     kept = cited & strong.keys()
     # A page adds nothing when a better page of the same file already covers all it shares with the answer.
+    def figures(part):  # single digits and codes such as A7 count here
+        return set(re.findall(r"\w*\d\w*", part.lower().replace(",", "")))
+
     def shared(n):
-        return words & _content_words(sent[n - 1]["text"]), shared_numbers[n]
+        excerpt = sent[n - 1]["text"]
+        return words & _content_words(excerpt), figures(text) & figures(excerpt)
     for n in sorted(kept, key=lambda n: (strong[n], -n)):
         if any(m != n and sent[m - 1]["file_id"] == sent[n - 1]["file_id"]
                and all(a <= b for a, b in zip(shared(n), shared(m))) for m in kept):
@@ -175,15 +179,22 @@ def _finish(reply, sent, current):
 
 def _version_check(question, reply, sent):
     """The excerpts of the other version of the cited document, when the answer needs that check (D89)."""
+    if _finish_text(reply["answer"]) is None or not any(
+            type(n) is int and 1 <= n <= len(sent) for n in reply["sources"]):
+        return None  # _finish refuses it
     found = twins.other_version(question, reply["answer"], sent)
-    return None if found is None else [hit for hit in sent if hit["file_id"] == found[1]["file_id"]]
+    if found is None:
+        return None
+    other = [hit for hit in sent if hit["file_id"] == found[1]["file_id"]]
+    return narrowed_to_named_row(question, other) if applies(question, other) else other
 
 
 def _with_version(question, reply, second, sent):
     """Give both values when the two versions disagree; otherwise keep the first answer."""
     first_hit, second_hit = twins.other_version(question, reply["answer"], sent)
-    if (_finish_text(second["answer"]) is None
-            or not twins.differs(question, second["answer"], first_hit, second_hit, sent)):
+    others = [hit for hit in sent if hit["file_id"] == second_hit["file_id"]]
+    if (_finish_text(second["answer"]) is None or wrong_row(question, second["answer"], others)
+            or not twins.differs(question, reply["answer"], second["answer"], first_hit, second_hit, sent)):
         return reply
     sources = []
     for hit, text in ((first_hit, reply["answer"]), (second_hit, second["answer"])):
@@ -227,6 +238,10 @@ def answer(username, question, embedder, model, personal, named=None, *, excerpt
                 if wrong_row(question, reply["answer"], sent):
                     reply = {"answer": REFUSAL, "sources": []}
             other = _version_check(question, reply, sent)
+            if other:
+                with shared_lock:
+                    if _recheck(username, question, personal, named, sent, catalog) is None:
+                        other = None  # access changed: nothing more goes to the model
             if other:
                 second = _complete(model, _messages(username, user["employee_folder"], other, question,
                                                     full_name=user["full_name"]))

@@ -44,6 +44,14 @@ def _line_end(tokens, end, reach):
     return end
 
 
+def _line_start(tokens, start, reach):
+    """Move an overlap back to the start of its line, up to `reach` words."""
+    for position in range(start, max(start - reach, 1) - 1, -1):
+        if "\n" in tokens[position - 1]:
+            return position
+    return start
+
+
 def chunk_pages(pages, words=200, overlap=30) -> list[Chunk]:
     if not 0 <= overlap < words:
         raise ValueError("Overlap must be nonnegative and smaller than the window")
@@ -56,5 +64,5 @@ def chunk_pages(pages, words=200, overlap=30) -> list[Chunk]:
             chunks.append(Chunk(page, number, "".join(tokens[start:end]).rstrip()))
             if end >= len(tokens):
                 break
-            start, number = end - overlap, number + 1
+            start, number = _line_start(tokens, end - overlap, words // 8), number + 1
     return chunks
