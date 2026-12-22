@@ -116,7 +116,7 @@ def test_replace_and_move(root, monkeypatch):
     record.assert_called_once_with(["HR / New Policy\nnewcanary"])
     table = lancedb.connect(root / "index").open_table("chunks")
     assert table.search().select(["text", "label_hash"]).to_list() == [
-        {"text": "newcanary", "label_hash": sha256(b"2\nHR / New Policy").hexdigest()},
+        {"text": "newcanary", "label_hash": sha256(b"3\nHR / New Policy").hexdigest()},
     ]
     assert "label" not in table.schema.names
     assert [row["action"] for row in audit_rows(root)] == ["add", "replace", "move"]

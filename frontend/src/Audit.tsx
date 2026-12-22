@@ -46,6 +46,7 @@ function details(entry: Entry) {
   if (entry.action === 'audit_clear') return `deleted ${d.deleted} entries up to #${d.up_to_id}`
   if (entry.action === 'export') return `${d.start} to ${d.end}, ${d.rows} rows`
   if (['user_add', 'user_remove', 'password_reset', 'password_change'].includes(entry.action)) return String(d.username)
+  if (entry.action === 'folder' && d.deleted) return 'folder deleted'
   if (entry.action === 'folder' && 'readers' in d) return `${'before' in d ? 'access changed' : 'created'}: read ${d.everyone ? 'Everyone' : list(d.readers)}; add ${list(d.adders)}`
   if ((entry.action === 'remove' || entry.action === 'delete') && 'override' in d) return `override was ${list(d.override)}`
   return JSON.stringify(d)

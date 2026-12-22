@@ -2024,6 +2024,10 @@
       },
       "UploadFolder": {
         "properties": {
+          "can_delete": {
+            "title": "Can Delete",
+            "type": "boolean"
+          },
           "can_edit_access": {
             "title": "Can Edit Access",
             "type": "boolean"
@@ -2087,7 +2091,8 @@
           "total_files",
           "last_added_at",
           "created",
-          "can_edit_access"
+          "can_edit_access",
+          "can_delete"
         ],
         "title": "UploadFolder",
         "type": "object"
@@ -3274,6 +3279,57 @@
       }
     },
     "/api/folders/{folder}": {
+      "delete": {
+        "operationId": "delete_folder_api_folders__folder__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Delete Folder Api Folders  Folder  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Folder"
+      },
       "patch": {
         "operationId": "edit_folder_access_api_folders__folder__patch",
         "parameters": [

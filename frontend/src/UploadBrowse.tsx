@@ -12,7 +12,7 @@ import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 import type { components } from './api/schema'
 import { Button } from './components/ui/button'
-import { EditFolderAccess, FolderPeoplePicker } from './FolderAccess'
+import { DeleteFolder, EditFolderAccess, FolderPeoplePicker } from './FolderAccess'
 import { dialogPopup, usePeople, type FolderPeople } from './folderPeople'
 import amberFolder from './assets/illustrations/folder-3d-amber.svg?no-inline'
 import navyFolder from './assets/illustrations/folder-3d-navy.svg?no-inline'
@@ -52,8 +52,13 @@ function MenuPanel({ children }: { children: ReactNode }) {
   </Menu.Portal>
 }
 
-function FolderTree({ folders, selected, select }: {
-  folders: UploadFolder[], selected: string, select: (folder: string) => void,
+// The tree lists this many files per folder; the file list on the right shows the rest.
+const treeFiles = 25
+type TreeRow = { id: string, folder: string, file?: Entry, more?: number }
+
+function FolderTree({ folders, files, selected, select, picked, pickFile }: {
+  folders: UploadFolder[], files: Entry[], selected: string, select: (folder: string) => void,
+  picked: number | null, pickFile: (file: Entry) => void,
 }) {
   const paths = new Set(folders.map(folder => folder.folder))
   const parentOf = (path: string) => {
@@ -73,6 +78,18 @@ function FolderTree({ folders, selected, select }: {
     siblings.push(folder)
     children.set(parent, siblings)
   }
+  const filesIn = new Map<string, Entry[]>()
+  for (const file of [...files].sort((a, b) => a.name.localeCompare(b.name))) {
+    filesIn.set(file.folder, [...filesIn.get(file.folder) ?? [], file])
+  }
+  // Subfolders first, then the files directly in the folder, so the count beside it always adds up.
+  function rowsIn(parent: string): TreeRow[] {
+    const direct = parent ? filesIn.get(parent) ?? [] : []
+    const rows: TreeRow[] = (children.get(parent) ?? []).map(folder => ({ id: folder.folder, folder: folder.folder }))
+    for (const file of direct.slice(0, treeFiles)) rows.push({ id: 'file:' + file.file_id, folder: parent, file })
+    if (direct.length > treeFiles) rows.push({ id: 'more:' + parent, folder: parent, more: direct.length - treeFiles })
+    return rows
+  }
   const [expanded, setExpanded] = useState(() => new Set(ancestors(selected)))
   const [focused, setFocused] = useState(selected)
   const [shown, setShown] = useState(selected)
@@ -83,15 +100,15 @@ function FolderTree({ folders, selected, select }: {
     setExpanded(current => new Set([...current, ...ancestors(selected)]))
   }
   const items = useRef(new Map<string, HTMLLIElement>())
-  const visible: UploadFolder[] = []
+  const visible: TreeRow[] = []
   const walk = (parent: string) => {
-    for (const folder of children.get(parent) ?? []) {
-      visible.push(folder)
-      if (expanded.has(folder.folder)) walk(folder.folder)
+    for (const row of rowsIn(parent)) {
+      visible.push(row)
+      if (row.id === row.folder && expanded.has(row.id)) walk(row.id)
     }
   }
   walk('')
-  const tabStop = [focused, selected].find(path => visible.some(folder => folder.folder === path)) ?? visible[0]?.folder
+  const tabStop = [focused, selected].find(id => visible.some(row => row.id === id)) ?? visible[0]?.id
 
   function toggle(path: string, open = !expanded.has(path)) {
     setExpanded(current => {
@@ -105,47 +122,55 @@ function FolderTree({ folders, selected, select }: {
     setFocused(path)
     items.current.get(path)?.focus()
   }
-  function keyDown(event: KeyboardEvent<HTMLLIElement>, path: string) {
+  function activate(row: TreeRow) {
+    if (row.file) pickFile(row.file)
+    else select(row.folder)
+  }
+  function keyDown(event: KeyboardEvent<HTMLLIElement>, row: TreeRow) {
     if (event.target !== event.currentTarget) return
-    const index = visible.findIndex(folder => folder.folder === path)
-    const kids = children.get(path)
-    const open = expanded.has(path)
-    if (event.key === 'ArrowDown') { if (index < visible.length - 1) focus(visible[index + 1].folder) }
-    else if (event.key === 'ArrowUp') { if (index > 0) focus(visible[index - 1].folder) }
-    else if (event.key === 'ArrowRight') { if (kids) { if (open) focus(kids[0].folder); else toggle(path, true) } }
-    else if (event.key === 'ArrowLeft') { if (kids && open) toggle(path, false); else if (parentOf(path)) focus(parentOf(path)) }
-    else if (event.key === 'Home') focus(visible[0].folder)
-    else if (event.key === 'End') focus(visible[visible.length - 1].folder)
-    else if (event.key === 'Enter' || event.key === ' ') select(path)
+    const index = visible.findIndex(item => item.id === row.id)
+    const isFolder = row.id === row.folder
+    const kids = isFolder ? rowsIn(row.id) : []
+    const open = isFolder && expanded.has(row.id)
+    const parent = isFolder ? parentOf(row.id) : row.folder
+    if (event.key === 'ArrowDown') { if (index < visible.length - 1) focus(visible[index + 1].id) }
+    else if (event.key === 'ArrowUp') { if (index > 0) focus(visible[index - 1].id) }
+    else if (event.key === 'ArrowRight') { if (kids.length) { if (open) focus(kids[0].id); else toggle(row.id, true) } }
+    else if (event.key === 'ArrowLeft') { if (kids.length && open) toggle(row.id, false); else if (parent) focus(parent) }
+    else if (event.key === 'Home') focus(visible[0].id)
+    else if (event.key === 'End') focus(visible[visible.length - 1].id)
+    else if (event.key === 'Enter' || event.key === ' ') activate(row)
     else return
     event.preventDefault()
   }
 
-  function branch(parent: string, level: number) {
-    return (children.get(parent) ?? []).map(folder => {
-      const current = folder.folder === selected
-      const kids = children.has(folder.folder)
-      const open = expanded.has(folder.folder)
-      const Icon = current ? FolderOpen : Folder
-      const label = parent ? folder.folder.slice(parent.length + 1) : folder.folder
-      return <li key={folder.folder} role="treeitem" aria-level={level} aria-selected={current} aria-expanded={kids ? open : undefined}
-        aria-label={folder.folder} tabIndex={folder.folder === tabStop ? 0 : -1}
-        ref={element => { if (element) items.current.set(folder.folder, element); else items.current.delete(folder.folder) }}
-        onKeyDown={event => keyDown(event, folder.folder)}
-        onFocus={event => { if (event.target === event.currentTarget) setFocused(folder.folder) }}
+  function branch(parent: string, level: number): ReactNode {
+    return rowsIn(parent).map(row => {
+      const folder = row.id === row.folder ? folders.find(item => item.folder === row.id) : undefined
+      const current = folder ? row.id === selected : !!row.file && row.file.file_id === picked
+      const kids = !!folder && rowsIn(row.id).length > 0
+      const open = expanded.has(row.id)
+      const Icon = folder ? current ? FolderOpen : Folder : FileText
+      const label = folder ? parent ? row.id.slice(parent.length + 1) : row.id
+        : row.file ? row.file.name : row.more + ' more ' + (row.more === 1 ? 'file' : 'files') + ', show all'
+      return <li key={row.id} role="treeitem" aria-level={level} aria-selected={current} aria-expanded={kids ? open : undefined}
+        aria-label={folder ? row.id : label} tabIndex={row.id === tabStop ? 0 : -1}
+        ref={element => { if (element) items.current.set(row.id, element); else items.current.delete(row.id) }}
+        onKeyDown={event => keyDown(event, row)}
+        onFocus={event => { if (event.target === event.currentTarget) setFocused(row.id) }}
         className="rounded-lg outline-none [&:focus-visible>div]:outline-2 [&:focus-visible>div]:-outline-offset-2 [&:focus-visible>div]:outline-ring">
         <div className={'flex min-h-11 cursor-default items-center gap-1 rounded-lg pr-2 text-sm hover:bg-muted' + (current ? ' bg-secondary text-secondary-foreground' : '')}
-          onClick={() => { setFocused(folder.folder); select(folder.folder) }}>
-          {kids ? <button type="button" tabIndex={-1} aria-expanded={open} aria-label={(open ? 'Collapse ' : 'Expand ') + folder.folder}
+          onClick={() => { setFocused(row.id); activate(row) }}>
+          {kids ? <button type="button" tabIndex={-1} aria-expanded={open} aria-label={(open ? 'Collapse ' : 'Expand ') + row.id}
             className={'grid size-11 shrink-0 place-items-center rounded-lg hover:bg-muted ' + focusRing}
-            onClick={event => { event.stopPropagation(); toggle(folder.folder) }}>
+            onClick={event => { event.stopPropagation(); toggle(row.id) }}>
             <ChevronRight aria-hidden="true" className={'size-4 motion-safe:transition-transform' + (open ? ' rotate-90' : '')} />
-          </button> : <span aria-hidden="true" className="size-11 shrink-0" />}
-          <Icon className="size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 font-mono [overflow-wrap:anywhere]">{label}</span>
-          <span className={pill + ' shrink-0 bg-muted text-muted-foreground'}>{folder.total_files}</span>
+          </button> : <span aria-hidden="true" className={(folder ? 'size-11' : 'size-3') + ' shrink-0'} />}
+          <Icon className={'size-4 shrink-0' + (folder ? '' : ' text-subtle-foreground')} aria-hidden="true" />
+          <span className={'min-w-0 flex-1 [overflow-wrap:anywhere]' + (folder ? ' font-mono' : ' py-1 text-xs')}>{label}</span>
+          {folder && <span className={pill + ' shrink-0 bg-muted text-muted-foreground'} title={folder.total_files + (folder.total_files === 1 ? ' file' : ' files') + ', subfolders included'}>{folder.total_files}</span>}
         </div>
-        {kids && open && <ul role="group" className="pl-4">{branch(folder.folder, level + 1)}</ul>}
+        {kids && open && <ul role="group" className="pl-4">{branch(row.id, level + 1)}</ul>}
       </li>
     })
   }
@@ -274,7 +299,12 @@ function FileActions({ file, open }: { file: Entry, open: OpenAction }) {
   </Menu.Root>
 }
 
-function FileList({ files, view, open, search = false }: { files: Entry[], view: View, open: OpenAction, search?: boolean }) {
+function FileList({ files, view, open, search = false, picked = null }: { files: Entry[], view: View, open: OpenAction, search?: boolean, picked?: number | null }) {
+  const pickedRow = useRef<HTMLElement | null>(null)
+  useEffect(() => { if (picked !== null) pickedRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [picked, files.length])
+  const mark = (file: Entry) => file.file_id === picked
+    ? { ref: (element: HTMLElement | null) => { if (element) pickedRow.current = element }, 'aria-current': true as const } : {}
+  const tint = (file: Entry) => file.status === 'unreadable' ? ' bg-destructive-soft' : file.file_id === picked ? ' bg-secondary' : ''
   const [mobile, setMobile] = useState(() => window.innerWidth < 768)
   useEffect(() => {
     const resize = () => setMobile(window.innerWidth < 768)
@@ -282,7 +312,7 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
     return () => window.removeEventListener('resize', resize)
   }, [])
   if (view === 'grid') return <div className={fileBox + ' p-1'}><ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
-    {files.map(file => <li key={file.file_id} className={card + ' flex flex-col gap-2 p-3' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
+    {files.map(file => <li key={file.file_id} {...mark(file)} className={card + ' flex flex-col gap-2 p-3' + tint(file)}>
       <div className="grid h-[92px] place-items-center rounded-lg bg-muted"><FileText aria-hidden="true" className="size-10 text-primary" /></div>
       <FileName file={file} />
       <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>
@@ -294,7 +324,7 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
   </ul></div>
 
   if (mobile) return <div className={fileBox}><ul className="min-w-0">
-    {files.map(file => <li key={file.file_id} className={'flex min-w-0 items-start gap-2 border-b py-3 last:border-b-0' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
+    {files.map(file => <li key={file.file_id} {...mark(file)} className={'flex min-w-0 items-start gap-2 border-b py-3 last:border-b-0' + tint(file)}>
       <div className="min-w-0 flex-1 space-y-1">
         <FileName file={file} />
         {search && <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>}
@@ -318,7 +348,7 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
         </tr>
       </thead>
       <tbody>
-        {files.map(file => <tr key={file.file_id} className={'border-b last:border-b-0' + (file.status === 'unreadable' ? ' bg-destructive-soft' : '')}>
+        {files.map(file => <tr key={file.file_id} {...mark(file)} className={'border-b last:border-b-0' + tint(file)}>
           <td className="p-2"><div className="flex items-start gap-2"><FileText aria-hidden="true" className="size-5 shrink-0 text-primary" /><div><FileName file={file} />{search && <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>}</div></div></td>
           <td className="whitespace-nowrap p-2 text-right">{sizeLabel(file.size_bytes)}</td>
           <td className="whitespace-nowrap p-2">{file.added_at ? fullDate.format(new Date(file.added_at)) : '—'}</td>
@@ -331,10 +361,12 @@ function FileList({ files, view, open, search = false }: { files: Entry[], view:
   </div>
 }
 
-export function UploadBrowse({ folders, folder, files, loading, readers, selectFolder, view, setView, openAction, openUpload }: {
-  folders: UploadFolder[], folder: UploadFolder, files: Entry[], loading: boolean, readers: string,
+export function UploadBrowse({ folders, folder, allFiles, loading, readers, selectFolder, view, setView, openAction, openUpload }: {
+  folders: UploadFolder[], folder: UploadFolder, allFiles: Entry[], loading: boolean, readers: string,
   selectFolder: (folder: string) => void, view: View, setView: (view: View) => void, openAction: OpenAction, openUpload: () => void,
 }) {
+  const files = allFiles.filter(file => file.folder === folder.folder)
+  const [picked, setPicked] = useState<number | null>(null)
   const cache = useQueryClient()
   const username = cache.getQueryData<Identity>(sessionKey)?.username
   const [searchText, setSearchText] = useState('')
@@ -397,7 +429,9 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
-  const tree = <FolderTree folders={[...folders].sort((a, b) => a.folder.localeCompare(b.folder))} selected={folder.folder} select={selectFolder} />
+  const tree = <FolderTree folders={[...folders].sort((a, b) => a.folder.localeCompare(b.folder))} files={allFiles}
+    selected={folder.folder} select={name => { setPicked(null); selectFolder(name) }}
+    picked={picked} pickFile={file => { selectFolder(file.folder); setPicked(file.file_id) }} />
   function openNewFolder() {
     setParent(folder.folder); setFolderName(''); setFolderError(''); setNewFolder(true)
     setPeople({ readers: [], everyone: false, adders: [] })
@@ -463,10 +497,19 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
               <h2 className="text-xl font-semibold">Files in <span className="font-mono">{folder.folder}</span></h2>
               <p className="text-sm text-subtle-foreground">Readable by {readers}</p>
             </div>
-            {folder.can_edit_access && <Button variant="outline" onClick={() => setEditAccess(true)}><Users aria-hidden="true" /> Edit access</Button>}
+            <div className="flex flex-wrap items-start gap-2">
+              {folder.can_edit_access && <Button variant="outline" onClick={() => setEditAccess(true)}><Users aria-hidden="true" /> Edit access</Button>}
+              {folder.can_delete && <DeleteFolder folder={folder.folder}
+                empty={!folder.total_files && !folders.some(item => item.folder.startsWith(folder.folder + '/'))}
+                onDeleted={async () => {
+                  const parent = folder.folder.slice(0, Math.max(0, folder.folder.lastIndexOf('/')))
+                  selectFolder(folders.find(item => item.folder === parent)?.folder ?? folders.find(item => item.folder !== folder.folder)?.folder ?? '')
+                  await cache.invalidateQueries({ queryKey: ['upload', 'folders'] })
+                }} />}
+            </div>
           </div>
           {loading ? <p role="status" className="text-sm text-subtle-foreground">Loading…</p>
-            : files.length ? <FileList files={files} view={view} open={openAction} />
+            : files.length ? <FileList files={files} view={view} open={openAction} picked={picked} />
             : folder.total_files > 0 ? <div className="space-y-3 py-2 [overflow-wrap:anywhere]">
               <p>No files directly in <span className="font-mono">{folder.folder}</span>. {folder.total_files} {folder.total_files === 1 ? 'file' : 'files'} in its subfolders.</p>
               <div className="flex flex-wrap gap-2">{folders.filter(child => child.folder.startsWith(folder.folder + '/') && !child.folder.slice(folder.folder.length + 1).includes('/') && child.total_files > 0)

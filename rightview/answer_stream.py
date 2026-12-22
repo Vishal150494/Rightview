@@ -111,6 +111,13 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
                     full_name=user["full_name"]), current_time() + GENERATION_TIMEOUT)
                 if wrong_row(question, reply["answer"], sent):
                     reply = {"answer": answers.REFUSAL, "sources": []}
+            other = answers._version_check(question, reply, sent) if reply is not None else None
+            if other and await to_thread.run_sync(check_access) is not None:
+                # The final event replaces the streamed text when the two versions disagree (D89).
+                second = await _quiet_reply(model, answers._messages(
+                    username, user["employee_folder"], other, question,
+                    full_name=user["full_name"]), current_time() + GENERATION_TIMEOUT)
+                reply = answers._with_version(question, reply, second, sent)
         result = await to_thread.run_sync(_finalize, queue, row_id, sent, counts, reply, recheck)
     except QueueStopped:
         return

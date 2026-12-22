@@ -5,7 +5,7 @@ import { api, ApiError } from './api/client'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
 import { Folder, RotateCw } from 'lucide-react'
-import { EditFolderAccess } from './FolderAccess'
+import { DeleteFolder, EditFolderAccess } from './FolderAccess'
 import { AccessMap } from './AccessMap'
 
 type AccessMap = components['schemas']['AccessMap']
@@ -199,7 +199,9 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
       {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) && <tr className="border-t"><td colSpan={4} className={`${cell} text-xs text-muted-foreground`}>Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.
         {createdBy && <> Created in the app by {createdBy}. <Button variant="outline" className="ml-1" onClick={() => setEditing(true)}>Edit access</Button>
           <EditFolderAccess folder={node.path} open={editing} onOpenChange={setEditing}
-            onSaved={() => Promise.all([cache.invalidateQueries({ queryKey: ['admin', 'map'] }), cache.invalidateQueries({ queryKey: ['admin', 'status'] })])} /></>}</td></tr>}
+            onSaved={() => Promise.all([cache.invalidateQueries({ queryKey: ['admin', 'map'] }), cache.invalidateQueries({ queryKey: ['admin', 'status'] })])} />
+          <DeleteFolder folder={node.path} empty={!descendants.length && !node.children.length}
+            onDeleted={() => cache.invalidateQueries({ queryKey: ['admin', 'map'] })} /></>}</td></tr>}
       {files.map(file => <tr key={file.file_id} className="border-t"><td colSpan={4} className={cell}>
         <button type="button" aria-label={file.name} onClick={() => select(file.file_id)} className="flex min-h-11 items-center gap-2 text-left hover:text-primary focus-visible:outline-2" style={{ paddingLeft: `${node.path.split('/').length * 16}px` }}>
           <span className="font-mono [overflow-wrap:anywhere]">{file.name}</span>

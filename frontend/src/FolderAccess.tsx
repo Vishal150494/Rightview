@@ -124,3 +124,41 @@ export function EditFolderAccess({ folder, open, onOpenChange, onSaved }: {
     </Dialog.Portal>
   </Dialog.Root>
 }
+
+/** Delete an empty folder created in the app. While it still holds something the button says why it is off. */
+export function DeleteFolder({ folder, empty, onDeleted }: { folder: string, empty: boolean, onDeleted: () => Promise<unknown> | void }) {
+  const cache = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const hint = 'delete-folder-hint-' + folder.replace(/\W+/g, '-')
+  async function remove() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await api(cache, '/api/folders/{folder}', 'DELETE', { folder })
+      setOpen(false)
+      await onDeleted()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.detail : 'Request failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div className="space-y-1">
+    <Button variant="outline" className="text-destructive" disabled={!empty} aria-describedby={empty ? undefined : hint} onClick={() => { setError(''); setOpen(true) }}>Delete folder</Button>
+    {!empty && <p id={hint} className="text-xs text-subtle-foreground">Empty the folder first to delete it.</p>}
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Popup className={dialogPopup}>
+          <Dialog.Title className="font-semibold">Delete <span className="font-mono">{folder}</span>?</Dialog.Title>
+          <p>The folder is empty, so no files are lost.</p>
+          {error && <p role="alert" className="text-destructive">{error}</p>}
+          <div className="flex flex-wrap gap-2"><Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close><Button disabled={busy} onClick={() => void remove()}>Confirm delete</Button></div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  </div>
+}

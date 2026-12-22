@@ -189,7 +189,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
     </> : <UploadBrowse
       folders={recent}
       folder={folder}
-      files={files.data?.filter(file => file.folder === folder.folder) ?? []}
+      allFiles={files.data ?? []}
       loading={files.isPending}
       readers={names(folder)}
       selectFolder={setSelected}

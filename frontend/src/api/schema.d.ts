@@ -393,7 +393,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Folder */
+        delete: operations["delete_folder_api_folders__folder__delete"];
         options?: never;
         head?: never;
         /** Edit Folder Access */
@@ -1197,6 +1198,8 @@ export interface components {
         };
         /** UploadFolder */
         UploadFolder: {
+            /** Can Delete */
+            can_delete: boolean;
             /** Can Edit Access */
             can_edit_access: boolean;
             /** Created */
@@ -2072,6 +2075,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadFolder"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_folder_api_folders__folder__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                folder: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Conflict */

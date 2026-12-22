@@ -4,7 +4,7 @@ from . import index, store
 from .documents import UnreadableDocument, chunk_pages, extract_pages
 from .lock import locked
 
-CHUNK_FORMAT = 2  # 2: line breaks kept
+CHUNK_FORMAT = 3  # 2: line breaks kept; 3: no line is split
 
 
 @locked

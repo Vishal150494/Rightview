@@ -351,7 +351,7 @@ type Folder = components['schemas']['UploadFolder']
 type Entry = components['schemas']['FileEntry']
 
 function folder(overrides: Partial<Folder>): Folder {
-  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, total_files: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, can_edit_access: false, ...overrides }
+  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, total_files: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, can_edit_access: false, can_delete: false, ...overrides }
 }
 
 function startBrowse(folders: Folder[], files: Entry[] = []) {
@@ -792,4 +792,27 @@ test('folders created by someone else have no Edit access button', async () => {
   startBrowse([folder({ folder: 'Projects', created: true, can_edit_access: false })])
   await screen.findByRole('heading', { name: 'Files in Projects' })
   expect(screen.queryByRole('button', { name: 'Edit access' })).toBeNull()
+})
+
+test('the tree lists files in their folder so the count adds up, and opens one in the list', async () => {
+  startBrowse([
+    folder({ folder: 'HR/Payslips', file_count: 1, total_files: 2 }),
+    folder({ folder: 'HR/Payslips/Rohan', file_count: 1, total_files: 1 }),
+  ], [
+    { file_id: 91, folder: 'HR/Payslips', name: 'Summary.pdf', status: 'ready', reason: null, size_bytes: 2048, added_at: null, added_by: null, has_override: false },
+    { file_id: 92, folder: 'HR/Payslips/Rohan', name: 'Slip.pdf', status: 'ready', reason: null, size_bytes: 2048, added_at: null, added_by: null, has_override: false },
+  ])
+  const tree = within(await screen.findByRole('tree', { name: 'Folders you can add to' }))
+  fireEvent.click(tree.getByRole('button', { name: 'Expand HR/Payslips' }))
+  expect(tree.getByRole('treeitem', { name: 'HR/Payslips/Rohan' })).toBeTruthy()
+  fireEvent.keyDown(tree.getByRole('treeitem', { name: 'Summary.pdf' }), { key: 'Enter' })
+  expect(tree.getByRole('treeitem', { name: 'Summary.pdf' }).getAttribute('aria-selected')).toBe('true')
+  expect((await screen.findByText('Summary.pdf', { selector: '.font-medium' })).closest('[aria-current]')).toBeTruthy()
+})
+
+test('delete folder is off while the folder holds something', async () => {
+  startBrowse([folder({ folder: 'Projects', created: true, can_delete: true, total_files: 1 })])
+  const button = await screen.findByRole('button', { name: 'Delete folder' })
+  expect((button as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText('Empty the folder first to delete it.')).toBeTruthy()
 })

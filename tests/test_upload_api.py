@@ -402,7 +402,7 @@ def test_create_folder(upload_client):
     assert [(row["username"], row["folder"], row["file_id"]) for row in audit] == [("meera", folder, None)]
     expected = {"folder": folder, "everyone": False, "readers": ["meera"], "personal_owner": "Kiran",
                 "file_count": 0, "total_files": 0, "last_added_at": audit[0]["occurred_at"], "created": True,
-                "can_edit_access": False}
+                "can_edit_access": False, "can_delete": True}
     assert response.json() == expected
     assert expected in client.get("/api/upload/folders").json()
     for path in ("HR", "HR/Reviews", folder):

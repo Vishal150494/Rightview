@@ -508,6 +508,28 @@ def create_folder(username, folder):
         return now
 
 
+def delete_folder(username, folder):
+    """Delete an empty folder that was created in the app: a main folder by its creator or an admin,
+    a subfolder by anyone who may add to it."""
+    with _catalog() as (db, _):
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM folders WHERE path = ?", (folder,)).fetchone()
+        if row is None:
+            raise FileMissing("File operation refused")
+        if row["readers"] is not None:
+            _require(username == row["created_by"] or access.is_admin(username))
+        else:
+            _require(access.may_add(username, folder))
+        below = folder + "/"
+        inside = [path for table, column in (("files", "folder"), ("folders", "path"))
+                  for (path,) in db.execute(f"SELECT DISTINCT {column} FROM {table}")
+                  if path.startswith(below) or (table == "files" and path == folder)]
+        if inside or any(path.startswith(below) for path in access.rule_folders()):
+            raise FolderExists("File operation refused")
+        db.execute("DELETE FROM folders WHERE path = ?", (folder,))
+        _audit_file(db, username, "folder", None, folder, None, None, details={"deleted": True})
+
+
 def _top_level_taken(db, folder):
     key = access.lookalike_key(folder)
     names = {path.split("/")[0] for path in access.rule_folders()}

@@ -1,7 +1,7 @@
 import logging
 import re
 
-from . import access, accounts, search, store
+from . import access, accounts, search, store, twins
 from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError
 from .rows import narrowed_to_named_row, wrong_row
@@ -86,11 +86,16 @@ def _second_file(hits, sent):
     the excerpt count, the floor and the permission filter are unchanged.
     """
     best = hits[0]
-    rival = next((hit for hit in hits if hit["file_id"] != best["file_id"]), None)
-    if (rival is None or rival["score"] < best["score"] - SECOND_FILE_MARGIN or rival["score"] < RELEVANCE_FLOOR
+    # Another version of the best hit's document comes first and needs only the floor (D89).
+    twin = next((hit for hit in hits if twins.is_twin(best, hit)), None)
+    rival = twin or next((hit for hit in hits if hit["file_id"] != best["file_id"]), None)
+    if (rival is None or rival["score"] < RELEVANCE_FLOOR
+            or (twin is None and rival["score"] < best["score"] - SECOND_FILE_MARGIN)
             or any(hit["file_id"] == rival["file_id"] for hit in sent)):
         return sent
-    same = [n for n, hit in enumerate(sent) if hit["file_id"] == best["file_id"] and hit is not best]
+    same = [n for n, hit in enumerate(sent) if hit is not best and (
+                hit["file_id"] == best["file_id"]
+                or (twin and access.personal_owner(f"{hit['folder']}/{hit['name']}") is None))]
     if not same:
         return sent
     rank = {id(hit): n for n, hit in enumerate(hits)}
@@ -131,6 +136,13 @@ def _checked_citations(text, sent, cited):
             strong[n] = coverage
 
     kept = cited & strong.keys()
+    # A page adds nothing when a better page of the same file already covers all it shares with the answer.
+    def shared(n):
+        return words & _content_words(sent[n - 1]["text"]), shared_numbers[n]
+    for n in sorted(kept, key=lambda n: (strong[n], -n)):
+        if any(m != n and sent[m - 1]["file_id"] == sent[n - 1]["file_id"]
+               and all(a <= b for a, b in zip(shared(n), shared(m))) for m in kept):
+            kept = kept - {n}
     covered_numbers = set().union(*(shared_numbers[n] for n in kept))
     kept.update(n for n in cited if shared_numbers[n] - covered_numbers)
     if kept:
@@ -141,13 +153,15 @@ def _checked_citations(text, sent, cited):
 
 
 def _finish(reply, sent, current):
-    text = reply["answer"].strip()
-    if not text or text.removesuffix(".").rstrip().casefold() == REFUSAL[:-1].casefold():
+    text = _finish_text(reply["answer"])
+    if text is None:
         return _refusal()
     cited = {n for n in reply["sources"] if type(n) is int and 1 <= n <= len(sent)}
     if not cited:
         return _refusal()
-    cited = _checked_citations(text, sent, cited)
+    # Both versions are cited when the files disagree; each part was checked on its own (D89).
+    if not reply.get("versions"):
+        cited = _checked_citations(text, sent, cited)
     sources = []
     for n, hit in enumerate(sent, 1):
         if n in cited:
@@ -157,6 +171,31 @@ def _finish(reply, sent, current):
             if source not in sources:
                 sources.append(source)
     return {"answer": text, "refused": False, "sources": sources}
+
+
+def _version_check(question, reply, sent):
+    """The excerpts of the other version of the cited document, when the answer needs that check (D89)."""
+    found = twins.other_version(question, reply["answer"], sent)
+    return None if found is None else [hit for hit in sent if hit["file_id"] == found[1]["file_id"]]
+
+
+def _with_version(question, reply, second, sent):
+    """Give both values when the two versions disagree; otherwise keep the first answer."""
+    first_hit, second_hit = twins.other_version(question, reply["answer"], sent)
+    if (_finish_text(second["answer"]) is None
+            or not twins.differs(question, second["answer"], first_hit, second_hit, sent)):
+        return reply
+    sources = []
+    for hit, text in ((first_hit, reply["answer"]), (second_hit, second["answer"])):
+        numbers = {n for n, item in enumerate(sent, 1) if item["file_id"] == hit["file_id"]}
+        sources += sorted(_checked_citations(text, sent, numbers) & numbers or {min(numbers)})
+    return {"answer": twins.combined(reply["answer"], second["answer"], first_hit, second_hit),
+            "sources": sources, "versions": True}
+
+
+def _finish_text(text):
+    text = text.strip()
+    return None if not text or text.removesuffix(".").rstrip().casefold() == REFUSAL[:-1].casefold() else text
 
 
 def _complete(model, messages):
@@ -187,6 +226,11 @@ def answer(username, question, embedder, model, personal, named=None, *, excerpt
                                                    full_name=user["full_name"]))
                 if wrong_row(question, reply["answer"], sent):
                     reply = {"answer": REFUSAL, "sources": []}
+            other = _version_check(question, reply, sent)
+            if other:
+                second = _complete(model, _messages(username, user["employee_folder"], other, question,
+                                                    full_name=user["full_name"]))
+                reply = _with_version(question, reply, second, sent)
         with shared_lock:
             if sent:
                 current = _recheck(username, question, personal, named, sent, catalog)

@@ -87,7 +87,7 @@ def test_unreadable(data, reason):
     assert str(error.value) == reason
 
 
-@pytest.mark.parametrize("count, expected_count", [(1, 1), (200, 1), (219, 2), (370, 2), (541, 4)])
+@pytest.mark.parametrize("count, expected_count", [(1, 1), (200, 1), (219, 1), (226, 2), (370, 2), (541, 3)])
 def test_chunk_windows(count, expected_count):
     words = [str(i) for i in range(count)]
     pages = [(7, " ".join(words))]
@@ -98,7 +98,7 @@ def test_chunk_windows(count, expected_count):
     for i, chunk in enumerate(chunks):
         window = chunk.text.split()
         assert (chunk.page, chunk.chunk_no) == (7, i)
-        assert 0 < len(window) <= 200
+        assert 0 < len(window) <= 225
         if i:
             assert window[:30] == covered[-30:]
         covered.extend(window[30:] if i else window)
@@ -109,3 +109,12 @@ def test_chunk_windows(count, expected_count):
 def test_invalid_window(words, overlap):
     with pytest.raises(ValueError):
         chunk_pages([(1, "one two")], words, overlap)
+
+
+def test_a_window_runs_on_to_the_end_of_its_line():
+    lines = [f"item {i} of the list, charged and handy" for i in range(60)]  # 8 words each
+    chunks = chunk_pages([(1, "\n".join(lines))])
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert chunk.text.splitlines()[-1] in lines
+        assert len(chunk.text.split()) <= 225
