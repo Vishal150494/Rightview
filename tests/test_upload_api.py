@@ -582,12 +582,17 @@ def test_look_alike_folder_and_file_names_are_refused(upload_client, folder, det
 def test_whole_script_names_and_demo_names_stay_allowed(upload_client):
     client, _ = upload_client
     sign_in(client, "meera")
-    for folder in ("ಮಾನವ ಸಂಪನ್ಮೂಲ", "मानव संसाधन", "Отдел кадров", "Ομάδα", "Café", "HR ಮಾನವ 2027"):
+    for folder in ("ಮಾನವ ಸಂಪನ್ಮೂಲ", "मानव संसाधन", "Café"):
         response = client.post("/api/folders", json={"folder": folder, "readers": []})
         assert response.status_code == 201, (folder, response.text)
         assert upload(client, folder, name=f"{folder} 2027.pdf").status_code == 201
+    # Subfolders keep the wider rules: any one script, and Latin mixed with an Indic script.
+    for folder in ("HR/Отдел кадров", "HR/Ομάδα", "HR/HR ಮಾನವ 2027"):
+        response = client.post("/api/folders", json={"folder": folder})
+        assert response.status_code == 201, (folder, response.text)
+        assert upload(client, folder, name=f"{folder.split('/')[-1]} 2027.pdf").status_code == 201
     # Mixing within a name is refused, also for file names.
-    assert upload(client, "Ομάδα", name="Ομάδα plan.pdf").json() == LOOKALIKE_DETAIL
+    assert upload(client, "HR/Ομάδα", name="Ομάδα plan.pdf").json() == LOOKALIKE_DETAIL
     for path in (Path(__file__).parents[1] / "demo").rglob("*.pdf"):
         relative = path.relative_to(Path(__file__).parents[1] / "demo")
         validate_folder(relative.parent.as_posix())
@@ -600,3 +605,60 @@ def test_plain_spaces_and_letters_from_other_scripts_stay_allowed(upload_client)
     assert client.post("/api/folders", json={"folder": "HR/Team Plans"}).status_code == 201
     assert client.post("/api/folders", json={"folder": "HR/ಕನ್ನಡ ಫೈಲ್"}).status_code == 201
     assert upload(client, "HR/Team Plans", name="Café plan 2027.pdf").status_code == 201
+
+
+TOP_NAME_DETAIL = {"detail": "Main folder names can use one alphabet (English letters, or one Indian script), "
+                             "digits, spaces and _ - . & ( ) ,"}
+
+
+@pytest.mark.parametrize("folder", [
+    "\u13bb\u13a1",          # Cherokee "HR"
+    "\ua4e7\ua4e3",          # Lisu "HR"
+    "H\u13a1", "H\ua4e3",    # Latin mixed with Cherokee or Lisu
+    "\u041e\u0442\u0434\u0435\u043b",  # Cyrillic only
+    "\u0395\u03bb\u03bb\u03ac\u03b4\u03b1",  # Greek only
+    "\u029c\u0280",          # IPA small capitals
+    "H\u0336R", "H\u0332R",  # Latin with a combining mark
+    "Legal \u0c95\u0ca8\u0ccd\u0ca8\u0ca1",  # Latin mixed with Kannada
+    "\u0915\u0ca8",          # Devanagari mixed with Kannada
+    "HR!", "HR\u00d7", "HR\u0964",  # signs outside the list (Devanagari danda too)
+])
+def test_top_level_folder_names_use_one_allowed_alphabet(upload_client, folder):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    before = store.created_folders()
+    response = client.post("/api/folders", json={"folder": folder, "readers": []})
+    assert response.status_code == 422 and response.json() == TOP_NAME_DETAIL, (folder, response.text)
+    assert store.created_folders() == before and store.top_folder_rules() == []
+
+
+def test_top_level_allow_list_accepts_english_and_indian_scripts(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    for folder in ("Legal", "R\u00e9sum\u00e9s", "R&D (2027)", "Q1_plans-v2.0, draft",
+                   "\u0cae\u0cbe\u0ca8\u0cb5 \u0cb8\u0c82\u0caa\u0ca8\u0ccd\u0cae\u0cc2\u0cb2",
+                   "\u092e\u093e\u0928\u0935 \u0938\u0902\u0938\u093e\u0927\u0928",
+                   "\u0bae\u0ba9\u0bbf\u0ba4\u0bb5\u0bb3\u0bae\u0bcd"):
+        response = client.post("/api/folders", json={"folder": folder, "readers": []})
+        assert response.status_code == 201, (folder, response.text)
+    # Characters that NFKC turns into allowed ones still meet the clash check.
+    for folder in ("\uff28\uff32", "\U0001d407\U0001d411"):
+        assert client.post("/api/folders", json={"folder": folder, "readers": []}).status_code == 409
+    # A subfolder may still be named in one other script, such as Cyrillic.
+    assert client.post("/api/folders", json={"folder": "HR/\u041e\u0442\u0434\u0435\u043b"}).status_code == 201
+
+
+def test_folder_list_hides_folders_known_only_from_unreadable_files(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    file_id = add(client, folder="HR/Project Falcon")["file_id"]
+    listed = lambda: [row["folder"] for row in client.get("/api/upload/folders").json()]
+    assert "HR/Project Falcon" in listed()
+    store.set_override("admin", file_id, ["role:Finance"])
+    assert "HR/Project Falcon" not in listed() and "HR" in listed()
+    # The name is still taken: the 409 is the accepted disclosure (D20).
+    assert client.post("/api/folders", json={"folder": "HR/Project Falcon"}).status_code == 409
+    # A folder made in the app is listed whatever happens to the files in it.
+    assert client.post("/api/folders", json={"folder": "HR/Plans"}).status_code == 201
+    store.set_override("admin", add(client, folder="HR/Plans")["file_id"], [])
+    assert "HR/Plans" in listed()

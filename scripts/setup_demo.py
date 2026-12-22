@@ -67,6 +67,7 @@ def _load_demo(embedder):
     access.load_rules(settings, users)
     reconcile(embedder)
     existing = {(row["folder"], row["name"]): row for row in store.all_files()}
+    overrides = {row["file_id"]: row["override"] for row in store.access_files()}
     loaded = skipped = replaced = 0
     archive = DEMO / ARCHIVE_FILE
     paths = (path for path in DEMO.rglob("*") if path.is_file() and path.suffix.lower() == ".pdf")
@@ -77,6 +78,14 @@ def _load_demo(embedder):
         data = path.read_bytes()
         row = existing.get((folder, path.name))
         if row is not None and row["fingerprint"] == sha256(data).hexdigest():
+            skipped += 1
+            continue
+        override = None if row is None else overrides[row["id"]]
+        # Replacing needs read rights on the file (D20), which an admin's override can take away.
+        if override is not None and not access.may_read(owner, f"{folder}/{path.name}", override):
+            print(f"Skipped changed file {folder}/{path.name}: an admin override hides it from {owner}. "
+                  "To update it, sign in as admin, open the file on the Access page, untick every box, "
+                  "choose 'Use folder rule instead', then run python -m scripts.setup_demo again.")
             skipped += 1
             continue
         with _archive_add_rule(settings, users, read=row is not None) if path == archive else nullcontext():

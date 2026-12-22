@@ -31,7 +31,7 @@ from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError, OllamaModel
 from .reconcile import reconcile
 from .settings import load_settings, session_secret
-from .upload_form import multipart_schema, read_pdf, upload_form, validate_folder, validate_name
+from .upload_form import multipart_schema, read_pdf, upload_form, validate_folder, validate_name, validate_top_name
 
 
 logger = logging.getLogger(__name__)
@@ -656,6 +656,9 @@ def _folder_audience(username, folder):
 def _addable_folders(username, files, created_folders):
     candidates = set(access.rule_folders()) | created_folders.keys()
     for row in files:
+        # A file the asker cannot read must not reveal its folder's name (D20).
+        if not access.may_read(username, f"{row['folder']}/{row['name']}", row["override"]):
+            continue
         folder = row["folder"]
         while folder:
             candidates.add(folder)
@@ -1072,6 +1075,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                     raise HTTPException(403, "Adding folders here is not allowed")
                 created_at = store.create_folder(user.username, folder)
                 return _upload_folder(user.username, folder, [], created_at)
+            validate_top_name(folder)
             if folder != folder.strip():
                 raise HTTPException(422, "Folder names cannot start or end with a space.")
             if not access.has_add_grant(user.username):

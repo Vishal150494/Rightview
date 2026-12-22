@@ -37,6 +37,40 @@ NFC_DETAIL = "Folder and file names must use composed characters (Unicode NFC) a
 _CONFUSABLE_SCRIPTS = ("CYRILLIC", "GREEK")
 
 
+# Top-level folders sit next to HR, Policies and Finance, so their names use an allow-list (D82):
+# letters from one alphabet only, digits, spaces and a few signs. Indic combining marks (vowel signs,
+# viramas) count with their own script's block.
+TOP_NAME_DETAIL = ("Main folder names can use one alphabet (English letters, or one Indian script), digits, "
+                   "spaces and _ - . & ( ) ,")
+_TOP_NAME_SIGNS = frozenset("0123456789 _-.&(),")
+_INDIC_BLOCKS = (
+    ("Devanagari", 0x0900, 0x097F), ("Bengali", 0x0980, 0x09FF), ("Gurmukhi", 0x0A00, 0x0A7F),
+    ("Gujarati", 0x0A80, 0x0AFF), ("Oriya", 0x0B00, 0x0B7F), ("Tamil", 0x0B80, 0x0BFF),
+    ("Telugu", 0x0C00, 0x0C7F), ("Kannada", 0x0C80, 0x0CFF), ("Malayalam", 0x0D00, 0x0D7F),
+)
+
+
+def _top_name_script(char):
+    """The allowed script of one character of a top-level name, "" for a digit, space or sign, None if refused."""
+    if char in _TOP_NAME_SIGNS:
+        return ""
+    code, kind = ord(char), category(char)
+    if ("A" <= char <= "Z" or "a" <= char <= "z"
+            or (0xC0 <= code <= 0x17F and char not in "\u00d7\u00f7" and kind.startswith("L"))):
+        return "Latin"
+    for script, low, high in _INDIC_BLOCKS:
+        if low <= code <= high and (kind.startswith("L") or kind in ("Mn", "Mc")):
+            return script
+    return None
+
+
+def validate_top_name(name):
+    # After NFKC (the form the clash check compares), every letter must come from one allowed script.
+    scripts = {_top_name_script(char) for char in normalize("NFKC", name)}
+    if None in scripts or len(scripts - {""}) > 1:
+        raise HTTPException(422, TOP_NAME_DETAIL)
+
+
 def _ignorable(code):
     return any(low <= code <= high for low, high in DEFAULT_IGNORABLE)
 
