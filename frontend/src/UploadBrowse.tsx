@@ -467,6 +467,12 @@ export function UploadBrowse({ folders, folder, files, loading, readers, selectF
           </div>
           {loading ? <p role="status" className="text-sm text-subtle-foreground">Loading…</p>
             : files.length ? <FileList files={files} view={view} open={openAction} />
+            : folder.total_files > 0 ? <div className="space-y-3 py-2 [overflow-wrap:anywhere]">
+              <p>No files directly in <span className="font-mono">{folder.folder}</span>. {folder.total_files} {folder.total_files === 1 ? 'file' : 'files'} in its subfolders.</p>
+              <div className="flex flex-wrap gap-2">{folders.filter(child => child.folder.startsWith(folder.folder + '/') && !child.folder.slice(folder.folder.length + 1).includes('/') && child.total_files > 0)
+                .sort((a, b) => a.folder.localeCompare(b.folder))
+                .map(child => <Button key={child.folder} variant="outline" className="max-w-full" aria-label={"Open " + child.folder} onClick={() => selectFolder(child.folder)}><Folder aria-hidden="true" /> <span className="truncate">{child.folder.slice(folder.folder.length + 1)}</span></Button>)}</div>
+            </div>
             : <div className="space-y-2 py-4 text-center [overflow-wrap:anywhere]">
               <img src={slateFolder} alt="" className="mx-auto h-20 w-24 object-contain" />
               <h3 className="font-semibold">No files in <span className="font-mono">{folder.folder}</span> yet</h3>

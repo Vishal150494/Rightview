@@ -464,6 +464,25 @@ test('shows an empty folder and opens the existing upload form from it', async (
 })
 
 
+test('a folder with files only in its subfolders points to them instead of looking empty', async () => {
+  const slip: Entry = { file_id: 4, folder: 'HR/Payslips/Rohan', name: 'slip.pdf', size_bytes: 1024, added_at: '2026-12-02T00:00:00Z', added_by: 'meera', has_override: false, status: 'ready', reason: null }
+  startBrowse([
+    folder({}),
+    folder({ folder: 'HR/Payslips', file_count: 0, total_files: 3 }),
+    folder({ folder: 'HR/Payslips/Ananya', file_count: 2, total_files: 2 }),
+    folder({ folder: 'HR/Payslips/Rohan', file_count: 1, total_files: 1, personal_owner: 'Rohan' }),
+    folder({ folder: 'HR/Payslips/Old', file_count: 0, total_files: 0, last_added_at: null }),
+  ], [slip, { ...slip, file_id: 5, folder: 'HR/Payslips/Ananya' }, { ...slip, file_id: 6, folder: 'HR/Payslips/Ananya', name: 'two.pdf' }])
+  fireEvent.click(await screen.findByRole('button', { name: /^HR · Payslips3 files/ }))
+  expect(screen.getByText(/No files directly in/).textContent).toBe('No files directly in HR/Payslips. 3 files in its subfolders.')
+  expect(screen.queryByRole('heading', { name: /No files in HR\/Payslips/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Open HR/Payslips/Old' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Open HR/Payslips/Ananya' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Open HR/Payslips/Rohan' }))
+  expect(await screen.findByRole('heading', { name: 'Files in HR/Payslips/Rohan' })).toBeTruthy()
+  expect(screen.getByRole('row', { name: /slip.pdf/ })).toBeTruthy()
+})
+
 test('search replaces browse content, shows view-only results and clears', async () => {
   history.replaceState(null, '', '/upload')
   const request = vi.fn(async (url: string) => {
