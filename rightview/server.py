@@ -481,8 +481,10 @@ class AuditClearResult:
 
 def _csv_cell(value):
     text = "" if value is None else str(value)
-    # Spreadsheets run cells that start with these characters as formulas.
-    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+    # Spreadsheets run cells that start with these characters as formulas, also after a tab,
+    # a carriage return or leading spaces.
+    risky = text[:1] in ("=", "+", "-", "@", "\t", "\r") or text.lstrip(" ")[:1] in ("=", "+", "-", "@")
+    return "'" + text if risky else text
 
 
 def _audit_csv(entries):

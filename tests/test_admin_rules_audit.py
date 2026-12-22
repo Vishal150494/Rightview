@@ -408,3 +408,14 @@ def test_audit_export_failure_returns_503(client, monkeypatch):
     monkeypatch.setattr(store, "export_audit", fail)
     response = client.get(EXPORT, params={"start": "2026-12-01", "end": "2026-12-02"})
     assert response.status_code == 503 and response.json() == {"detail": store.AUDIT_FAILURE}
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("=SUM(A1)", "'=SUM(A1)"), ("+1", "'+1"), ("-1", "'-1"), ("@x", "'@x"),
+    ("\t=cmd", "'\t=cmd"), ("\tplain", "'\tplain"), ("\r=cmd", "'\r=cmd"), ("\rplain", "'\rplain"),
+    (" =cmd", "' =cmd"), (" +1", "' +1"), (" -1", "' -1"), ("  @x", "'  @x"),
+    ("plain", "plain"), (" plain", " plain"), ("a=b", "a=b"), ("", ""), (None, ""), (3, "3"),
+])
+def test_csv_cells_that_a_spreadsheet_could_run_get_a_quote(value, expected):
+    from rightview.server import _csv_cell
+    assert _csv_cell(value) == expected
