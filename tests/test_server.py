@@ -56,7 +56,7 @@ def test_startup_and_routes(demo, root):
                       "/api/admin/leak-check", "/api/admin/leak-check/cancel", "/api/admin/access-test", "/api/admin/users",
                       "/api/admin/users/{username}", "/api/admin/users/{username}/password", "/api/me/password",
                       "/api/me/access-map"})
-        assert {route.path for route in demo.routes} == paths | {
+        assert {route.path for route in demo.routes} == paths | {"/api/folders/{folder:path}",
             "/openapi.json", "/api/{path:path}", "/assets/{file_path:path}", "/{path:path}",
         }
         assert set(client.get("/openapi.json").json()["paths"]) == paths
