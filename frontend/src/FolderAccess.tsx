@@ -15,17 +15,21 @@ function toggle(list: string[], name: string, on: boolean) {
   return on ? [...new Set([...list, name])] : list.filter(item => item !== name)
 }
 
-function PersonBox({ person, checked, locked, disabled, onChange }: {
-  person: Person, checked: boolean, locked: boolean, disabled?: boolean, onChange: (on: boolean) => void,
+function PersonBox({ person, checked, locked, note, disabled, onChange }: {
+  person: Person, checked: boolean, locked: boolean, note?: string, disabled?: boolean, onChange: (on: boolean) => void,
 }) {
   return <label className={check}>
     <input type="checkbox" className="size-4 shrink-0" checked={checked || locked} disabled={locked || disabled}
       onChange={event => onChange(event.target.checked)} />
-    <span><span className="font-medium">{person.username}</span>{person.full_name && <span className="text-subtle-foreground"> · {person.full_name}</span>}{locked && <span className="text-subtle-foreground"> (creator)</span>}</span>
+    <span><span className="font-medium">{person.username}</span>{person.full_name && <span className="text-subtle-foreground"> · {person.full_name}</span>}{locked && note && <span className="text-subtle-foreground"> ({note})</span>}</span>
   </label>
 }
 
-/** Read and add lists for a top-level folder. The creator is always on both lists; the server checks every name. */
+/**
+ * Read and add lists for a top-level folder. The creator is always on both lists, and everyone who
+ * can add files can also read them (D82): ticking someone under "Who can add files" ticks and locks
+ * them under "Who can read it". The server applies the same rule and checks every name.
+ */
 export function FolderPeoplePicker({ people, creator, value, onChange }: {
   people: Person[], creator: string, value: FolderPeople, onChange: (value: FolderPeople) => void,
 }) {
@@ -41,7 +45,9 @@ export function FolderPeoplePicker({ people, creator, value, onChange }: {
         {value.everyone && <p className="text-sm">Everyone in the company will be able to read files in this folder.</p>}
       </div>
       <div className="max-h-48 overflow-y-auto">
-        {people.map(person => <PersonBox key={person.username} person={person} locked={person.username === creator}
+        {people.map(person => <PersonBox key={person.username} person={person}
+          locked={person.username === creator || value.adders.includes(person.username)}
+          note={person.username === creator ? 'creator' : 'can add files'}
           checked={value.everyone || value.readers.includes(person.username)} disabled={value.everyone}
           onChange={on => onChange({ ...value, readers: toggle(value.readers, person.username, on) })} />)}
       </div>
@@ -50,9 +56,12 @@ export function FolderPeoplePicker({ people, creator, value, onChange }: {
       <legend className="font-semibold">Who can add files</legend>
       <div className="max-h-48 overflow-y-auto">
         {people.filter(person => person.can_add || person.username === creator).map(person =>
-          <PersonBox key={person.username} person={person} locked={person.username === creator}
+          <PersonBox key={person.username} person={person} locked={person.username === creator} note="creator"
             checked={value.adders.includes(person.username)}
-            onChange={on => onChange({ ...value, adders: toggle(value.adders, person.username, on) })} />)}
+            onChange={on => onChange({
+              ...value, adders: toggle(value.adders, person.username, on),
+              readers: on ? toggle(value.readers, person.username, true) : value.readers,
+            })} />)}
       </div>
     </fieldset>
   </>

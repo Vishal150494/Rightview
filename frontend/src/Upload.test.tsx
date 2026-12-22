@@ -748,12 +748,17 @@ test('creates a top-level folder with chosen readers and adders', async () => {
   expect((readers.getByRole('checkbox', { name: /rohan/ }) as HTMLInputElement).disabled).toBe(true)
   fireEvent.click(readers.getByRole('checkbox', { name: 'Everyone in the company' }))
   fireEvent.click(readers.getByRole('checkbox', { name: /rohan/ }))
+  const financeReads = readers.getByRole('checkbox', { name: /finance_user/ }) as HTMLInputElement
+  expect(financeReads.checked || financeReads.disabled).toBe(false)
   fireEvent.click(adders.getByRole('checkbox', { name: /finance_user/ }))
+  // Everyone who can add files can also read them (D82): the read box is ticked and locked.
+  expect(financeReads.checked && financeReads.disabled).toBe(true)
+  expect(financeReads.parentElement!.textContent).toBe('finance_user (can add files)')
   expect(request.mock.calls.some(([url]) => String(url).startsWith('/api/upload/audience'))).toBe(false)
   fireEvent.click(dialog.getByRole('button', { name: 'Create folder' }))
   expect(await screen.findByRole('heading', { name: 'Files in Projects' })).toBeTruthy()
   const call = request.mock.calls.find(([url]) => url === '/api/folders')
-  expect(JSON.parse(call![1].body as string)).toEqual({ folder: 'Projects', readers: ['rohan'], everyone: false, adders: ['finance_user'] })
+  expect(JSON.parse(call![1].body as string)).toEqual({ folder: 'Projects', readers: ['rohan', 'finance_user'], everyone: false, adders: ['finance_user'] })
   expect(screen.getByRole('button', { name: 'Edit access' })).toBeTruthy()
 })
 

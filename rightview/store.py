@@ -337,6 +337,15 @@ def _file(db, file_id):
     return row
 
 
+def _require_changeable(db, username, row):
+    # Add rights alone are not enough to replace, delete or move a file: the caller must also
+    # be able to read it (folder rule or override), or an add-only account could move a file
+    # into a folder it reads (D20 fix-up).
+    override = db.execute("SELECT grants FROM overrides WHERE file_id=?", (row["id"],)).fetchone()
+    _require(access.may_change(username, f"{row['folder']}/{row['name']}",
+                               json.loads(override[0]) if override else None))
+
+
 def _require_available(db, folder, name):
     existing = db.execute(
         "SELECT 1 FROM files WHERE folder = ? AND name = ?", (folder, name)
@@ -400,7 +409,7 @@ def replace(username, file_id, data, *, name=None):
     with _catalog() as (db, files):
         row = _file(db, file_id)
         folder, previous_name = row["folder"], row["name"]
-        _require(access.may_add(username, folder))
+        _require_changeable(db, username, row)
         if name is None:
             name = previous_name
         details = None
@@ -427,7 +436,7 @@ def _delete(username, file_id, action):
     with _catalog() as (db, files):
         row = _file(db, file_id)
         if action == "delete":
-            _require(access.may_add(username, row["folder"]))
+            _require_changeable(db, username, row)
         override = db.execute("SELECT grants FROM overrides WHERE file_id=?", (file_id,)).fetchone()
         db.execute("DELETE FROM files WHERE id = ?", (file_id,))
         db.execute("DELETE FROM overrides WHERE file_id = ?", (file_id,))
@@ -477,6 +486,7 @@ def move(username, file_id, new_folder):
     with _catalog() as (db, _):
         row = _file(db, file_id)
         _require(access.may_move(username, row["folder"], new_folder))
+        _require_changeable(db, username, row)
         _require_available(db, new_folder, row["name"])
         db.execute("UPDATE files SET folder = ? WHERE id = ?", (new_folder, file_id))
         _audit_file(db, username, "move", file_id, row["folder"], row["name"], row["fingerprint"], new_folder)
@@ -510,7 +520,9 @@ def create_top_folder(username, folder, readers, everyone, adders):
     """Create a top-level folder with its own read and add lists. The caller validates the names."""
     folder = _folder(folder)
     _require("/" not in folder and access.has_add_grant(username))
-    readers, adders = sorted(set(readers) | {username}), sorted(set(adders) | {username})
+    # Every adder also reads (D82 fix-up).
+    adders = sorted(set(adders) | {username})
+    readers = sorted(set(readers) | set(adders))
     with _catalog() as (db, _):
         db.execute("BEGIN IMMEDIATE")
         if _top_level_taken(db, folder):
@@ -534,7 +546,8 @@ def update_top_folder(username, folder, readers, everyone, adders):
         _require(username == row["created_by"] or access.is_admin(username))
         creator = row["created_by"]
         always = set() if creator.endswith(REMOVED_CREATOR) else {creator}
-        readers, adders = sorted(set(readers) | always), sorted(set(adders) | always)
+        adders = sorted(set(adders) | always)
+        readers = sorted(set(readers) | set(adders))
         before = {"readers": json.loads(row["readers"]), "everyone": bool(row["everyone"]),
                   "adders": json.loads(row["adders"])}
         db.execute("UPDATE folders SET readers = ?, everyone = ?, adders = ? WHERE path = ?",

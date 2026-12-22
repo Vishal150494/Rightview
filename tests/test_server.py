@@ -30,7 +30,10 @@ BUSY = "Another Rightview process is using this data folder"
 def demo(root, monkeypatch, tmp_path, credentials):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RIGHTVIEW_EMBEDDER", "fake")
-    setup_demo.main(["--embedder", "fake"])
+    # setup() rather than main(): main() turns any error into argparse's SystemExit, and a
+    # SystemExit raised in a fixture leaves pytest's fixture state broken, so every later test on
+    # the same xdist worker errors at setup (the Dec 22 cascade of 21 errors).
+    setup_demo.setup(FakeEmbedder())
     return create_app(FakeEmbedder(), RULES, static_dir=tmp_path / "unbuilt")
 
 

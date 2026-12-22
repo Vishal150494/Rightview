@@ -181,13 +181,14 @@ def test_create_validation_and_permissions(app_client):
     assert response.status_code == 201
     body = response.json()
     assert body["folder"] == "Projects" and body["created"] and body["can_edit_access"]
-    assert body["readers"] == ["meera", "rohan"] and body["everyone"] is False
+    # Adders read too (D82): finance_user is on the read list.
+    assert body["readers"] == ["finance_user", "meera", "rohan"] and body["everyone"] is False
     assert create(client, "projects", readers=[]).status_code == 409
     sign_in(client, "finance_user")
     assert create(client, "PROJECTS", readers=[]).status_code == 409
     listed = {row["folder"]: row for row in client.get("/api/upload/folders").json()}
     assert listed["Projects"]["can_edit_access"] is False
-    assert audience(client, "Projects/Sub").json()["usernames"] == ["meera", "rohan"]
+    assert audience(client, "Projects/Sub").json()["usernames"] == ["finance_user", "meera", "rohan"]
     assert create(client, "Projects/Sub").status_code == 201
     assert edit(client, "Projects", ["finance_user"]).status_code == 404
     assert client.get("/api/upload/folder-access", params={"folder": "Projects"}).status_code == 404

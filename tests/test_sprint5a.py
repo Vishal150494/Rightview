@@ -120,10 +120,14 @@ def test_override_lifecycle_and_audit_rollback(root):
     store.remove_override("admin", file)
     assert json.loads(audit_rows(root)[-1]["details"]) == {"before": ["role:HR"]}
     store.set_override("admin", file, [])
+    # An override nobody reads also stops HR deleting it: changing a file needs read rights (D20).
+    with pytest.raises(store.StoreError):
+        store.delete("meera", file)
+    store.set_override("admin", file, ["role:HR"])
     store.delete("meera", file)
     rows = audit_rows(root)
-    assert [r["action"] for r in rows[-3:]] == ["override_remove", "override_set", "delete"]
-    assert json.loads(rows[-1]["details"]) == {"override": []}
+    assert [r["action"] for r in rows[-4:]] == ["override_remove", "override_set", "override_set", "delete"]
+    assert json.loads(rows[-1]["details"]) == {"override": ["role:HR"]}
     assert snapshot(root) == ({}, {})
 
 

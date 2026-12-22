@@ -1,7 +1,8 @@
 import ntpath
 import re
 from contextlib import aclosing, asynccontextmanager
-from unicodedata import category
+from unicodedata import category, normalize
+from unicodedata import name as unicodedata_name
 
 from fastapi import HTTPException, Request
 from starlette.datastructures import UploadFile
@@ -18,21 +19,61 @@ def validate_folder(folder):
         validate_name(part)
 
 
-# Blank-looking letters and symbols that are not format characters or spaces by category.
-INVISIBLE = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+# Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt, Unicode 15.1,
+# https://www.unicode.org/Public/15.1.0/ucd/DerivedCoreProperties.txt): characters that render as
+# nothing, such as variation selectors, Mongolian free variation selectors and Hangul fillers.
+# Plus U+16FE4 (Khitan filler) and other blank-looking letters that are not in that list.
+DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+# U+2800 Braille blank, U+16FE4 Khitan filler, U+1D159 musical null notehead.
+INVISIBLE = frozenset("\u2800\U00016FE4\U0001D159")
 INVISIBLE_DETAIL = "Folder and file names cannot contain invisible characters or special spaces."
+LOOKALIKE_DETAIL = "Folder and file names cannot mix Latin letters with Cyrillic or Greek letters."
+NFC_DETAIL = "Folder and file names must use composed characters (Unicode NFC) and cannot start with a combining mark."
+_CONFUSABLE_SCRIPTS = ("CYRILLIC", "GREEK")
+
+
+def _ignorable(code):
+    return any(low <= code <= high for low, high in DEFAULT_IGNORABLE)
 
 
 def _invisible(char):
     kind = category(char)
-    return kind in ("Cf", "Zl", "Zp") or (kind == "Zs" and char != " ") or char in INVISIBLE
+    return (kind in ("Cf", "Zl", "Zp") or (kind == "Zs" and char != " ") or char in INVISIBLE
+            or _ignorable(ord(char)))
+
+
+def _script(char):
+    # The first word of the character name is its script for letters (LATIN, CYRILLIC, GREEK, ...).
+    if not category(char).startswith("L"):
+        return None
+    return unicodedata_name(char, "").split(" ", 1)[0] or None
+
+
+def _mixed_latin(name):
+    # The ".pdf" extension is Latin in every file name, so a Cyrillic or Greek file name is judged
+    # without it.
+    if name.lower().endswith(".pdf"):
+        name = name[:-4]
+    scripts = {_script(char) for char in name} - {None}
+    return "LATIN" in scripts and any(script in scripts for script in _CONFUSABLE_SCRIPTS)
 
 
 def validate_name(name):
-    # Zero-width, direction and other format characters, and spaces other than the plain space,
-    # would let a name look exactly like another one ("HR\u200b" next to "HR").
-    if isinstance(name, str) and any(_invisible(char) for char in name):
-        raise HTTPException(422, INVISIBLE_DETAIL)
+    # Zero-width, direction and other format characters, default-ignorable characters and spaces
+    # other than the plain space would let a name look exactly like another one ("HR\u200b" next
+    # to "HR"); so would a Cyrillic letter among Latin ones ("\u041dR") or a decomposed accent.
+    if isinstance(name, str) and name:
+        if any(_invisible(char) for char in name):
+            raise HTTPException(422, INVISIBLE_DETAIL)
+        if category(name[0]) in ("Mn", "Mc", "Me") or normalize("NFC", name) != name:
+            raise HTTPException(422, NFC_DETAIL)
+        if _mixed_latin(name):
+            raise HTTPException(422, LOOKALIKE_DETAIL)
     if (not name or name in {".", ".."} or len(name) > 255
             or any(char in name for char in "/\\:") or ntpath.isreserved(name)
             or any(category(char) == "Cc" for char in name)):

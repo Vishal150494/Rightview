@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta
+import unicodedata
+from pathlib import Path
 
 import anyio
 import pytest
@@ -7,6 +9,7 @@ from fastapi.testclient import TestClient
 from rightview import store
 from rightview.models import FakeModel, quote_first
 from rightview.server import create_app
+from rightview.upload_form import validate_folder, validate_name
 from test_access import SETTINGS
 from test_documents import text_pdf
 from test_my import loaded
@@ -451,7 +454,8 @@ def test_folder_totals_count_only_readable_files_in_the_subtree(upload_client):
     by_path = {row["folder"]: row for row in client.get("/api/upload/folders").json()}
     for folder, total in (("HR", 7), ("HR/Payslips", 4), (PAYSLIPS, 2)):
         assert by_path[folder]["total_files"] == total
-    assert by_path[PAYSLIPS]["file_count"] == 3
+    # Direct counts also include only readable files (D80).
+    assert by_path[PAYSLIPS]["file_count"] == 2
     assert by_path["HR/Payslips"]["file_count"] == 0
     assert by_path["HR/Payslips"]["last_added_at"] is not None
     assert by_path["HR/Payslips"]["personal_owner"] is None
@@ -518,6 +522,11 @@ def test_file_search_orders_metadata_and_limits_results(upload_client):
 
 
 INVISIBLE = ["\u200b", "\u200e", "\u202e", "\ufeff", "\u00a0", "\u3000", "\u2028", "\u2029", "\u2060", "\u3164"]
+# Default_Ignorable_Code_Point and other blank characters from the Dec 22 verifier run (C2):
+# variation selectors, Mongolian free variation selectors, Hangul and Khitan fillers, tags.
+INVISIBLE += ["\ufe0f", "\ufe00", "\ufe0e", "\U000E0100", "\u180b", "\u180c", "\u180f", "\U00016FE4",
+              "\u00ad", "\u034f", "\u061c", "\u115f", "\u1160", "\u17b4", "\uffa0", "\U0001BCA0",
+              "\U0001D173", "\U000E0001", "\U000E0020", "\u2800", "\ufff0", "\U0001D159"]
 INVISIBLE_DETAIL = {"detail": "Folder and file names cannot contain invisible characters or special spaces."}
 
 
@@ -538,6 +547,51 @@ def test_invisible_and_special_space_characters_are_refused(upload_client, char)
             assert response.status_code == 422 and response.json() == INVISIBLE_DETAIL
     assert store.created_folders() == folders_before
     assert writes() == before
+
+
+NFC_DETAIL = {"detail": "Folder and file names must use composed characters (Unicode NFC) and cannot start "
+                       "with a combining mark."}
+LOOKALIKE_DETAIL = {"detail": "Folder and file names cannot mix Latin letters with Cyrillic or Greek letters."}
+
+
+@pytest.mark.parametrize("folder, detail", [
+    ("HR\ufe0f", INVISIBLE_DETAIL), ("HR\ufe00", INVISIBLE_DETAIL), ("HR\U000E0100", INVISIBLE_DETAIL),
+    ("HR\u180b", INVISIBLE_DETAIL), ("HR\u180f", INVISIBLE_DETAIL), ("HR\U00016FE4", INVISIBLE_DETAIL),
+    ("Policies\ufe0e", INVISIBLE_DETAIL), ("Finance\u180c", INVISIBLE_DETAIL), ("\ufe0f", INVISIBLE_DETAIL),
+    ("\u0300", NFC_DETAIL), ("\u0301HR", NFC_DETAIL), ("HR\u0301", NFC_DETAIL), ("Cafe\u0301", NFC_DETAIL),
+    ("\u041dR", LOOKALIKE_DETAIL), ("H\u0420", LOOKALIKE_DETAIL), ("P\u03bflicies", LOOKALIKE_DETAIL),
+])
+def test_look_alike_folder_and_file_names_are_refused(upload_client, folder, detail):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    file_id = add(client)["file_id"]
+    folders_before, before = store.created_folders(), writes()
+    for path in (folder, f"HR/{folder}"):
+        response = client.post("/api/folders", json={"folder": path, **({} if "/" in path else {"readers": []})})
+        assert response.status_code == 422 and response.json() == detail, (path, response.text)
+        assert move(client, file_id, path).json() == detail
+    # A combining mark is refused at the start of a name; later on it may combine with a letter.
+    names = [f"{folder}.pdf"] + ([] if unicodedata.category(folder[0]) == "Mn" else [f"slip {folder}.pdf"])
+    for name in names:
+        for response in (upload(client, name=name), replace(client, file_id, name=name)):
+            assert response.status_code == 422 and response.json() == detail, (name, response.text)
+    assert store.created_folders() == folders_before and writes() == before
+    assert store.top_folder_rules() == []
+
+
+def test_whole_script_names_and_demo_names_stay_allowed(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    for folder in ("ಮಾನವ ಸಂಪನ್ಮೂಲ", "मानव संसाधन", "Отдел кадров", "Ομάδα", "Café", "HR ಮಾನವ 2027"):
+        response = client.post("/api/folders", json={"folder": folder, "readers": []})
+        assert response.status_code == 201, (folder, response.text)
+        assert upload(client, folder, name=f"{folder} 2027.pdf").status_code == 201
+    # Mixing within a name is refused, also for file names.
+    assert upload(client, "Ομάδα", name="Ομάδα plan.pdf").json() == LOOKALIKE_DETAIL
+    for path in (Path(__file__).parents[1] / "demo").rglob("*.pdf"):
+        relative = path.relative_to(Path(__file__).parents[1] / "demo")
+        validate_folder(relative.parent.as_posix())
+        validate_name(relative.name)
 
 
 def test_plain_spaces_and_letters_from_other_scripts_stay_allowed(upload_client):

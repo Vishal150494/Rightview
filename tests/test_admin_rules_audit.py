@@ -414,6 +414,9 @@ def test_audit_export_failure_returns_503(client, monkeypatch):
     ("=SUM(A1)", "'=SUM(A1)"), ("+1", "'+1"), ("-1", "'-1"), ("@x", "'@x"),
     ("\t=cmd", "'\t=cmd"), ("\tplain", "'\tplain"), ("\r=cmd", "'\r=cmd"), ("\rplain", "'\rplain"),
     (" =cmd", "' =cmd"), (" +1", "' +1"), (" -1", "' -1"), ("  @x", "'  @x"),
+    ("\n=cmd", "'\n=cmd"), ("\nplain", "'\nplain"), ("\u00a0=cmd", "'\u00a0=cmd"), ("\u00a0plain", "'\u00a0plain"),
+    ("\uff1dSUM(A1)", "'\uff1dSUM(A1)"), ("\uff0b1", "'\uff0b1"), ("\uff0d1", "'\uff0d1"), ("\uff20x", "'\uff20x"),
+    (" \uff1dcmd", "' \uff1dcmd"), ("\u3000=cmd", "'\u3000=cmd"),
     ("plain", "plain"), (" plain", " plain"), ("a=b", "a=b"), ("", ""), (None, ""), (3, "3"),
 ])
 def test_csv_cells_that_a_spreadsheet_could_run_get_a_quote(value, expected):

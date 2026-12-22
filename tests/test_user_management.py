@@ -231,7 +231,7 @@ def test_removed_user_leaves_app_folder_lists_and_a_new_account_does_not_inherit
             {"folder": "Projects", "reader": True, "adder": False, "creator": False}]}),
         ("admin", "user_remove", {"username": "lena", "folders": [
             {"folder": "Lena Team", "reader": True, "adder": True, "creator": True},
-            {"folder": "Projects", "reader": False, "adder": True, "creator": False}]}),
+            {"folder": "Projects", "reader": True, "adder": True, "creator": False}]}),
     ]
 
     # The same usernames again: no read, add or creator rights in those folders.
@@ -302,6 +302,29 @@ def test_removed_user_leaves_file_overrides_and_a_readded_name_gets_nothing(clie
     found = search_module.search("kiran", "performance review 2026 Rohan Mehta", loaded, limit=100)
     assert all(hit["file_id"] != review for hit in found)
     assert access.may_read("meera", path, override_for(review))
+
+
+def test_removing_the_last_account_with_a_role_a_file_override_grants_is_refused(client, loaded):
+    sign_in(client, "admin")
+    assert add(client, "zed", roles=["Custom9"]).status_code == 201
+    review = _review_id()
+    path = "HR/Reviews/06_Performance_Review_2026_Rohan_Mehta.pdf"
+    assert client.put(f"/api/admin/files/{review}/override", json={"grants": ["role:Custom9"]}).status_code == 200
+    response = client.delete("/api/admin/users/zed")
+    assert response.status_code == 409
+    assert response.json() == {"detail": f"zed is the last account with role:Custom9, which file overrides grant "
+                                         f"for: {path}. Change those overrides first."}
+    assert accounts.get_user("zed") is not None and override_for(review) == ["role:Custom9"]
+    assert [row for row in account_audit() if row[1] == "user_remove"] == []
+    # With a second holder of the role, or once the override no longer names it, removal works.
+    assert add(client, "zed2", roles=["Custom9"]).status_code == 201
+    assert client.delete("/api/admin/users/zed").status_code == 200
+    assert client.put(f"/api/admin/files/{review}/override", json={"grants": ["role:HR"]}).status_code == 200
+    assert client.delete("/api/admin/users/zed2").status_code == 200
+    # Built-in roles never block (another account may get them later by design).
+    assert add(client, "temp", roles=["Finance"]).status_code == 201
+    assert client.put(f"/api/admin/files/{review}/override", json={"grants": ["role:Finance"]}).status_code == 200
+    assert client.delete("/api/admin/users/temp").status_code == 200
 
 
 def test_override_left_empty_by_a_removal_reads_for_nobody(client, loaded):

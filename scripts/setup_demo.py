@@ -32,15 +32,20 @@ def setup(embedder):
 
 
 @contextmanager
-def _archive_add_rule(settings, users):
+def _archive_add_rule(settings, users, *, read=False):
     # The instance lock keeps the server offline while simulating a removed folder rule.
     with shared_lock:
         access.load_rules(settings, users)
         try:
             folder = ("Archive",)
             grants = ["role:HR"]
-            access._rules[folder] = {"add": access._members(grants, folder, users)}
+            members = access._members(grants, folder, users)
+            access._rules[folder] = {"add": members}
             access._grant_rules[folder] = {"add": grants}
+            if read:
+                # Replacing a file needs read as well as add rights on it (D20).
+                access._rules[folder]["read"] = set(members)
+                access._grant_rules[folder]["read"] = grants
             yield
         finally:
             access.load_rules(settings, users)
@@ -74,7 +79,7 @@ def _load_demo(embedder):
         if row is not None and row["fingerprint"] == sha256(data).hexdigest():
             skipped += 1
             continue
-        with _archive_add_rule(settings, users) if path == archive else nullcontext():
+        with _archive_add_rule(settings, users, read=row is not None) if path == archive else nullcontext():
             if row is None:
                 pipeline.add(owner, folder, path.name, data, embedder)
                 loaded += 1

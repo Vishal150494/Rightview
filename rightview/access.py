@@ -107,7 +107,11 @@ def _build(yaml_grants, catalog_rows, users):
         if len(folder) != 1 or folder_key(folder[0]) in taken:
             continue
         taken.add(folder_key(folder[0]))
-        read = ["everyone"] if row["everyone"] else [f"user:{name}" for name in row["readers"]]
+        # Everyone who may add may also read (D82 fix-up): a file you may add to a folder and
+        # then move, replace or delete is a file you could read. Rows stored before that rule
+        # are treated the same way here.
+        readers = sorted(set(row["readers"]) | set(row["adders"]))
+        read = ["everyone"] if row["everyone"] else [f"user:{name}" for name in readers]
         add = [f"user:{name}" for name in row["adders"]]
         rules[folder] = {"read": _catalog_members(read, users), "add": _catalog_members(add, users)}
         raw[folder] = {"read": read, "add": add}
@@ -211,15 +215,20 @@ def _grant_folders(settings):
     return pairs
 
 
+def lost_role_grants(username, users):
+    """role:{name} grants that no account would hold after removing username (built-in roles excluded)."""
+    others = {role for name, info in users.items() if name != username for role in info["roles"]}
+    return {f"role:{role}" for role in users.get(username, {}).get("roles", ())
+            if role not in ROLES and role not in others}
+
+
 def rules_file_grants_lost(username, users, settings=None):
     """Rules file grants that removing username would leave without an account (D83).
 
     users: every account (name -> info with roles). Returns {grant: [folders]} for user:{username}
     and for each role:{name} that no built-in role or other account holds.
     """
-    others = {role for name, info in users.items() if name != username for role in info["roles"]}
-    lost_roles = {f"role:{role}" for role in users.get(username, {}).get("roles", ())
-                  if role not in ROLES and role not in others}
+    lost_roles = lost_role_grants(username, users)
     found = {}
     for folder, grant in _grant_folders(settings):
         if grant == f"user:{username}" or grant in lost_roles:
@@ -335,6 +344,12 @@ def may_add(username, folder):
     if is_admin(username):
         return False
     return _allowed(_rules, username, folder, "add")
+
+
+def may_change(username, file, override=None):
+    """Replace, delete or move a file: add rights on its folder and read rights on the file (D20)."""
+    folder = _parts(file)[:-1]
+    return bool(folder) and may_add(username, "/".join(folder)) and may_read(username, file, override)
 
 
 def may_move(username, source, destination):

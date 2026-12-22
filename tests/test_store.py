@@ -350,6 +350,11 @@ def test_changes_use_current_folder_permissions(root, tmp_path):
     access.load_rules(rules, USERS)
     refused(root, store.replace, "meera", file_id, b"two")
     refused(root, store.delete, "meera", file_id)
+    # Add rights without read rights are not enough to change a file (D20).
+    refused(root, store.replace, "finance_user", file_id, b"two")
+    refused(root, store.delete, "finance_user", file_id)
+    rules.write_text("HR: {add: [role:HR]}\nPolicies: {read: [role:Finance], add: [role:Finance]}\n")
+    access.load_rules(rules, USERS)
     store.replace("finance_user", file_id, b"two")
     store.delete("finance_user", file_id)
 

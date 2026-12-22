@@ -33,7 +33,7 @@ Goal: documents arrive through an upload page into a store only the server can r
 - Before saving, the page shows who will see the file. Saving into a folder everyone can read needs an extra confirmation.
 - Files go into a store only the server can read; staff have no other path to it.
 - Added files are indexed, replaced files re-indexed, moved files get their new folder's access, and deleted or removed files leave the search.
-- Anyone who may add to a folder may replace, delete or move files in it. A move needs add rights on both folders and shows the new audience.
+- Anyone who may add to a folder and read a file in it may replace, delete or move that file (D20). A move needs add rights on both folders and shows the new audience.
 - Uploaders can create empty folders wherever they may add files. The folder uses the existing read rules.
 - Uploaders can also create a new top-level folder and choose who may read it and add to it; the creator or the admin can change that later. Folders in the settings file always win (D82).
 - Uploaders can search readable files by name, folder or uploader. Results mark files in folders where they lack add rights as view only.

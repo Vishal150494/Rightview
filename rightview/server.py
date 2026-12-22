@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import re
+import unicodedata
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -482,8 +483,10 @@ class AuditClearResult:
 def _csv_cell(value):
     text = "" if value is None else str(value)
     # Spreadsheets run cells that start with these characters as formulas, also after a tab,
-    # a carriage return or leading spaces.
-    risky = text[:1] in ("=", "+", "-", "@", "\t", "\r") or text.lstrip(" ")[:1] in ("=", "+", "-", "@")
+    # a line break, a no-break space or other leading white space, and in their fullwidth forms
+    # (＝＋－＠), which NFKC folds to the plain signs.
+    risky = (text[:1] in ("\t", "\r", "\n", "\u00a0")
+             or unicodedata.normalize("NFKC", text).lstrip()[:1] in ("=", "+", "-", "@"))
     return "'" + text if risky else text
 
 
@@ -662,10 +665,12 @@ def _addable_folders(username, files, created_folders):
 
 def _upload_folder(username, folder, files, created_at):
     audience = _folder_audience(username, folder)
-    direct = [row for row in files if row["folder"] == folder]
+    # Counts and dates only include files the asker may read (D80), so an add-only folder
+    # does not reveal how many files others put there.
     readable = [row for row in files
                 if (row["folder"] == folder or row["folder"].startswith(folder + "/"))
                 and access.may_read(username, f"{row['folder']}/{row['name']}", row["override"])]
+    direct = [row for row in readable if row["folder"] == folder]
     last_added_at = max((row["added_at"] for row in readable if row["added_at"] is not None),
                         default=created_at)
     return UploadFolder(folder, audience.everyone, audience.readers, access.personal_owner(folder + "/x"),
@@ -770,9 +775,16 @@ def _confirm_audience(audience, confirmed):
         raise UploadConflict("confirm_everyone", "Confirm that everyone can read this folder.")
 
 
+def _override_of(file_id):
+    row = next((row for row in store.access_files() if row["file_id"] == file_id), None)
+    return None if row is None else row["override"]
+
+
 def _editable_file(file_id, username):
+    # Add rights on the folder and read rights on the file (D20); the same 404 otherwise, so an
+    # add-only account learns nothing about files it may not read.
     row = store.file_record(file_id)
-    if not access.may_add(username, row["folder"]):
+    if not access.may_change(username, f"{row['folder']}/{row['name']}", _override_of(file_id)):
         raise HTTPException(404, "File not found")
     return row
 
@@ -1123,7 +1135,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/files")
     def list_files(request: Request, user: Identity = Depends(require_uploader)) -> list[FileEntry]:
         with _file_operation(request):
-            return [_file_entry(row) for row in store.access_files() if access.may_add(user.username, row["folder"])]
+            return [_file_entry(row) for row in store.access_files()
+                    if access.may_change(user.username, f"{row['folder']}/{row['name']}", row["override"])]
 
     @app.get("/api/files/search")
     def search_files(request: Request, q: Annotated[str, StringConstraints(strip_whitespace=True,
@@ -1144,8 +1157,9 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                     matches.append((path, row))
             matches.sort(key=lambda match: match[0])
             matches.sort(key=lambda match: match[1]["added_at"] or "", reverse=True)
-            return [FileSearchResult(**asdict(_file_entry(row)), view_only=not access.may_add(username, row["folder"]))
-                    for _, row in matches[:50]]
+            return [FileSearchResult(**asdict(_file_entry(row)),
+                                     view_only=not access.may_change(username, path, row["override"]))
+                    for path, row in matches[:50]]
 
     def replace_pdf(request, file_id, username, name, data):
         with _file_operation(request, duplicate_detail="A file with that name already exists in this folder."):
@@ -1227,9 +1241,23 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             # A rules file grant would pass to any later account with the same name, and removing
             # the account would make the rules invalid for everyone, so refuse and change nothing (D83).
             # The same for a role only this account holds: the grant would become unknown.
-            lost = access.rules_file_grants_lost(username, accounts.all_users(), rules_path)
+            users = accounts.all_users()
+            lost = access.rules_file_grants_lost(username, users, rules_path)
             if lost:
                 raise HTTPException(409, _lost_grants_message(username, lost, Path(rules_path).name))
+            # The same for a file override granting a role only this account holds: a later account
+            # with that role would get the file back.
+            roles = access.lost_role_grants(username, users)
+            overridden = {}
+            for row in store.access_files():
+                for grant in row["override"] or ():
+                    if grant in roles:
+                        overridden.setdefault(grant, []).append(f"{row['folder']}/{row['name']}")
+            if overridden:
+                raise HTTPException(409, " ".join(
+                    [f"{username} is the last account with {grant}, which file overrides grant for: "
+                     f"{', '.join(sorted(paths))}." for grant, paths in sorted(overridden.items())]
+                    + ["Change those overrides first."]))
             try:
                 store.remove_account(user.username, username,
                                      lambda: accounts.remove_user(username, user.username))
