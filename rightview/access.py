@@ -193,11 +193,10 @@ def created_by(folder):
     return _created_by.get(_parts(folder))
 
 
-def rules_file_folders_naming(username, settings=None):
-    """Folders in the rules file that grant user:{username}: the loaded rules and the file on disk."""
-    grant = f"user:{username}"
-    found = {folder for folder, permissions in _yaml_grants.items()
-             if any(grant in grants for grants in permissions.values())}
+def _grant_folders(settings):
+    """(folder, grant) pairs from the loaded rules file and, if given, the file on disk."""
+    pairs = {(folder, grant) for folder, permissions in _yaml_grants.items()
+             for grants in permissions.values() for grant in grants if isinstance(grant, str)}
     if settings is not None:
         try:
             document = yaml.load(Path(settings).read_text(encoding="utf-8"), Loader=_RulesLoader)
@@ -205,11 +204,27 @@ def rules_file_folders_naming(username, settings=None):
             document = None
         if isinstance(document, dict):
             for path, permissions in document.items():
-                folder = _parts(path.rstrip("/\\"))
-                if folder and isinstance(permissions, dict) and any(
-                        isinstance(grants, list) and grant in grants for grants in permissions.values()):
-                    found.add(folder)
-    return sorted("/".join(folder) for folder in found)
+                folder = _parts(path.rstrip("/\\")) if isinstance(path, str) else ()
+                if folder and isinstance(permissions, dict):
+                    pairs.update((folder, grant) for grants in permissions.values() if isinstance(grants, list)
+                                 for grant in grants if isinstance(grant, str))
+    return pairs
+
+
+def rules_file_grants_lost(username, users, settings=None):
+    """Rules file grants that removing username would leave without an account (D83).
+
+    users: every account (name -> info with roles). Returns {grant: [folders]} for user:{username}
+    and for each role:{name} that no built-in role or other account holds.
+    """
+    others = {role for name, info in users.items() if name != username for role in info["roles"]}
+    lost_roles = {f"role:{role}" for role in users.get(username, {}).get("roles", ())
+                  if role not in ROLES and role not in others}
+    found = {}
+    for folder, grant in _grant_folders(settings):
+        if grant == f"user:{username}" or grant in lost_roles:
+            found.setdefault(grant, set()).add("/".join(folder))
+    return {grant: sorted(folders) for grant, folders in sorted(found.items())}
 
 
 def has_add_grant(username):

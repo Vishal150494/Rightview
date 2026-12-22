@@ -526,6 +526,17 @@ def _export_bound(value, end):
     return moment, moment.date().isoformat()
 
 
+def _lost_grants_message(username, lost, file_name):
+    parts = []
+    if f"user:{username}" in lost:
+        parts.append(f"{username} is named in {file_name} for: {', '.join(lost[f'user:{username}'])}.")
+    for grant, folders in lost.items():
+        if grant.startswith("role:"):
+            parts.append(f"{username} is the last account with {grant}, which {file_name} grants for: "
+                         f"{', '.join(folders)}.")
+    return " ".join(parts + ["Remove those grants and reload rules first."])
+
+
 def _access_file(row, usernames):
     path = f"{row['folder']}/{row['name']}"
     return AccessFile(row["file_id"], row["folder"], row["name"], row["status"],
@@ -1203,10 +1214,10 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 raise HTTPException(404, "User not found")
             # A rules file grant would pass to any later account with the same name, and removing
             # the account would make the rules invalid for everyone, so refuse and change nothing (D83).
-            named = access.rules_file_folders_naming(username, rules_path)
-            if named:
-                raise HTTPException(409, f"{username} is named in {Path(rules_path).name} for: {', '.join(named)}. "
-                                         "Remove those grants and reload rules first.")
+            # The same for a role only this account holds: the grant would become unknown.
+            lost = access.rules_file_grants_lost(username, accounts.all_users(), rules_path)
+            if lost:
+                raise HTTPException(409, _lost_grants_message(username, lost, Path(rules_path).name))
             try:
                 store.remove_account(user.username, username,
                                      lambda: accounts.remove_user(username, user.username))

@@ -319,3 +319,45 @@ def test_override_left_empty_by_a_removal_reads_for_nobody(client, loaded):
     assert all(hit["file_id"] != review for hit in found)
     row = next(row for row in client.get("/api/admin/access-map").json()["files"] if row["file_id"] == review)
     assert row["override"] == [] and row["readers"] == []
+
+
+def test_removing_the_last_account_with_a_role_the_rules_file_names_is_refused(client, tmp_path):
+    sign_in(client, "admin")
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(rules.read_text(encoding="utf-8") + "\nLegal:\n  read: [role:Legal]\n", encoding="utf-8")
+    assert add(client, "lex", roles=["Employee", "Legal"]).status_code == 201
+    assert client.post("/api/admin/rules/reload").status_code == 200
+    assert client.get("/api/admin/status").json()["rules_valid"] is True
+    assert access.may_read("lex", "Legal/x.pdf")
+
+    response = client.delete("/api/admin/users/lex")
+    assert response.status_code == 409
+    assert response.json() == {"detail": "lex is the last account with role:Legal, which rules.yaml grants for: "
+                                          "Legal. Remove those grants and reload rules first."}
+    assert accounts.get_user("lex") is not None
+    assert client.get("/api/admin/status").json()["rules_valid"] is True
+    assert access.may_read("lex", "Legal/x.pdf") and access.may_read("ananya", "Policies/x.pdf")
+    assert [row for row in account_audit() if row[1] == "user_remove"] == []
+
+    # Another account with the role: removing one of them is fine, and rules stay valid.
+    assert add(client, "lex2", roles=["Legal"]).status_code == 201
+    assert client.delete("/api/admin/users/lex").status_code == 200
+    assert client.get("/api/admin/status").json()["rules_valid"] is True
+    assert access.may_read("lex2", "Legal/x.pdf") and access.may_read("ananya", "Policies/x.pdf")
+
+
+def test_role_named_only_in_the_file_on_disk_also_blocks_removal(client, tmp_path):
+    sign_in(client, "admin")
+    assert add(client, "lex", roles=["Legal"]).status_code == 201
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(rules.read_text(encoding="utf-8") + "\nLegal:\n  read: [role:Legal]\n"
+                     "Legal/Contracts:\n  add: [role:Legal, user:lex]\n", encoding="utf-8")
+    response = client.delete("/api/admin/users/lex")
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "lex is named in rules.yaml for: Legal/Contracts. lex is the last account with role:Legal, which "
+        "rules.yaml grants for: Legal, Legal/Contracts. Remove those grants and reload rules first.")
+    assert accounts.get_user("lex") is not None
+    # Built-in roles never block: removing an HR account while another is HR, or the last Employee-only one.
+    assert add(client, "temp", roles=["Employee"]).status_code == 201
+    assert client.delete("/api/admin/users/temp").status_code == 200
