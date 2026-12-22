@@ -568,7 +568,21 @@ def remove_account(admin, username, delete_account):
                         username + REMOVED_CREATOR if creator else row["created_by"], row["path"]))
             changed.append({"folder": row["path"], "reader": username in readers,
                             "adder": username in adders, "creator": creator})
-        details = {"username": username} | ({"folders": changed} if changed else {})
+        # A per-file override naming the account loses that grant, so a later account with the same
+        # name inherits nothing. An override left empty stays as an empty list: nobody reads the file
+        # (D83), it never falls back to the folder rule.
+        grant = f"user:{username}"
+        files = []
+        for row in db.execute("""SELECT files.id, folder, name, grants FROM overrides
+                                 JOIN files ON files.id = overrides.file_id ORDER BY files.id""").fetchall():
+            grants = json.loads(row["grants"])
+            if grant not in grants:
+                continue
+            db.execute("UPDATE overrides SET grants = ? WHERE file_id = ?",
+                       (json.dumps([item for item in grants if item != grant]), row["id"]))
+            files.append({"file_id": row["id"], "folder": row["folder"], "name": row["name"], "removed": grant})
+        details = ({"username": username} | ({"folders": changed} if changed else {})
+                   | ({"files": files} if files else {}))
         db.execute("INSERT INTO audit (occurred_at, username, action, details) VALUES (?, ?, 'user_remove', ?)",
                    (datetime.now(UTC).isoformat(), admin, json.dumps(details)))
         delete_account()

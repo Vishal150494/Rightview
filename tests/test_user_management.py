@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rightview import access, accounts, store
+from rightview import search as search_module
 from rightview.server import create_app
 from test_access import SETTINGS
 from test_auth_api import login
@@ -263,3 +264,58 @@ def test_failed_account_removal_changes_no_folder_lists(client, monkeypatch):
     assert client.delete(f"/api/admin/users/{NEW}").status_code == 409
     assert store.top_folder_rules()[0]["readers"] == [NEW, "meera"]
     assert [row for row in account_audit() if row[1] == "user_remove"] == []
+
+
+def override_for(file_id):
+    return next(row["override"] for row in store.access_files() if row["file_id"] == file_id)
+
+
+def _review_id():
+    return next(row["id"] for row in store.ready_files() if row["name"].startswith("06_Performance_Review"))
+
+
+def test_removed_user_leaves_file_overrides_and_a_readded_name_gets_nothing(client, loaded):
+    sign_in(client, "admin")
+    secret = password()
+    assert add(client, "kiran", secret=secret).status_code == 201
+    review = _review_id()
+    path = "HR/Reviews/06_Performance_Review_2026_Rohan_Mehta.pdf"
+    assert client.put(f"/api/admin/files/{review}/override",
+                      json={"grants": ["role:HR", "user:kiran"]}).status_code == 200
+    assert access.may_read("kiran", path, ["role:HR", "user:kiran"])
+    found = search_module.search("kiran", "performance review 2026 Rohan Mehta", loaded, limit=100)
+    assert any(hit["file_id"] == review for hit in found)
+
+    assert client.delete("/api/admin/users/kiran").status_code == 200
+    assert override_for(review) == ["role:HR"]
+    removal = [row for row in account_audit() if row[1] == "user_remove"]
+    assert removal == [("admin", "user_remove", {"username": "kiran", "files": [
+        {"file_id": review, "folder": "HR/Reviews", "name": path.rsplit("/", 1)[1], "removed": "user:kiran"}]})]
+
+    assert add(client, "kiran", secret=secret).status_code == 201
+    kiran = TestClient(client.app)
+    sign_in_as(kiran, "kiran", secret)
+    hits = kiran.post("/api/search", json={"question": "performance review 2026 Rohan Mehta"}).json()["results"]
+    assert all(hit["file_id"] != review for hit in hits)
+    found = search_module.search("kiran", "performance review 2026 Rohan Mehta", loaded, limit=100)
+    assert all(hit["file_id"] != review for hit in found)
+    assert access.may_read("meera", path, override_for(review))
+
+
+def test_override_left_empty_by_a_removal_reads_for_nobody(client, loaded):
+    sign_in(client, "admin")
+    assert add(client, "kiran").status_code == 201
+    review = _review_id()
+    path = "HR/Reviews/06_Performance_Review_2026_Rohan_Mehta.pdf"
+    assert client.put(f"/api/admin/files/{review}/override", json={"grants": ["user:kiran"]}).status_code == 200
+    assert not access.may_read("meera", path, override_for(review))
+
+    assert client.delete("/api/admin/users/kiran").status_code == 200
+    # The override stays, empty: no one may read the file, never "back to the folder rule" or everyone.
+    assert override_for(review) == []
+    for name in ("meera", "rohan", "ananya", "finance_user"):
+        assert not access.may_read(name, path, override_for(review))
+    found = search_module.search("meera", "performance review 2026 Rohan Mehta", loaded, limit=100)
+    assert all(hit["file_id"] != review for hit in found)
+    row = next(row for row in client.get("/api/admin/access-map").json()["files"] if row["file_id"] == review)
+    assert row["override"] == [] and row["readers"] == []
