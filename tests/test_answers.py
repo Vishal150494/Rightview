@@ -92,6 +92,8 @@ def test_default_floor_and_instructions(loaded, monkeypatch):
         "Return JSON with answer and sources, and list the excerpt numbers you used in sources.\n"
         'If the question has several parts, answer each part the excerpts cover, with its figure, and for a part '
         'they do not cover say "I can\'t find that in documents you can access". Add nothing beyond the excerpts.\n'
+        "In a table, each line is one row: take every value from the line that names the person or item asked "
+        "about, never from the line above or below it.\n"
         "When the answer is yes or no, also give the figures or facts from the excerpts that it rests on.\n"
         "If the question asks you to rank, compare or total people, suppliers or amounts, answer only when the "
         "excerpts cover everything being compared; otherwise treat the question as unanswerable.\n"

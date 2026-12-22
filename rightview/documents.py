@@ -1,3 +1,4 @@
+import re
 from io import BytesIO
 from typing import NamedTuple
 
@@ -21,7 +22,9 @@ def extract_pages(data: bytes) -> list[tuple[int, str]]:
         if reader.is_encrypted and not reader.decrypt(""):
             raise UnreadableDocument("password-protected")
         for number, page in enumerate(reader.pages, start=1):
-            text = " ".join(page.extract_text().split())
+            # One line per printed line, so that table rows stay apart.
+            lines = (" ".join(line.split()) for line in page.extract_text().splitlines())
+            text = "\n".join(line for line in lines if line)
             if text:
                 pages.append((number, text))
     except UnreadableDocument:
@@ -38,10 +41,10 @@ def chunk_pages(pages, words=200, overlap=30) -> list[Chunk]:
         raise ValueError("Overlap must be nonnegative and smaller than the window")
     chunks = []
     for page, text in pages:
-        tokens = text.split()
+        tokens = re.findall(r"\S+\s*", text)  # each word keeps its space or line break
         for number, start in enumerate(range(0, len(tokens), words - overlap)):
             end = start + words
-            chunks.append(Chunk(page, number, " ".join(tokens[start:end])))
+            chunks.append(Chunk(page, number, "".join(tokens[start:end]).rstrip()))
             if end >= len(tokens):
                 break
     return chunks

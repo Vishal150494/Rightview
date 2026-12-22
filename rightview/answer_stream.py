@@ -12,6 +12,7 @@ from .answer_queue import BUSY, STOPPED, QueueBusy, QueueStopped
 from .embeddings import EmbeddingError
 from .lock import locked
 from .models import MODEL_FAILURE, ModelError
+from .rows import narrowed_to_named_row, wrong_row
 from .streaming import AnswerDecoder
 
 
@@ -51,6 +52,18 @@ async def _next_fragment(fragments, deadline):
         raise ModelError(MODEL_FAILURE) from None
 
 
+async def _quiet_reply(model, messages, deadline):
+    decoder = AnswerDecoder()
+    fragments = model.stream(messages)
+    try:
+        while (fragment := await _next_fragment(fragments, deadline)) is not None:
+            decoder.feed(fragment)
+        return decoder.finish()
+    finally:
+        with CancelScope(shield=True):
+            await fragments.aclose()
+
+
 async def _events(queue, ticket, row_id, username, question, personal, embedder, model, excerpts):
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
@@ -88,6 +101,14 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             finally:
                 with CancelScope(shield=True):
                     await fragments.aclose()
+            if (reply is not None and wrong_row(question, reply["answer"], sent)
+                    and await to_thread.run_sync(check_access) is not None):
+                # Ask once more with only the named row. The final event replaces the streamed text.
+                reply = await _quiet_reply(model, answers._messages(
+                    username, user["employee_folder"], narrowed_to_named_row(question, sent), question,
+                    full_name=user["full_name"]), deadline)
+                if wrong_row(question, reply["answer"], sent):
+                    reply = {"answer": answers.REFUSAL, "sources": []}
         result = await to_thread.run_sync(_finalize, queue, row_id, sent, counts, reply, recheck)
     except QueueStopped:
         return

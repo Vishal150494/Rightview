@@ -4,6 +4,8 @@ from . import index, store
 from .documents import UnreadableDocument, chunk_pages, extract_pages
 from .lock import locked
 
+CHUNK_FORMAT = 2  # 2: line breaks kept
+
 
 @locked
 def add(username, folder, name, data, embedder):
@@ -43,6 +45,11 @@ def file_label(row):
     return f"{row['folder']} / {stem}"
 
 
+def label_hash(row):
+    """Changes with the label or the chunk text format, so reconcile re-indexes the file."""
+    return sha256(f"{CHUNK_FORMAT}\n{file_label(row)}".encode("utf-8")).hexdigest()
+
+
 @locked
 def index_file(file_id, embedder):
     row = store.file_record(file_id)
@@ -65,7 +72,7 @@ def index_file(file_id, embedder):
     index.delete_file(file_id)
     label = file_label(row)
     vectors = embedder.embed_documents([f"{label}\n{chunk.text}" for chunk in chunks])
-    index.add_chunks(file_id, fingerprint, chunks, vectors, label_hash=sha256(label.encode("utf-8")).hexdigest())
+    index.add_chunks(file_id, fingerprint, chunks, vectors, label_hash=label_hash(row))
     if index.count(file_id) != len(chunks):
         raise RuntimeError("Indexed chunk count differs from the document")
     store.mark_ready(file_id, fingerprint, len(chunks))

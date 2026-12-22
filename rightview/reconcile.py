@@ -46,7 +46,7 @@ def reconcile(embedder):
             continue
 
         if status == "ready":
-            label_hash = sha256(pipeline.file_label(row).encode("utf-8")).hexdigest()
+            label_hash = pipeline.label_hash(row)
             if (total == row["chunk_count"] == distinct and fingerprints == {row["fingerprint"]}
                     and label_hashes == {label_hash}):
                 continue
