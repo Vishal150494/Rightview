@@ -1,63 +1,86 @@
 """Catch a value copied from a neighbouring table row (acceptance test B4).
 
-Narrow on purpose. It acts only when the question names one person, exactly one table row starts with
-that name, and the answer's only number is the last-column value of another row instead.
+Narrow on purpose. It acts only when the question asks for one person's value in a table's last column,
+by the column's heading ("Vikram Shah's extension", "the extension of Vikram"), and the answer holds
+another row's value instead of that person's.
 """
 
 import re
 
 
-NAME = re.compile(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b")
-ROW = re.compile(r"^[A-Z][a-z]+ [A-Z][a-z]+ .*?(\d[\d,]*)$")
-QUESTION_WORDS = {"Are", "Can", "Did", "Do", "Does", "Has", "How", "Is", "The", "Was", "What", "When",
-                  "Where", "Which", "Who", "Will"}
-MIN_OTHER_ROWS = 2
+ROW = re.compile(r"^([A-Z][a-z]+) ([A-Z][a-z]+) .*?(\d[\d,]*)$")
+NUMBER = re.compile(r"\d+(?:,\d+)*")
+# Words that may stand between the name and the heading: "Vikram Shah's office extension".
+FILLERS = r"(?:(?:current|desk|internal|office|phone|telephone) )?"
 
 
-def _names(question):
-    found = set()
-    for match in NAME.findall(question):
-        words = match.split()
-        while words and words[0] in QUESTION_WORDS:
-            words.pop(0)
-        if len(words) > 1:
-            found.add(" ".join(words))
-    return found
+def _numbers(text):
+    return {run.replace(",", "") for run in NUMBER.findall(text)}
 
 
-def _value(row):
-    match = ROW.match(row)
-    return match.group(1).replace(",", "") if match else None
+def _tables(text):
+    """(heading of the last column, rows) for each run of table rows under a heading line."""
+    heading, rows = None, []
+    for line in text.splitlines():
+        if ROW.match(line):
+            rows.append(line)
+            continue
+        if heading and rows:
+            yield heading, rows
+        words = line.split()
+        heading, rows = words[-1].casefold() if words and words[-1].isalpha() else None, []
+    if heading and rows:
+        yield heading, rows
 
 
-def _table(question, hits):
-    """(named row, values of the other rows in its table), or None when the check does not apply."""
-    names = _names(question)
-    if len(names) != 1:
-        return None
-    name = names.pop()
+def _asks_for(question, name, heading):
+    name, heading = re.escape(name), re.escape(heading)
+    return bool(re.search(rf"\b{name}(?:['’]s?)? {FILLERS}{heading}\b", question)
+                or re.search(rf"\b{heading}(?: number)? (?:of|for) {name}\b(?!['’]| [a-z]+['’])", question))
+
+
+def _find(question, hits):
+    """(named row, values of the other rows), or None when the check does not apply."""
+    question = " ".join(question.casefold().split())
     named, others = set(), set()
     for hit in hits:
-        rows = [line for line in hit["text"].splitlines() if ROW.match(line)]
-        mine = [line for line in rows if line.startswith(name + " ")]
-        if mine and len(rows) - len(mine) >= MIN_OTHER_ROWS:
-            named.update(mine)
-            others.update(_value(line) for line in rows if line not in mine)
-    return (named.pop(), others) if len(named) == 1 else None
+        for heading, rows in _tables(hit["text"]):
+            matches = [ROW.match(line) for line in rows]
+            firsts = [match[1].casefold() for match in matches]
+            mine = set()
+            # A question that also names someone else is a comparison: leave it alone.
+            mentioned = sum(bool(re.search(rf"\b{re.escape(first)}\b", question)) for first in set(firsts))
+            for line, match in zip(rows, matches):
+                first, last = match[1].casefold(), match[2].casefold()
+                # A first name alone counts only when it names one row of the table.
+                names = [f"{first} {last}"] + ([first] if firsts.count(first) == 1 else [])
+                if any(_asks_for(question, name, heading) for name in names):
+                    mine.add(line)
+            if len(mine) == 1 and mentioned == 1:
+                named |= mine
+                others |= {match[3].replace(",", "") for line, match in zip(rows, matches) if line not in mine}
+    return (named.pop(), others) if len(named) == 1 and others else None
+
+
+def applies(question, hits):
+    return _find(question, hits) is not None
 
 
 def wrong_row(question, answer, hits):
-    table = _table(question, hits)
-    if table is None:
+    found = _find(question, hits)
+    if found is None:
         return False
-    row, others = table
-    numbers = {run.replace(",", "") for run in re.findall(r"\d+(?:,\d+)*", answer)}
-    return len(numbers) == 1 and numbers <= others - {_value(row)} and not numbers <= set(
-        run.replace(",", "") for run in re.findall(r"\d+(?:,\d+)*", row))
+    row, others = found
+    value = ROW.match(row)[3].replace(",", "")
+    numbers = _numbers(answer)
+    return value not in numbers and bool(numbers & (others - _numbers(row)))
 
 
 def narrowed_to_named_row(question, hits):
     """The same excerpts without the other people's rows."""
-    row, _ = _table(question, hits)
-    return [{**hit, "text": "\n".join(line for line in hit["text"].splitlines()
-                                      if line == row or not ROW.match(line))} for hit in hits]
+    row, _ = _find(question, hits)
+    narrowed = []
+    for hit in hits:
+        drop = {line for _, rows in _tables(hit["text"]) if row in rows for line in rows if line != row}
+        narrowed.append({**hit, "text": "\n".join(l for l in hit["text"].splitlines() if l not in drop)})
+    return narrowed

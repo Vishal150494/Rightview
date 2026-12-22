@@ -246,3 +246,10 @@ def test_audience_and_folder_access_reveal_nothing_about_folders_you_cannot_use(
     assert audience(client, "Finance/New").json()["can_add"] is True
     sign_in(client, "admin")
     assert client.get("/api/upload/folder-access", params={"folder": "Legal"}).status_code == 200
+
+
+@pytest.mark.parametrize("folder", ["PoIicies", "Po1icies", "F1nance", "H R", "HR-", "(HR)", "P\u00f3licies"])
+def test_names_that_read_like_an_existing_folder_conflict(app_client, folder):
+    client, _, _ = app_client
+    sign_in(client, "meera")
+    assert client.post("/api/folders", json={"folder": folder, "readers": []}).status_code == 409

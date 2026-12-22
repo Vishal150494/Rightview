@@ -509,11 +509,11 @@ def create_folder(username, folder):
 
 
 def _top_level_taken(db, folder):
-    key = access.folder_key(folder)
+    key = access.lookalike_key(folder)
     names = {path.split("/")[0] for path in access.rule_folders()}
     for table, column in (("files", "folder"), ("folders", "path")):
         names.update(row[0].split("/")[0] for row in db.execute(f"SELECT DISTINCT {column} FROM {table}"))
-    return any(access.folder_key(name) == key for name in names)
+    return any(access.lookalike_key(name) == key for name in names)
 
 
 def create_top_folder(username, folder, readers, everyone, adders):

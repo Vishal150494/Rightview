@@ -37,6 +37,8 @@ def test_neighbouring_value_is_caught(answer):
 @pytest.mark.parametrize("question, answer", [
     (QUESTION, "120"),
     (QUESTION, "Vikram Shah's extension is 120, not 201."),
+    ("Who should Rohan Mehta call in HR, and on what extension?", "Meera Iyer, extension 105."),
+    ("What is the extension of Vikram Shah's manager?", "201"),
     (QUESTION, "I can't find that in documents you can access."),
     ("Is Vikram Shah's extension lower than Sandeep Kulkarni's?", "201"),
     ("What is the Plant Head's extension?", "201"),
@@ -44,6 +46,21 @@ def test_neighbouring_value_is_caught(answer):
 ])
 def test_other_answers_are_left_alone(question, answer):
     assert not wrong_row(question, answer, hits())
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("what is vikram shah's extension?", "201"),
+    ("What is Vikram's extension number?", "201"),
+    ("What is the extension number of Vikram Shah?", "201 [1]"),
+    (QUESTION, "As of November 2026, it is 201."),
+])
+def test_other_phrasings_are_caught(question, answer):
+    assert wrong_row(question, answer, hits())
+
+
+def test_another_table_without_that_heading_does_not_switch_the_check_off():
+    register = {"text": "Name Bonus\nVikram Shah Finance 90000\nVikram Shah Payroll 80000\nMeera Iyer HR 70000"}
+    assert wrong_row(QUESTION, "201", hits() + [register])
 
 
 def test_a_form_that_mentions_the_name_is_not_a_table():

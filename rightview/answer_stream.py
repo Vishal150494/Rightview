@@ -12,7 +12,7 @@ from .answer_queue import BUSY, STOPPED, QueueBusy, QueueStopped
 from .embeddings import EmbeddingError
 from .lock import locked
 from .models import MODEL_FAILURE, ModelError
-from .rows import narrowed_to_named_row, wrong_row
+from .rows import applies, narrowed_to_named_row, wrong_row
 from .streaming import AnswerDecoder
 
 
@@ -83,11 +83,13 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             last_release = None
             messages = answers._messages(username, user["employee_folder"], sent, question,
                                          full_name=user["full_name"])
+            # An answer that may need the row check is shown only once it has passed.
+            held = applies(question, sent)
             fragments = model.stream(messages)
             try:
                 while (fragment := await _next_fragment(fragments, deadline)) is not None:
                     text = decoder.feed(fragment)
-                    if text:
+                    if text and not held:
                         buffer.append(text)
                     if buffer and (last_release is None or monotonic() - last_release >= DELTA_INTERVAL):
                         if await to_thread.run_sync(check_access) is None:
@@ -106,7 +108,7 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
                 # Ask once more with only the named row. The final event replaces the streamed text.
                 reply = await _quiet_reply(model, answers._messages(
                     username, user["employee_folder"], narrowed_to_named_row(question, sent), question,
-                    full_name=user["full_name"]), deadline)
+                    full_name=user["full_name"]), current_time() + GENERATION_TIMEOUT)
                 if wrong_row(question, reply["answer"], sent):
                     reply = {"answer": answers.REFUSAL, "sources": []}
         result = await to_thread.run_sync(_finalize, queue, row_id, sent, counts, reply, recheck)

@@ -1,5 +1,5 @@
 from pathlib import Path
-from unicodedata import normalize
+from unicodedata import category, normalize
 
 import yaml
 
@@ -78,6 +78,13 @@ def _members(grants, folder, users):
 def folder_key(name):
     """Compare top-level folder names the way people read them: case and width folded."""
     return normalize("NFKC", name).strip().casefold()
+
+
+def lookalike_key(name):
+    """Main folder names that read alike share a key: case, accents, spaces, signs, I/l/1/i and O/0."""
+    plain = "".join(c for c in normalize("NFKD", normalize("NFKC", name)) if not "\u0300" <= c <= "\u036f")
+    kept = "".join(c for c in plain.casefold() if category(c)[0] in "LMN")
+    return kept.translate(str.maketrans("i1\u01310", "lllo"))
 
 
 def _catalog_members(grants, users):
