@@ -241,8 +241,8 @@ def test_removed_user_leaves_app_folder_lists_and_a_new_account_does_not_inherit
             assert not access.may_read(name, f"{folder}/x.pdf") and not access.may_add(name, folder)
     assert access.created_by("Lena Team") == "lena (removed)"
     sign_in_as(lena, "lena", "Lena-again-12345")
-    assert lena.get("/api/upload/folder-access", params={"folder": "Lena Team"}).status_code == 403
-    assert lena.patch("/api/folders/Lena Team", json={"readers": ["lena"], "everyone": False, "adders": []}).status_code == 403
+    assert lena.get("/api/upload/folder-access", params={"folder": "Lena Team"}).status_code == 404
+    assert lena.patch("/api/folders/Lena Team", json={"readers": ["lena"], "everyone": False, "adders": []}).status_code == 404
     # The admin can still edit it, and the removed creator is not put back on the lists.
     response = client.patch("/api/folders/Lena Team", json={"readers": ["rohan"], "everyone": False, "adders": []})
     assert response.status_code == 200

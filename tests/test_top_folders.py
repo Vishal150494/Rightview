@@ -189,10 +189,10 @@ def test_create_validation_and_permissions(app_client):
     assert listed["Projects"]["can_edit_access"] is False
     assert audience(client, "Projects/Sub").json()["usernames"] == ["meera", "rohan"]
     assert create(client, "Projects/Sub").status_code == 201
-    assert edit(client, "Projects", ["finance_user"]).status_code == 403
-    assert client.get("/api/upload/folder-access", params={"folder": "Projects"}).status_code == 403
+    assert edit(client, "Projects", ["finance_user"]).status_code == 404
+    assert client.get("/api/upload/folder-access", params={"folder": "Projects"}).status_code == 404
     sign_in(client, "rohan")
-    assert edit(client, "Projects", []).status_code == 403
+    assert edit(client, "Projects", []).status_code == 404
     assert client.get("/api/upload/people").status_code == 403
     sign_in(client, "meera")
     people = client.get("/api/upload/people").json()
@@ -217,3 +217,31 @@ def test_leak_check_is_unaffected(app_client):
     sign_in(client, "admin")
     run = client.post("/api/admin/leak-check", json={"kind": "quick"}).json()
     assert run["summary"] == {"pass": 26, "leak": 0, "right": None, "wrong": None}
+
+
+def test_audience_and_folder_access_reveal_nothing_about_folders_you_cannot_use(app_client):
+    client, _, _ = app_client
+    sign_in(client, "meera")
+    assert create(client, "Legal", readers=["rohan"], adders=[]).status_code == 201
+    for user in ("ananya", "finance_user", "rohan"):
+        sign_in(client, user)
+        answers = {}
+        for folder in ("Legal", "Legal/Contracts", "Nowhere", "Nowhere/Deeper"):
+            response = audience(client, folder)
+            answers[folder] = (response.status_code, response.json())
+        assert all(value == (403, {"detail": "Adding files to this folder is not allowed"})
+                   for value in answers.values()), (user, answers)
+        access_answers = [client.get("/api/upload/folder-access", params={"folder": folder})
+                          for folder in ("Legal", "Nowhere", "HR")]
+        assert all(response.status_code == 404 and response.json() == {"detail": "Folder not found"}
+                   for response in access_answers), user
+        assert edit(client, "Legal", ["ananya"]).json() == {"detail": "Folder not found"}
+    # The creator and the admin still get both answers; uploaders get the audience of folders they may add to.
+    sign_in(client, "meera")
+    assert audience(client, "Legal").json()["usernames"] == ["meera", "rohan"]
+    assert audience(client, "HR/Reviews/New").status_code == 200
+    assert client.get("/api/upload/folder-access", params={"folder": "Legal"}).json()["readers"] == ["meera", "rohan"]
+    sign_in(client, "finance_user")
+    assert audience(client, "Finance/New").json()["can_add"] is True
+    sign_in(client, "admin")
+    assert client.get("/api/upload/folder-access", params={"folder": "Legal"}).status_code == 200

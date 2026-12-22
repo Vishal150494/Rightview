@@ -83,9 +83,7 @@ def test_s3_upload_and_audience(upload_client):
                 "rule_folder": PAYSLIPS, "override": False, "usernames": ["meera", "rohan"]}
     assert audience(client, PAYSLIPS).json() == expected
     assert audience(client, PAYSLIPS + "/November").json() == expected
-    assert audience(client, "Unmapped").json() == {
-        "can_add": False, "everyone": False, "readers": [], "rule_folder": None, "override": False,
-        "usernames": []}
+    assert audience(client, "Unmapped").json() == {"detail": "Adding files to this folder is not allowed"}
 
     result = add(client)
     file_id = result["file_id"]
@@ -96,7 +94,7 @@ def test_s3_upload_and_audience(upload_client):
         assert found(client, file_id, "Velvet comet marks the uploaded slip") is visible
     sign_in(client, "rohan")
     assert client.get("/api/upload/folders").json() == []
-    assert audience(client, "Policies").json()["can_add"] is False
+    assert audience(client, "Policies").status_code == 403
     before = writes()
     assert upload(client, "Policies", confirm="true").status_code == 403
     assert writes() == before

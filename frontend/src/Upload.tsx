@@ -66,7 +66,13 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const paths = useMemo(() => [...new Set(queue.filter(row => row.state === 'Waiting').map(row => row.folder))], [queue])
   useEffect(() => {
     let active = true
-    Promise.all(paths.map(async folder => [folder, await api(cache, '/api/upload/audience', 'GET', { folder })] as const)).then(results => {
+    // The server answers only for folders you may add to (403 otherwise, D82): those rows say you can't add there.
+    const denied: Audience = { can_add: false, everyone: false, readers: [], rule_folder: null, override: false, usernames: [] }
+    const audienceOf = (folder: string) => api(cache, '/api/upload/audience', 'GET', { folder }).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 403) return denied
+      throw e
+    })
+    Promise.all(paths.map(async folder => [folder, await audienceOf(folder)] as const)).then(results => {
       if (active) setAudiences(Object.fromEntries(results))
     }).catch(e => { if (active) setError(detail(e)) })
     return () => { active = false }
@@ -157,7 +163,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       <div className="min-w-0 space-y-4">
         {paths.map(folder => <div key={folder} className="min-w-0 [overflow-wrap:anywhere]">{audiences[folder] && <div className={'flex gap-2 rounded-[14px] border p-4 text-sm ' + (audiences[folder].everyone ? 'border-warning-foreground bg-warning-soft text-warning-foreground' : 'border-info bg-muted text-foreground')}>
           {audiences[folder].everyone ? <Globe aria-hidden="true" className="size-5 shrink-0" /> : <Info aria-hidden="true" className="size-5 shrink-0 text-info" />}
-          <div className="min-w-0"><p>Who will see files in {folder}: {names(audiences[folder])}</p>{!audiences[folder].can_add && <p>You can't add files to {folder}</p>}{audiences[folder].everyone && <Label className="min-h-11 min-w-0 items-center leading-normal [overflow-wrap:anywhere]"><input type="checkbox" className="shrink-0" checked={!!checks[folder]} onChange={e => setChecks({ ...checks, [folder]: e.target.checked })} /> I understand everyone in the company can read files in {folder}</Label>}</div>
+          <div className="min-w-0">{audiences[folder].can_add ? <p>Who will see files in {folder}: {names(audiences[folder])}</p> : <p>You can't add files to {folder}</p>}{audiences[folder].everyone && <Label className="min-h-11 min-w-0 items-center leading-normal [overflow-wrap:anywhere]"><input type="checkbox" className="shrink-0" checked={!!checks[folder]} onChange={e => setChecks({ ...checks, [folder]: e.target.checked })} /> I understand everyone in the company can read files in {folder}</Label>}</div>
         </div>}</div>)}
         <div className="min-w-0 space-y-4 rounded-[14px] border border-border bg-card p-4 shadow-card">
           <h2 className="font-semibold">{queue.length} {queue.length === 1 ? 'file' : 'files'} chosen</h2>

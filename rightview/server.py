@@ -693,11 +693,11 @@ def _refresh_folder_rules(state):
 
 
 def _top_folder_access(folder, user):
+    # The same 404 for a folder that does not exist and one that is not yours, so nobody can
+    # learn which folders exist or who reads them (D82).
     creator = access.created_by(folder)
-    if creator is None or "/" in folder:
+    if creator is None or "/" in folder or (user.username != creator and "Admin" not in user.roles):
         raise HTTPException(404, "Folder not found")
-    if user.username != creator and "Admin" not in user.roles:
-        raise HTTPException(403, "Only the person who created this folder or an admin can change who can read it.")
     row = next(row for row in store.top_folder_rules() if row["path"] == folder)
     return FolderAccess(folder, creator, row["readers"], row["everyone"], row["adders"])
 
@@ -745,6 +745,9 @@ def _file_entry(row):
 
 
 def _file_audience(username, folder, file_id):
+    # Only for folders the caller may add to; the same 403 whether the folder exists or not (D82).
+    if not access.may_add(username, folder):
+        raise HTTPException(403, "Adding files to this folder is not allowed")
     audience = _folder_audience(username, folder)
     if file_id is not None:
         _editable_file(file_id, username)

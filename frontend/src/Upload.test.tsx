@@ -35,6 +35,25 @@ test('shows the audience before uploading', async () => {
   expect(await screen.findByText('Who will see files in HR: meera')).toBeTruthy()
 })
 
+test('a folder the server will not describe says you cannot add there', async () => {
+  history.replaceState(null, '', '/upload')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ detail: 'Adding files to this folder is not allowed' }, { status: 403 })
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<App />)
+  await openUploadForm()
+  const picker = await screen.findByLabelText('Choose files')
+  fireEvent.change(picker, { target: { files: [new File(['pdf'], 'a.pdf', { type: 'application/pdf' })] } })
+  expect((await screen.findAllByText("You can't add files to HR")).length).toBeGreaterThan(0)
+  expect(screen.queryByText(/Who will see files in HR/)).toBeNull()
+  expect(screen.queryByText('Adding files to this folder is not allowed')).toBeNull()
+})
+
 test.each(['Choose files', 'Choose folder'])('%s can queue the same file again after saving', async label => {
   const directory = label === 'Choose folder'
   if (directory) Object.defineProperty(HTMLInputElement.prototype, 'webkitdirectory', { configurable: true, value: false })
