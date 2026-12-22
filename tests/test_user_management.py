@@ -92,6 +92,8 @@ def test_add_reset_and_remove_user(client, caplog):
 
 @pytest.mark.parametrize("fields", [
     {"username": "a"}, {"username": "Upper"}, {"username": "a b"}, {"username": "x" * 33},
+    {"username": ".."}, {"username": "..."}, {"username": "a..b"}, {"username": "ab.."}, {"username": ".kiran"},
+    {"username": "_kiran"}, {"username": "-kiran"},
     {"roles": []}, {"roles": ["HR", "Admin"]}, {"roles": ["9x"]}, {"roles": ["HR", "HR"]},
     {"employee_folder": "HR/Payslips/A/B"}, {"employee_folder": ".."}, {"password": "short-pass1"},
     {"password": "€" * 25}, {"extra": True},
@@ -361,3 +363,16 @@ def test_role_named_only_in_the_file_on_disk_also_blocks_removal(client, tmp_pat
     # Built-in roles never block: removing an HR account while another is HR, or the last Employee-only one.
     assert add(client, "temp", roles=["Employee"]).status_code == 201
     assert client.delete("/api/admin/users/temp").status_code == 200
+
+
+def test_username_rule_message_and_demo_names(client):
+    sign_in(client, "admin")
+    assert add(client, "a..b").json() == {"detail": "Usernames use 2 to 32 lowercase letters, digits, _, . or -, "
+                                                    "start with a letter or digit and have no two dots in a row."}
+    for name in ("meera", "rohan", "ananya", "finance_user", "admin"):
+        assert accounts.get_user(name) is not None
+    for name in ("k2", "9lives", "kiran.n-1", "a.b_c-d"):
+        assert add(client, name).status_code == 201
+    for name in ("..", ".x", "a..b"):
+        with pytest.raises(ValueError, match="Invalid username"):
+            accounts.create_user(name, password(), ["Employee"], None)

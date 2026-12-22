@@ -62,7 +62,7 @@ def _password_bytes(password):
 
 
 def create_user(username, password, roles, employee_folder, *, full_name=None, update=False):
-    if not re.fullmatch("[a-z0-9_.-]+", username):
+    if not re.fullmatch("[a-z0-9][a-z0-9_.-]*", username) or ".." in username:
         raise ValueError("Invalid username")
     # Roles beyond the built-in ones are allowed so rules can name them (D83).
     if (not isinstance(roles, list) or not roles or len(set(roles)) != len(roles)

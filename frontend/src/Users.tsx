@@ -13,7 +13,7 @@ import { dialogPopup } from './folderPeople'
 type User = components['schemas']['AccessUser']
 type Action = { kind: 'reset' | 'remove', user: User } | { kind: 'add' }
 
-const usernamePattern = /^[a-z0-9_.-]{2,32}$/
+const usernamePattern = /^(?!.*\.\.)[a-z0-9][a-z0-9_.-]{1,31}$/
 const menuItem = 'flex min-h-11 cursor-default items-center rounded-lg px-3 outline-none data-highlighted:bg-muted'
 const check = 'flex min-h-11 min-w-0 items-center gap-2 [overflow-wrap:anywhere]'
 
@@ -53,7 +53,7 @@ function AddUser({ roles, done }: { roles: string[], done: (text: string) => Pro
   const [busy, setBusy] = useState(false)
   const allRoles = [...chosen, ...other.split(',').map(role => role.trim()).filter(Boolean)]
   async function save() {
-    const problem = !usernamePattern.test(username) ? 'Usernames use 2 to 32 lowercase letters, digits, _, . or -.'
+    const problem = !usernamePattern.test(username) ? 'Usernames use 2 to 32 lowercase letters, digits, _, . or -, start with a letter or digit and have no two dots in a row.'
       : !allRoles.length ? 'Choose at least one role.' : passwordProblem(password, confirm)
     setError(problem)
     if (problem || busy) return
@@ -71,7 +71,7 @@ function AddUser({ roles, done }: { roles: string[], done: (text: string) => Pro
     <Dialog.Title className="font-semibold">Add user</Dialog.Title>
     <div className="space-y-1"><Label htmlFor="add-username">Username</Label>
       <Input id="add-username" autoComplete="off" value={username} onChange={e => setUsername(e.target.value)} />
-      <p className="text-sm text-subtle-foreground">2 to 32 lowercase letters, digits, _, . or -.</p></div>
+      <p className="text-sm text-subtle-foreground">2 to 32 lowercase letters, digits, _, . or -, starting with a letter or digit.</p></div>
     <div className="space-y-1"><Label htmlFor="add-full-name">Full name</Label>
       <Input id="add-full-name" autoComplete="off" value={fullName} onChange={e => setFullName(e.target.value)} /></div>
     <fieldset className="min-w-0 space-y-1"><legend className="font-semibold">Roles</legend>

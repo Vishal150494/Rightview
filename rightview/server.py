@@ -351,7 +351,8 @@ class FolderPerson:
     can_add: bool
 
 
-Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_.-]{2,32}$")]
+# Starts with a letter or digit; ".." is refused in add_user (D83).
+Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]{1,31}$")]
 Password = Annotated[str, StringConstraints(max_length=200)]
 
 
@@ -700,6 +701,10 @@ def _top_folder_access(folder, user):
         raise HTTPException(404, "Folder not found")
     row = next(row for row in store.top_folder_rules() if row["path"] == folder)
     return FolderAccess(folder, creator, row["readers"], row["everyone"], row["adders"])
+
+
+USERNAME_RULE = ("Usernames use 2 to 32 lowercase letters, digits, _, . or -, start with a letter or digit "
+                 "and have no two dots in a row.")
 
 
 def _check_new_password(password):
@@ -1188,6 +1193,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
 
     @app.post("/api/admin/users", status_code=201)
     def add_user(body: NewUserBody, user: Identity = Depends(require_admin)) -> AccessUser:
+        if ".." in body.username:
+            raise HTTPException(422, USERNAME_RULE)
         _check_new_password(body.password)
         roles = body.roles
         if (len(set(roles)) != len(roles)

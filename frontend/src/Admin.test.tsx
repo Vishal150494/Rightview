@@ -451,9 +451,13 @@ test('admin adds a user with roles, other role and employee folder', async () =>
     ? Response.json({ username: 'kiran', roles: ['Employee', 'Sales'], employee_folder: 'Kiran', full_name: 'Kiran Nair' }, { status: 201 }) : undefined)
   fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Add user' }))
-  fireEvent.change(dialog.getByLabelText('Username'), { target: { value: 'Kiran' } })
-  fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
-  expect(await dialog.findByText('Usernames use 2 to 32 lowercase letters, digits, _, . or -.')).toBeTruthy()
+  const rule = 'Usernames use 2 to 32 lowercase letters, digits, _, . or -, start with a letter or digit and have no two dots in a row.'
+  for (const bad of ['Kiran', '..', '.kiran', 'ki..ran', '_kiran']) {
+    fireEvent.change(dialog.getByLabelText('Username'), { target: { value: bad } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
+    expect(await dialog.findByText(rule)).toBeTruthy()
+  }
+  expect(calls(request, '/api/admin/users').filter((call: [string, RequestInit]) => call[1]?.method === 'POST')).toHaveLength(0)
   fireEvent.change(dialog.getByLabelText('Username'), { target: { value: 'kiran' } })
   fireEvent.change(dialog.getByLabelText('Full name'), { target: { value: 'Kiran Nair' } })
   expect(dialog.getAllByRole('checkbox').map(box => box.parentElement!.textContent)).toEqual(usersPage.roles)
