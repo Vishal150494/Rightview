@@ -313,6 +313,7 @@ def test_files_added_in_goes_then_select_all_delete_and_delete_folder(login, tmp
           headers: {'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token}})).status }""", folder)
     assert status == 201
     meera.reload()
+    expect(meera.get_by_role("heading", name=re.compile("^Files in"))).to_be_visible()
     select_folder(meera, folder)
     names = [unique("bulk") + ".pdf" for _ in range(3)]
     paths = [str(write_pdf(tmp_path, name, ["Bulk delete sentinel " + name])) for name in names]
@@ -331,7 +332,7 @@ def test_files_added_in_goes_then_select_all_delete_and_delete_folder(login, tmp
     dialog = meera.get_by_role("dialog", name="Delete 3 files?")
     for name in names:
         expect(dialog.get_by_text(name)).to_be_visible()
-    no_sideways_scroll(meera)
+    assert no_sideways_scroll(meera)
     dialog.get_by_role("button", name="Delete 3 files").click()
     expect(dialog).to_be_hidden(timeout=30_000)
     assert not set(names) & set(search_names(meera, "Bulk delete sentinel " + names[0]))
