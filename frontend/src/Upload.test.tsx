@@ -896,3 +896,47 @@ test('a file that cannot be deleted is named and the others are still deleted', 
   expect(deleted).toEqual([3])
   expect(screen.getByText('f1.pdf', { selector: '.font-medium' })).toBeTruthy()
 })
+
+test('the result is shown even when no file is left, and the view stays in the folder', async () => {
+  history.replaceState(null, '', '/upload')
+  let left = [{ file_id: 7, folder: 'HR', name: 'gone.pdf', status: 'ready', reason: null, size_bytes: 1, added_at: null, added_by: null, has_override: false }]
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([
+      folder({ last_added_at: left.length ? '2026-12-23T00:00:00Z' : null, file_count: left.length, total_files: left.length }),
+      folder({ folder: 'Policies', last_added_at: '2026-12-01T00:00:00Z' })])
+    if (url === '/api/files') return Response.json(left)
+    if (init.method === 'DELETE') { left = []; return Response.json({ detail: 'File not found' }, { status: 404 }) }
+    throw new Error(url)
+  }))
+  render(<App />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all (1)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }))
+  // A file dropped while the dialog is open is ignored.
+  await screen.findByRole('dialog')
+  fireEvent.drop(document.body, { dataTransfer: { files: [new File(['pdf'], 'x.pdf')] } })
+  fireEvent.click(screen.getByRole('button', { name: 'Delete 1 file' }))
+  expect(await screen.findByText('gone.pdf: File not found')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(await screen.findByRole('heading', { name: 'Files in HR' })).toBeTruthy()
+})
+
+test('Save works after the audience request failed once', async () => {
+  history.replaceState(null, '', '/upload')
+  let asked = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([folder({})])
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return ++asked === 1 ? Response.json({ detail: 'Catalog unavailable' }, { status: 503 })
+      : Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    throw new Error(url)
+  }))
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Files in HR' })
+  fireEvent.drop(document.body, { dataTransfer: { files: [new File(['pdf'], 'x.pdf')] } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+  await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
+})

@@ -122,7 +122,7 @@ function SessionRoutes() {
       <Route path="/login" element={identity ? <Navigate to={home} replace /> : <Login />} />
       <Route element={identity ? <Layout username={identity.username} roles={identity.roles} admin={admin} canUpload={!!folders.data?.length} /> : <Navigate to="/login" replace />}>
         <Route index element={admin ? <Navigate to="/admin" replace /> : <Chat />} />
-        <Route path="upload" element={admin ? <Navigate to="/admin" replace /> : folders.isPending ? <UploadLoading /> : folders.isError ? <UploadLoadError retry={() => { void folders.refetch() }} /> : folders.data?.length ? <Upload folders={folders.data} /> : notFound} />
+        <Route path="upload" element={admin ? <Navigate to="/admin" replace /> : folders.isPending ? <UploadLoading /> : folders.isError && !folders.data ? <UploadLoadError retry={() => { void folders.refetch() }} /> : folders.data?.length ? <Upload folders={folders.data} /> : notFound} />
         {admin && <Route path="admin" element={<Access />} />}
         {admin && <Route path="admin/users" element={<Users />} />}
         {admin && <Route path="admin/audit" element={<Audit />} />}

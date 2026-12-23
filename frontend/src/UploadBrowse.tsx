@@ -522,10 +522,10 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
                 }} />}
             </div>
           </div>
+          <SelectionBar key={folder.folder} files={files} selected={files.filter(file => checked.includes(file.file_id))} setSelected={setChecked}
+                onDone={() => window.setTimeout(() => heading.current?.focus())} />
           {loading ? <p role="status" className="text-sm text-subtle-foreground">Loading…</p>
             : files.length ? <>
-              <SelectionBar key={folder.folder} files={files} selected={files.filter(file => checked.includes(file.file_id))} setSelected={setChecked}
-                onDone={() => window.setTimeout(() => heading.current?.focus())} />
               <FileList files={files} view={view} open={openAction} picked={picked} selection={{ ids: checked,
                 toggle: id => setChecked(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]) }} />
             </>

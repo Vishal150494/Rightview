@@ -51,18 +51,22 @@ export function SelectionBar({ files, selected, setSelected, onDone }: {
     if (!failed.length && tried === batch.length) { setBatch(null); setSelected([]); onDone() }
     else setResult({ deleted: tried - failed.length, failed, left: batch.length - tried })
   }
-  function close() { setBatch(null); setResult(null) }
+  function close() {
+    if (result) onDone()
+    setBatch(null); setResult(null)
+  }
 
-  return <div className="mb-2 flex min-h-11 flex-wrap items-center gap-2 text-sm">
-    <label className="flex min-h-11 cursor-pointer items-center gap-2 pr-2">
+  // The dialog stays when the last file goes, so its result is always seen.
+  return <div className={files.length ? 'mb-2 flex min-h-11 flex-wrap items-center gap-2 text-sm' : undefined}>
+    {files.length > 0 && <label className="flex min-h-11 cursor-pointer items-center gap-2 pr-2">
       <input ref={all} type="checkbox" className="size-4 shrink-0" checked={files.length > 0 && selected.length === files.length}
         onChange={event => setSelected(event.target.checked ? files.map(file => file.file_id) : [])} />
       Select all ({files.length})
-    </label>
+    </label>}
     <span role="status" className="text-subtle-foreground">{selected.length ? selected.length + ' selected' : ''}</span>
     {selected.length > 0 && <>
       <Button variant="outline" className="min-h-11 text-destructive" onClick={() => { setResult(null); setDone(0); setBatch(selected) }}><Trash2 aria-hidden="true" /> Delete selected</Button>
-      <Button variant="ghost" className="min-h-11" onClick={() => setSelected([])}>Clear</Button>
+      <Button variant="ghost" className="min-h-11" onClick={() => { setSelected([]); all.current?.focus() }}>Clear</Button>
     </>}
     <Dialog.Root open={!!batch} onOpenChange={open => { if (!open && !running) close() }}>
       <Dialog.Portal>
@@ -80,7 +84,7 @@ export function SelectionBar({ files, selected, setSelected, onDone }: {
             <Dialog.Title className="font-semibold">Delete {count(batch.length)}?</Dialog.Title>
             <p>This can't be undone. Answers will no longer use {batch.length === 1 ? 'this file' : 'these files'}.</p>
             <ul aria-label="Files to delete" tabIndex={0} className="max-h-48 overflow-y-auto rounded-lg border p-2">{batch.map(file => <li key={file.file_id} className="[overflow-wrap:anywhere]">{file.name}</li>)}</ul>
-            {running && <p role="status">Deleted {done} of {batch.length}</p>}
+            {running && <p role="status">{done} of {batch.length} done</p>}
             <div className="flex flex-wrap gap-2">
               {running ? <Button variant="outline" className="min-h-11" onClick={() => { stop.current = true }}>Stop</Button> : <>
                 <Dialog.Close render={<Button variant="outline" className="min-h-11" />}>Cancel</Dialog.Close>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError, sessionKey, upload, type Identity } from './api/client'
@@ -35,7 +35,8 @@ export default function Upload({ folders }: { folders: Folder[] }) {
     if (first !== second) return first < second ? 1 : -1
     return a.folder.localeCompare(b.folder)
   }), [folders])
-  const [selected, setSelected] = useState('')
+  // Fixed at the start: the newest folder changes when files are deleted, and the view must not jump with it.
+  const [selected, setSelected] = useState(() => recent[0]?.folder ?? '')
   const folder = recent.find(item => item.folder === selected) ?? recent[0]
   const [view, setView] = useState<'list' | 'grid'>('list')
   const [showForm, setShowForm] = useState(false)
@@ -53,6 +54,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const actionTrigger = useRef<HTMLElement>(null)
   const [actionError, setActionError] = useState('')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [action, setAction] = useState<{ kind: FileAction, file: Entry } | null>(null)
   const [replacement, setReplacement] = useState<File | null>(null)
   const [destination, setDestination] = useState('')
@@ -96,17 +98,32 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       return { file, folder, state: /\.pdf$/i.test(file.name) ? 'Waiting' : 'Not a PDF, not uploaded' }
     })
     const again = (row: Row) => added.some(item => item.folder === row.folder && item.file.name === row.file.name)
-    setQueue(current => [...current.filter(row => row.state === 'Waiting' && !again(row)), ...added])
+    setQueue(current => [...current.filter(row => row.state !== 'Ready' && !again(row)), ...added])
     // Ask again who can see each folder, but keep the last answer: clearing it here left Save off for good.
     setPicks(count => count + 1)
     setChecks({}); setError(''); setFinished(false)
   }
-  function drop(event: DragEvent<HTMLElement>, into = target) {
-    // Without this the browser leaves the app and opens the dropped file.
-    event.preventDefault()
-    if (event.dataTransfer.files.length) { pick(event.dataTransfer.files, into); return true }
-    return false
-  }
+  // Files may be dropped anywhere in the window, the side menu included. Without this the browser would
+  // leave the app and open the file. Dragged text is left alone.
+  const drop = useRef<(files: FileList) => void>(() => {})
+  useEffect(() => { drop.current = files => {
+    if (document.querySelector('[role="dialog"]')) return
+    const into = showForm ? target : folder.folder
+    if (!showForm) { setTarget(into); setShowForm(true) }
+    if (running) setNotice('Files are still being saved. Add more when this is done.')
+    else pick(files, into)
+  } })
+  useEffect(() => {
+    const over = (event: DragEvent) => { if (event.dataTransfer?.types?.includes('Files')) event.preventDefault() }
+    const dropped = (event: DragEvent) => {
+      if (!event.dataTransfer?.files.length) return
+      event.preventDefault()
+      drop.current(event.dataTransfer.files)
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', dropped)
+    return () => { window.removeEventListener('dragover', over); window.removeEventListener('drop', dropped) }
+  }, [])
   async function send() {
     setRunning(true); stop.current = false
     const next = [...queue]
@@ -128,7 +145,8 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       }
       setQueue([...next]); await refresh()
     }
-    setRunning(false); setFinished(true)
+    setRunning(false); setFinished(true); setNotice('')
+    if (next.some(row => row.state === 'Ready') && folders.some(item => item.folder === target)) setSelected(target)
   }
   async function perform() {
     if (!action) return
@@ -147,14 +165,11 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const folderImage = !targetFolder?.total_files ? slateFolder : targetFolder.everyone ? amberFolder : targetFolder.personal_owner ? navyFolder : tealFolder
   const selectStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base md:text-sm'
   if (files.isPending) return <UploadLoading />
-  if (files.isError) return <UploadLoadError retry={() => { void files.refetch() }} />
-  return <section className="min-h-[calc(100dvh-8rem)] min-w-0 space-y-4" onDragOver={event => event.preventDefault()}
-    onDrop={event => {
-      if (action) { event.preventDefault(); return }
-      if (showForm) drop(event)
-      else if (drop(event, folder.folder)) { setTarget(folder.folder); setShowForm(true) }
-    }}>
-    {error && <Alert variant="destructive" className="min-w-0 [overflow-wrap:anywhere]"><AlertDescription>{error}</AlertDescription></Alert>}
+  if (files.isError && !files.data) return <UploadLoadError retry={() => { void files.refetch() }} />
+  return <section className="min-w-0 space-y-4">
+    {error && <Alert variant="destructive" className="min-w-0 [overflow-wrap:anywhere]"><AlertDescription>{error} <Button variant="outline" className="min-h-11" onClick={() => { setError(''); setPicks(count => count + 1) }}>Try again</Button></AlertDescription></Alert>}
+    {notice && running && <p role="status" className="text-sm text-warning-foreground">{notice}</p>}
+    {files.isError && <Alert variant="destructive"><AlertDescription>The file list couldn't be refreshed. <Button variant="outline" className="min-h-11" onClick={() => { void refresh() }}>Refresh</Button></AlertDescription></Alert>}
     {showForm ? <>
     <Button variant="outline" onClick={() => setShowForm(false)}><ArrowLeft aria-hidden="true" /> Back to files</Button>
     <header className="space-y-1 [overflow-wrap:anywhere]">
@@ -193,7 +208,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
               <div className="flex min-w-0 items-start gap-3">
                 <span className={'grid size-9 shrink-0 place-items-center rounded-lg bg-muted ' + colour}><Icon aria-hidden="true" className="size-5" /></span>
                 <div className="min-w-0 flex-1"><p className="font-medium">{row.file.name}</p><p className="text-sm text-subtle-foreground">{size} · <span className="font-mono">{row.folder}</span></p><div className={'text-sm ' + colour}>{state}{state === 'Uploading' && ' — File ' + position + ' of ' + queue.length} {row.existing && <Button variant="outline" className="min-h-11" onClick={e => { const file = files.data?.find(f => f.file_id === row.existing); if (file) open('replace', file, e.currentTarget) }}>Replace</Button>}</div></div>
-                {!running && row.state === 'Waiting' && <Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label={'Remove ' + row.file.name + ' from the list'} onClick={() => setQueue(current => current.filter(item => item !== row))}><X aria-hidden="true" /></Button>}
+                {!running && row.state !== 'Ready' && <Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label={'Remove ' + row.file.name + ' from the list'} onClick={() => setQueue(current => current.filter(item => item !== row))}><X aria-hidden="true" /></Button>}
               </div>
               {state === 'Uploading' && <div role="progressbar" aria-label={'Uploading ' + row.file.name} className="mt-2 h-1 overflow-hidden rounded-full bg-muted"><div className="h-full w-1/2 animate-pulse bg-primary motion-reduce:animate-none" /></div>}
             </li>
