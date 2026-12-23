@@ -566,7 +566,7 @@ test('drops files into the selected folder like the file picker', async () => {
   expect((screen.getByLabelText('Target folder') as HTMLSelectElement).value).toBe('HR/Team')
   expect(screen.queryByLabelText('New subfolder')).toBeNull()
   const file = new File(['pdf'], 'drop.pdf', { type: 'application/pdf' })
-  fireEvent.drop(screen.getByText('Drop PDFs here').parentElement!, { dataTransfer: { files: [file] } })
+  fireEvent.drop(screen.getByText('Drop one or more PDFs here').parentElement!, { dataTransfer: { files: [file] } })
   expect(await screen.findByText('Who will see files in HR/Team: meera')).toBeTruthy()
   expect(screen.getByText('drop.pdf')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -815,4 +815,36 @@ test('delete folder is off while the folder holds something', async () => {
   const button = await screen.findByRole('button', { name: 'Delete folder' })
   expect((button as HTMLButtonElement).disabled).toBe(true)
   expect(screen.getByText('Empty the folder first to delete it.')).toBeTruthy()
+})
+
+test('files added in several goes before saving join one list that can be saved', async () => {
+  history.replaceState(null, '', '/upload')
+  const posted: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([folder({})])
+    if (url === '/api/files' && init.method === 'POST') {
+      posted.push(((init.body as FormData).get('file') as File).name)
+      return Response.json({ file_id: posted.length, folder: 'HR', name: posted.at(-1), status: 'ready', reason: null }, { status: 201 })
+    }
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    throw new Error(url)
+  }))
+  render(<App />)
+  const pdf = (name: string) => new File(['pdf'], name, { type: 'application/pdf' })
+  // Dropping on the file view opens the upload form; dropping anywhere on the form adds to the list.
+  fireEvent.drop(await screen.findByRole('heading', { name: 'Files in HR' }), { dataTransfer: { files: [pdf('a.pdf'), pdf('b.pdf')] } })
+  await screen.findByText('Who will see files in HR: meera')
+  fireEvent.click(screen.getByRole('button', { name: 'Back to files' }))
+  await openUploadForm()
+  fireEvent.drop(screen.getByRole('heading', { name: /Upload to/ }), { dataTransfer: { files: [pdf('c.pdf'), pdf('a.pdf')] } })
+  expect(await screen.findByRole('heading', { name: '3 files chosen' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove b.pdf from the list' }))
+  const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await vi.waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
+  await screen.findByText('2 ready, 0 unreadable, 0 not uploaded')
+  expect(posted).toEqual(['c.pdf', 'a.pdf'])
 })

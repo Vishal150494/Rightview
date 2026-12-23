@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError, sessionKey, upload, type Identity } from './api/client'
@@ -41,6 +41,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const [showForm, setShowForm] = useState(false)
   const [target, setTarget] = useState(folder.folder)
   const [queue, setQueue] = useState<Row[]>([])
+  const [picks, setPicks] = useState(0)
   const [audiences, setAudiences] = useState<Record<string, Audience>>({})
   const [checks, setChecks] = useState<Record<string, boolean>>({})
   const [running, setRunning] = useState(false)
@@ -76,7 +77,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       if (active) setAudiences(Object.fromEntries(results))
     }).catch(e => { if (active) setError(detail(e)) })
     return () => { active = false }
-  }, [cache, paths.join('\n')])
+  }, [cache, paths.join('\n'), picks])
   useEffect(() => {
     setActionAudience(null); setConfirmed(false)
     if (!action || action.kind === 'delete') return
@@ -86,13 +87,25 @@ export default function Upload({ folders }: { folders: Folder[] }) {
     api(cache, '/api/upload/audience', 'GET', { folder, file_id: action.file.file_id }).then(value => { if (active) setActionAudience(value) }).catch(e => { if (active) setActionError(detail(e)) })
     return () => { active = false }
   }, [cache, action, destination, moveSub])
-  function pick(list: FileList | File[]) {
-    setQueue(Array.from(list, file => {
+  // New files join the ones still waiting; finished rows make room for them.
+  function pick(list: FileList | File[], into = target) {
+    if (running) return
+    const added = Array.from(list, file => {
       const parts = (file.webkitRelativePath || '').split('/'); parts.pop()
-      const folder = join(target, parts.join('/'))
+      const folder = join(into, parts.join('/'))
       return { file, folder, state: /\.pdf$/i.test(file.name) ? 'Waiting' : 'Not a PDF, not uploaded' }
-    }))
-    setAudiences({}); setChecks({}); setError(''); setFinished(false)
+    })
+    const again = (row: Row) => added.some(item => item.folder === row.folder && item.file.name === row.file.name)
+    setQueue(current => [...current.filter(row => row.state === 'Waiting' && !again(row)), ...added])
+    // Ask again who can see each folder, but keep the last answer: clearing it here left Save off for good.
+    setPicks(count => count + 1)
+    setChecks({}); setError(''); setFinished(false)
+  }
+  function drop(event: DragEvent<HTMLElement>, into = target) {
+    // Without this the browser leaves the app and opens the dropped file.
+    event.preventDefault()
+    if (event.dataTransfer.files.length) { pick(event.dataTransfer.files, into); return true }
+    return false
   }
   async function send() {
     setRunning(true); stop.current = false
@@ -135,7 +148,12 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   const selectStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base md:text-sm'
   if (files.isPending) return <UploadLoading />
   if (files.isError) return <UploadLoadError retry={() => { void files.refetch() }} />
-  return <section className="min-w-0 space-y-4">
+  return <section className="min-h-[calc(100dvh-8rem)] min-w-0 space-y-4" onDragOver={event => event.preventDefault()}
+    onDrop={event => {
+      if (action) { event.preventDefault(); return }
+      if (showForm) drop(event)
+      else if (drop(event, folder.folder)) { setTarget(folder.folder); setShowForm(true) }
+    }}>
     {error && <Alert variant="destructive" className="min-w-0 [overflow-wrap:anywhere]"><AlertDescription>{error}</AlertDescription></Alert>}
     {showForm ? <>
     <Button variant="outline" onClick={() => setShowForm(false)}><ArrowLeft aria-hidden="true" /> Back to files</Button>
@@ -145,16 +163,14 @@ export default function Upload({ folders }: { folders: Folder[] }) {
     </header>
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
       <div className="min-w-0 space-y-4 self-start rounded-[14px] border border-border bg-card p-4 shadow-card">
-        <div className="space-y-3 rounded-[20px] border-2 border-dashed border-input bg-muted p-4 text-center"
-          onDragOver={event => event.preventDefault()}
-          onDrop={event => { event.preventDefault(); if (event.dataTransfer.files.length) pick(event.dataTransfer.files) }}>
+        <div className="space-y-3 rounded-[20px] border-2 border-dashed border-input bg-muted p-4 text-center">
           <img src={folderImage} alt="" className="mx-auto h-24 max-w-full object-contain" />
-          <p className="font-semibold">Drop PDFs here</p>
+          <p className="font-semibold">Drop one or more PDFs here</p>
           <p className="text-sm text-subtle-foreground">PDF only, up to 25 MB each. Scanned PDFs aren't supported yet.</p>
           <div className="flex flex-wrap justify-center gap-2">
-            <Button variant="outline" className="min-h-11" onClick={() => fileInput.current?.click()}>Choose files</Button>
+            <Button variant="outline" className="min-h-11" disabled={running} onClick={() => fileInput.current?.click()}>Choose files</Button>
             <input ref={fileInput} className="sr-only" type="file" accept=".pdf" multiple aria-label="Choose files" onChange={e => { if (e.currentTarget.files) pick(e.currentTarget.files); e.currentTarget.value = '' }} />
-            {directorySupported && <><Button variant="outline" className="min-h-11" onClick={() => folderInput.current?.click()}>Choose folder</Button><input ref={folderInput} className="sr-only" type="file" multiple aria-label="Choose folder" {...{ webkitdirectory: '' }} onChange={e => { if (e.currentTarget.files) pick(e.currentTarget.files); e.currentTarget.value = '' }} /></>}
+            {directorySupported && <><Button variant="outline" className="min-h-11" disabled={running} onClick={() => folderInput.current?.click()}>Choose folder</Button><input ref={folderInput} className="sr-only" type="file" multiple aria-label="Choose folder" {...{ webkitdirectory: '' }} onChange={e => { if (e.currentTarget.files) pick(e.currentTarget.files); e.currentTarget.value = '' }} /></>}
           </div>
         </div>
         <div className="min-w-0 space-y-2"><Label htmlFor="upload-target">Target folder</Label><select id="upload-target" className={selectStyle} value={target} onChange={e => setTarget(e.target.value)}>{options.map(x => <option key={x}>{x}</option>)}</select></div>
@@ -177,6 +193,7 @@ export default function Upload({ folders }: { folders: Folder[] }) {
               <div className="flex min-w-0 items-start gap-3">
                 <span className={'grid size-9 shrink-0 place-items-center rounded-lg bg-muted ' + colour}><Icon aria-hidden="true" className="size-5" /></span>
                 <div className="min-w-0 flex-1"><p className="font-medium">{row.file.name}</p><p className="text-sm text-subtle-foreground">{size} · <span className="font-mono">{row.folder}</span></p><div className={'text-sm ' + colour}>{state}{state === 'Uploading' && ' — File ' + position + ' of ' + queue.length} {row.existing && <Button variant="outline" className="min-h-11" onClick={e => { const file = files.data?.find(f => f.file_id === row.existing); if (file) open('replace', file, e.currentTarget) }}>Replace</Button>}</div></div>
+                {!running && row.state === 'Waiting' && <Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label={'Remove ' + row.file.name + ' from the list'} onClick={() => setQueue(current => current.filter(item => item !== row))}><X aria-hidden="true" /></Button>}
               </div>
               {state === 'Uploading' && <div role="progressbar" aria-label={'Uploading ' + row.file.name} className="mt-2 h-1 overflow-hidden rounded-full bg-muted"><div className="h-full w-1/2 animate-pulse bg-primary motion-reduce:animate-none" /></div>}
             </li>
