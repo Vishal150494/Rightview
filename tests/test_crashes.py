@@ -144,6 +144,33 @@ def test_empty_catalog_file_recovers_at_startup(root, credentials, tmp_path):
             assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
+@pytest.mark.parametrize("catalog_format", ["zero-byte", "no-tables"])
+def test_empty_catalog_with_two_files_stops_startup(root, credentials, tmp_path, catalog_format):
+    accounts.create_user("meera", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["HR"], None)
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("HR: {read: [role:HR], add: [role:HR]}\n", encoding="utf-8")
+    embedder = FakeEmbedder()
+    first_id = pipeline.add("meera", HR, "a.pdf", text_pdf(OLD), embedder)
+    second_id = pipeline.add("meera", HR, "b.pdf", text_pdf(NEW), embedder)
+    files = root / "files"
+    stored = {name: (files / name).read_bytes() for name in store.stored_names()}
+    chunks = index.chunk_summary()
+    assert len(stored) == 2 and set(chunks) == {first_id, second_id}
+
+    catalog = root / "catalog.sqlite3"
+    catalog.write_bytes(b"")
+    if catalog_format == "no-tables":
+        with closing(sqlite3.connect(catalog)) as db:
+            db.execute("VACUUM")
+        assert catalog.stat().st_size > 0
+
+    app = server.create_app(embedder, rules)
+    with pytest.raises(store.StoreError, match="^Invalid Rightview catalog$"), TestClient(app):
+        pytest.fail("Server started")
+    assert {name: (files / name).read_bytes() for name in store.stored_names()} == stored
+    assert index.chunk_summary() == chunks
+
+
 @pytest.mark.parametrize("point", [
     "partial", "rename", "before_commit", "after_commit", "before_unlink",
     "after_unlink", "extract", "delete_chunks", "embed", "half", "before_ready", "ready",
