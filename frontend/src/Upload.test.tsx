@@ -940,3 +940,34 @@ test('Save works after the audience request failed once', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
   await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false))
 })
+
+test('an upload that finishes in the background does not change the open folder', async () => {
+  history.replaceState(null, '', '/upload')
+  let finish = () => {}
+  let refreshed = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') { refreshed += 1; return Response.json([folder({}), folder({ folder: 'Projects' })]) }
+    if (url === '/api/files' && init.method === 'POST') {
+      await new Promise<void>(resolve => { finish = resolve })
+      return Response.json({ file_id: 1, folder: 'HR', name: 'a.pdf', status: 'ready', reason: null }, { status: 201 })
+    }
+    if (url === '/api/files') return Response.json([])
+    if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
+    throw new Error(url)
+  }))
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Files in HR' })
+  fireEvent.drop(document.body, { dataTransfer: { files: [new File(['pdf'], 'a.pdf')] } })
+  const save = await screen.findByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await vi.waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
+  fireEvent.click(screen.getByRole('button', { name: 'Back to files' }))
+  fireEvent.keyDown(await screen.findByRole('treeitem', { name: 'Projects' }), { key: 'Enter' })
+  const before = refreshed
+  finish()
+  await vi.waitFor(() => expect(refreshed).toBeGreaterThan(before))
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(screen.getByRole('heading', { name: 'Files in Projects' })).toBeTruthy()
+})

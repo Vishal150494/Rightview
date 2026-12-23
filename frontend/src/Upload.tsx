@@ -23,7 +23,7 @@ const detail = (error: unknown) => error instanceof ApiError ? error.detail : 'R
 const join = (base: string, extra: string) => [base, extra.replace(/^\/+|\/+$/g, '')].filter(Boolean).join('/')
 const names = (audience: Pick<Audience, 'everyone' | 'readers'>) => audience.everyone ? 'Everyone in the company' : audience.readers.join(', ') || 'Nobody'
 
-export default function Upload({ folders }: { folders: Folder[] }) {
+export default function Upload({ folders, stale = false }: { folders: Folder[], stale?: boolean }) {
   const cache = useQueryClient()
   const username = cache.getQueryData<Identity>(sessionKey)?.username
   const files = useQuery({ queryKey: ['files', username], queryFn: async () => await api(cache, '/api/files') as Entry[], retry: false })
@@ -114,9 +114,11 @@ export default function Upload({ folders }: { folders: Folder[] }) {
     else pick(files, into)
   } })
   useEffect(() => {
-    const over = (event: DragEvent) => { if (event.dataTransfer?.types?.includes('Files')) event.preventDefault() }
+    // A file field, as in the Replace dialog, takes dropped files itself.
+    const field = (event: DragEvent) => event.target instanceof HTMLInputElement && event.target.type === 'file'
+    const over = (event: DragEvent) => { if (!field(event) && event.dataTransfer?.types?.includes('Files')) event.preventDefault() }
     const dropped = (event: DragEvent) => {
-      if (!event.dataTransfer?.files.length) return
+      if (field(event) || !event.dataTransfer?.files.length) return
       event.preventDefault()
       drop.current(event.dataTransfer.files)
     }
@@ -146,7 +148,6 @@ export default function Upload({ folders }: { folders: Folder[] }) {
       setQueue([...next]); await refresh()
     }
     setRunning(false); setFinished(true); setNotice('')
-    if (next.some(row => row.state === 'Ready') && folders.some(item => item.folder === target)) setSelected(target)
   }
   async function perform() {
     if (!action) return
@@ -169,9 +170,13 @@ export default function Upload({ folders }: { folders: Folder[] }) {
   return <section className="min-w-0 space-y-4">
     {error && <Alert variant="destructive" className="min-w-0 [overflow-wrap:anywhere]"><AlertDescription>{error} <Button variant="outline" className="min-h-11" onClick={() => { setError(''); setPicks(count => count + 1) }}>Try again</Button></AlertDescription></Alert>}
     {notice && running && <p role="status" className="text-sm text-warning-foreground">{notice}</p>}
-    {files.isError && <Alert variant="destructive"><AlertDescription>The file list couldn't be refreshed. <Button variant="outline" className="min-h-11" onClick={() => { void refresh() }}>Refresh</Button></AlertDescription></Alert>}
+    {(files.isError || stale) && <Alert variant="destructive"><AlertDescription>The file list couldn't be refreshed. <Button variant="outline" className="min-h-11" onClick={() => { void refresh() }}>Refresh</Button></AlertDescription></Alert>}
     {showForm ? <>
-    <Button variant="outline" onClick={() => setShowForm(false)}><ArrowLeft aria-hidden="true" /> Back to files</Button>
+    <Button variant="outline" onClick={() => {
+      // Show the folder just uploaded to. Never while a save runs: the open folder must not change later on its own.
+      if (ready && folders.some(item => item.folder === target)) setSelected(target)
+      setShowForm(false)
+    }}><ArrowLeft aria-hidden="true" /> Back to files</Button>
     <header className="space-y-1 [overflow-wrap:anywhere]">
       <h1 className="text-2xl font-semibold">Upload to <span className="font-mono">{target}</span></h1>
       <p className="text-sm text-subtle-foreground">Check who will see the files, then save.</p>
