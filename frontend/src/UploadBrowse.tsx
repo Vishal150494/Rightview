@@ -12,6 +12,7 @@ import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 import type { components } from './api/schema'
 import { Button } from './components/ui/button'
+import { SelectionBar } from './DeleteFiles'
 import { DeleteFolder, EditFolderAccess, FolderPeoplePicker } from './FolderAccess'
 import { dialogPopup, usePeople, type FolderPeople } from './folderPeople'
 import amberFolder from './assets/illustrations/folder-3d-amber.svg?no-inline'
@@ -299,7 +300,13 @@ function FileActions({ file, open }: { file: Entry, open: OpenAction }) {
   </Menu.Root>
 }
 
-function FileList({ files, view, open, search = false, picked = null }: { files: Entry[], view: View, open: OpenAction, search?: boolean, picked?: number | null }) {
+function FileList({ files, view, open, search = false, picked = null, selection }: {
+  files: Entry[], view: View, open: OpenAction, search?: boolean, picked?: number | null,
+  selection?: { ids: number[], toggle: (id: number) => void },
+}) {
+  const box = (file: Entry) => selection && <label className="-my-2 grid size-11 shrink-0 cursor-pointer place-items-center">
+    <input type="checkbox" className="size-4" aria-label={'Select ' + file.name} checked={selection.ids.includes(file.file_id)} onChange={() => selection.toggle(file.file_id)} />
+  </label>
   const pickedRow = useRef<HTMLElement | null>(null)
   useEffect(() => { if (picked !== null) pickedRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [picked, files.length])
   const mark = (file: Entry) => file.file_id === picked
@@ -314,7 +321,7 @@ function FileList({ files, view, open, search = false, picked = null }: { files:
   if (view === 'grid') return <div className={fileBox + ' p-1'}><ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
     {files.map(file => <li key={file.file_id} {...mark(file)} className={card + ' flex flex-col gap-2 p-3' + tint(file)}>
       <div className="grid h-[92px] place-items-center rounded-lg bg-muted"><FileText aria-hidden="true" className="size-10 text-primary" /></div>
-      <FileName file={file} />
+      <div className="flex min-w-0 items-center">{box(file)}<FileName file={file} /></div>
       <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>
       <p className="text-sm text-subtle-foreground [overflow-wrap:anywhere]">{sizeLabel(file.size_bytes)} · {file.added_at ? fullDate.format(new Date(file.added_at)) : '—'} · {file.added_by ?? '—'}</p>
       <div className="mt-auto flex items-center justify-between gap-2">
@@ -325,6 +332,7 @@ function FileList({ files, view, open, search = false, picked = null }: { files:
 
   if (mobile) return <div className={fileBox}><ul className="min-w-0">
     {files.map(file => <li key={file.file_id} {...mark(file)} className={'flex min-w-0 items-start gap-2 border-b py-3 last:border-b-0' + tint(file)}>
+      {box(file)}
       <div className="min-w-0 flex-1 space-y-1">
         <FileName file={file} />
         {search && <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>}
@@ -339,6 +347,7 @@ function FileList({ files, view, open, search = false, picked = null }: { files:
     <table className="w-full min-w-[640px] text-left text-sm">
       <thead className="sticky top-0 z-10 bg-card text-subtle-foreground shadow-[inset_0_-1px_var(--border)]">
         <tr className="border-b">
+          {selection && <th scope="col" className="w-11"><span className="sr-only">Select</span></th>}
           <th scope="col" className="w-[30%] p-2 font-medium">Name</th>
           <th scope="col" className="p-2 text-right font-medium">Size</th>
           <th scope="col" className="p-2 font-medium">Added</th>
@@ -349,6 +358,7 @@ function FileList({ files, view, open, search = false, picked = null }: { files:
       </thead>
       <tbody>
         {files.map(file => <tr key={file.file_id} {...mark(file)} className={'border-b last:border-b-0' + tint(file)}>
+          {selection && <td className="align-middle">{box(file)}</td>}
           <td className="p-2"><div className="flex items-start gap-2"><FileText aria-hidden="true" className="size-5 shrink-0 text-primary" /><div><FileName file={file} />{search && <p className="font-mono text-xs text-subtle-foreground [overflow-wrap:anywhere]">{file.folder}</p>}</div></div></td>
           <td className="whitespace-nowrap p-2 text-right">{sizeLabel(file.size_bytes)}</td>
           <td className="whitespace-nowrap p-2">{file.added_at ? fullDate.format(new Date(file.added_at)) : '—'}</td>
@@ -368,6 +378,8 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
   const files = allFiles.filter(file => file.folder === folder.folder)
   const [picked, setPicked] = useState<number | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const [checked, setChecked] = useState<number[]>([])
+  useEffect(() => { setChecked([]) }, [folder.folder])
   const cache = useQueryClient()
   const username = cache.getQueryData<Identity>(sessionKey)?.username
   const [searchText, setSearchText] = useState('')
@@ -511,7 +523,12 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
             </div>
           </div>
           {loading ? <p role="status" className="text-sm text-subtle-foreground">Loading…</p>
-            : files.length ? <FileList files={files} view={view} open={openAction} picked={picked} />
+            : files.length ? <>
+              <SelectionBar key={folder.folder} files={files} selected={files.filter(file => checked.includes(file.file_id))} setSelected={setChecked}
+                onDone={() => window.setTimeout(() => heading.current?.focus())} />
+              <FileList files={files} view={view} open={openAction} picked={picked} selection={{ ids: checked,
+                toggle: id => setChecked(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]) }} />
+            </>
             : folder.total_files > 0 ? <div className="space-y-3 py-2 [overflow-wrap:anywhere]">
               <p>No files directly in <span className="font-mono">{folder.folder}</span>. {folder.total_files} {folder.total_files === 1 ? 'file' : 'files'} in its subfolders.</p>
               <div className="flex flex-wrap gap-2">{folders.filter(child => child.folder.startsWith(folder.folder + '/') && !child.folder.slice(folder.folder.length + 1).includes('/') && child.total_files > 0)

@@ -848,3 +848,51 @@ test('files added in several goes before saving join one list that can be saved'
   await screen.findByText('2 ready, 0 unreadable, 0 not uploaded')
   expect(posted).toEqual(['c.pdf', 'a.pdf'])
 })
+
+function startDelete(refuse: number[] = []) {
+  history.replaceState(null, '', '/upload')
+  let left = [1, 2, 3].map(id => ({ file_id: id, folder: 'HR', name: `f${id}.pdf`, status: 'ready', reason: null, size_bytes: 1, added_at: null, added_by: null, has_override: false }))
+  const deleted: number[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([folder({ file_count: left.length, total_files: left.length })])
+    if (url === '/api/files') return Response.json(left)
+    if (init.method === 'DELETE') {
+      const id = Number(url.split('/').at(-1))
+      if (refuse.includes(id)) return Response.json({ detail: 'File not found' }, { status: 404 })
+      deleted.push(id)
+      left = left.filter(file => file.file_id !== id)
+      return Response.json({ status: 'ok' })
+    }
+    throw new Error(url)
+  }))
+  render(<App />)
+  return deleted
+}
+
+test('select all deletes every file in the folder after one confirmation', async () => {
+  const deleted = startDelete()
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all (3)' }))
+  expect(screen.getByText('3 selected')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Delete 3 files?' }))
+  expect(within(dialog.getByRole('list', { name: 'Files to delete' })).getAllByRole('listitem').map(item => item.textContent)).toEqual(['f1.pdf', 'f2.pdf', 'f3.pdf'])
+  expect(deleted).toEqual([])
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete 3 files' }))
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(deleted).toEqual([1, 2, 3])
+  expect(screen.queryByRole('checkbox', { name: /Select all/ })).toBeNull()
+})
+
+test('a file that cannot be deleted is named and the others are still deleted', async () => {
+  const deleted = startDelete([2])
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Select f2.pdf' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select f3.pdf' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete 2 files' }))
+  expect(await screen.findByText('f2.pdf: File not found')).toBeTruthy()
+  expect(screen.getByRole('dialog', { name: '1 file deleted' })).toBeTruthy()
+  expect(deleted).toEqual([3])
+  expect(screen.getByText('f1.pdf', { selector: '.font-medium' })).toBeTruthy()
+})

@@ -300,3 +300,41 @@ def test_new_folder_names_its_readers(login):
     expect(dialog).to_contain_text("Who can read it: meera, rohan")
     expect(dialog).not_to_contain_text("same as")
     dialog.get_by_role("button", name="Cancel").click()
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (360, 740)])
+def test_files_added_in_goes_then_select_all_delete_and_delete_folder(login, tmp_path, width, height):
+    meera = login("meera", width=width, height=height)
+    open_browse(meera)
+    folder = "HR/" + unique("Bulk")
+    status = meera.evaluate("""async folder => {
+        const me = await (await fetch('/api/me')).json()
+        return (await fetch('/api/folders', {method: 'POST', body: JSON.stringify({folder}),
+          headers: {'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token}})).status }""", folder)
+    assert status == 201
+    meera.reload()
+    select_folder(meera, folder)
+    names = [unique("bulk") + ".pdf" for _ in range(3)]
+    paths = [str(write_pdf(tmp_path, name, ["Bulk delete sentinel " + name])) for name in names]
+    meera.get_by_role("button", name="Upload PDFs", exact=True).first.click()
+    # The second choice used to replace the first and leave Save off for good.
+    meera.get_by_label("Choose files").set_input_files(paths[:2])
+    expect(meera.get_by_role("heading", name="2 files chosen")).to_be_visible()
+    meera.get_by_label("Choose files").set_input_files(paths[2:])
+    expect(meera.get_by_role("heading", name="3 files chosen")).to_be_visible()
+    meera.get_by_role("button", name="Save", exact=True).click()
+    expect(meera.get_by_text("3 ready, 0 unreadable, 0 not uploaded")).to_be_visible(timeout=30_000)
+    meera.get_by_role("button", name="Back to files").click()
+    expect(meera.get_by_role("button", name="Delete folder", exact=True)).to_be_disabled()
+    meera.get_by_label("Select all (3)").check()
+    meera.get_by_role("button", name="Delete selected", exact=True).click()
+    dialog = meera.get_by_role("dialog", name="Delete 3 files?")
+    for name in names:
+        expect(dialog.get_by_text(name)).to_be_visible()
+    no_sideways_scroll(meera)
+    dialog.get_by_role("button", name="Delete 3 files").click()
+    expect(dialog).to_be_hidden(timeout=30_000)
+    assert not set(names) & set(search_names(meera, "Bulk delete sentinel " + names[0]))
+    meera.get_by_role("button", name="Delete folder", exact=True).click()
+    meera.get_by_role("button", name="Confirm delete", exact=True).click()
+    expect(meera.get_by_role("heading", name="Files in " + folder)).to_have_count(0)
