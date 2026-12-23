@@ -13,7 +13,7 @@ from test_access import SETTINGS, USERS
 from test_ask_stream import events
 from test_my import loaded
 from test_search_api import sign_in
-from test_store import audit_rows, root, snapshot
+from test_store import audit_rows, legacy_files, root, snapshot
 
 
 def file_id(number):
@@ -41,7 +41,7 @@ def test_catalog_accepts_new_audit_actions(root):
         for action in ("remove", "override_set", "override_remove", "rules_reload", "audit_clear"):
             db.execute("INSERT INTO audit (occurred_at, username, action) VALUES (CURRENT_TIMESTAMP, 'admin', ?)",
                        (action,))
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_override_search_admin_cap_and_empty(loaded):
@@ -120,10 +120,14 @@ def test_override_lifecycle_and_audit_rollback(root):
     store.remove_override("admin", file)
     assert json.loads(audit_rows(root)[-1]["details"]) == {"before": ["role:HR"]}
     store.set_override("admin", file, [])
+    # An override nobody reads also stops HR deleting it: changing a file needs read rights (D20).
+    with pytest.raises(store.StoreError):
+        store.delete("meera", file)
+    store.set_override("admin", file, ["role:HR"])
     store.delete("meera", file)
     rows = audit_rows(root)
-    assert [r["action"] for r in rows[-3:]] == ["override_remove", "override_set", "delete"]
-    assert json.loads(rows[-1]["details"]) == {"override": []}
+    assert [r["action"] for r in rows[-4:]] == ["override_remove", "override_set", "override_set", "delete"]
+    assert json.loads(rows[-1]["details"]) == {"override": ["role:HR"]}
     assert snapshot(root) == ({}, {})
 
 
@@ -211,6 +215,7 @@ def test_sprint4_catalog_upgrades_once_at_startup(loaded):
     catalog = store.data_dir() / "catalog.sqlite3"
     files = snapshot(store.data_dir())[0]
     with closing(sqlite3.connect(catalog)) as db, db:
+        legacy_files(db)
         db.execute("DROP TABLE audit")
         db.execute("DROP TABLE overrides")
         db.execute(store._AUDIT_SCHEMA_V1)
@@ -224,12 +229,16 @@ def test_sprint4_catalog_upgrades_once_at_startup(loaded):
         db.execute("UPDATE sqlite_sequence SET seq=20 WHERE name='audit'")
     with TestClient(server.create_app(loaded, SETTINGS)):
         pass
-    assert snapshot(store.data_dir())[0] == files
+    assert snapshot(store.data_dir())[0] == {
+        file_id: {**row, "added_at": None, "added_by": None} if file_id != 1 else
+        {**row, "added_at": audit_rows(store.data_dir())[0]["occurred_at"], "added_by": "meera"}
+        for file_id, row in files.items()
+    }
     rows = audit_rows(store.data_dir())
     assert [(row["id"], row["action"]) for row in rows] == [(5, "add"), (8, "question")]
     assert all(row["details"] is None for row in rows)
     with closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
     store.set_override("admin", file_id(1), [])
     assert audit_rows(store.data_dir())[-1]["id"] == 21
     before = audit_rows(store.data_dir())
@@ -237,13 +246,13 @@ def test_sprint4_catalog_upgrades_once_at_startup(loaded):
         pass
     assert audit_rows(store.data_dir()) == before
     with closing(sqlite3.connect(catalog)) as db, db:
-        db.execute("PRAGMA user_version = 4")
+        db.execute("PRAGMA user_version = 6")
     with pytest.raises(store.StoreError, match="Invalid Rightview catalog"), TestClient(
         server.create_app(loaded, SETTINGS)):
         pytest.fail("Server started with a future catalog")
 
 
-@pytest.mark.parametrize("table", ["audit", "overrides", "leak_runs"])
+@pytest.mark.parametrize("table", ["audit", "overrides", "leak_runs", "folders"])
 def test_invalid_schemas_stop_startup(loaded, table):
     catalog = store.data_dir() / "catalog.sqlite3"
     with closing(sqlite3.connect(catalog)) as db, db:

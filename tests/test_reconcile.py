@@ -43,8 +43,7 @@ def assert_complete(root):
         assert row["status"] == "ready"
         chunks = chunk_pages(extract_pages(data))
         assert len(chunks) == row["chunk_count"]
-        stem = row["name"][:-4].replace("_", " ")
-        label_hash = sha256(f"{row['folder']} / {stem}".encode("utf-8")).hexdigest()
+        label_hash = pipeline.label_hash(row)
         expected[file_id] = (len(chunks), {fingerprint}, len(chunks), {label_hash})
         hits = index.search(FakeEmbedder().embed_query("one"), [file_id], 100)
         assert sorted((h["page"], h["chunk_no"], h["text"]) for h in hits) == chunks
@@ -181,7 +180,7 @@ def test_rebuild_damaged_ready_file(root, damage):
     index.delete_file(file_id)
     vectors = FakeEmbedder().embed_documents([c.text for c in chunks])
     index.add_chunks(file_id, fingerprint, chunks, vectors,
-                     label_hash=sha256(b"Policies / a").hexdigest())
+                     label_hash=pipeline.label_hash(store.file_record(file_id)))
     assert reconcile(FakeEmbedder())["counts"]["rebuilt"] == 1
     assert_complete(root)
     assert_stable(root)

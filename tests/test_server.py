@@ -30,7 +30,10 @@ BUSY = "Another Rightview process is using this data folder"
 def demo(root, monkeypatch, tmp_path, credentials):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RIGHTVIEW_EMBEDDER", "fake")
-    setup_demo.main(["--embedder", "fake"])
+    # setup() rather than main(): main() turns any error into argparse's SystemExit, and a
+    # SystemExit raised in a fixture leaves pytest's fixture state broken, so every later test on
+    # the same xdist worker errors at setup (the Dec 22 cascade of 21 errors).
+    setup_demo.setup(FakeEmbedder())
     return create_app(FakeEmbedder(), RULES, static_dir=tmp_path / "unbuilt")
 
 
@@ -44,13 +47,16 @@ def test_startup_and_routes(demo, root):
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
         paths = {"/api/health", "/api/login", "/api/logout", "/api/me", "/api/search", "/api/ask", "/api/ask/stream"}
-        paths.update({"/api/upload/folders", "/api/upload/audience", "/api/files",
-                      "/api/files/{file_id}/replace", "/api/files/{file_id}", "/api/files/{file_id}/move"})
+        paths.update({"/api/upload/folders", "/api/upload/audience", "/api/folders", "/api/files", "/api/files/search",
+                      "/api/files/{file_id}/replace", "/api/files/{file_id}", "/api/files/{file_id}/move",
+                      "/api/upload/people", "/api/upload/folder-access", "/api/folders/{folder}"})
         paths.update({"/api/admin/status", "/api/admin/access-map",
                       "/api/admin/files/{file_id}/override", "/api/admin/files/{file_id}",
-                      "/api/admin/rules/reload", "/api/admin/audit", "/api/admin/audit/clear",
-                      "/api/admin/leak-check", "/api/admin/leak-check/cancel"})
-        assert {route.path for route in demo.routes} == paths | {
+                      "/api/admin/rules/reload", "/api/admin/audit", "/api/admin/audit/clear", "/api/admin/audit/export",
+                      "/api/admin/leak-check", "/api/admin/leak-check/cancel", "/api/admin/access-test", "/api/admin/users",
+                      "/api/admin/users/{username}", "/api/admin/users/{username}/password", "/api/me/password",
+                      "/api/me/access-map"})
+        assert {route.path for route in demo.routes} == paths | {"/api/folders/{folder:path}",
             "/openapi.json", "/api/{path:path}", "/assets/{file_path:path}", "/{path:path}",
         }
         assert set(client.get("/openapi.json").json()["paths"]) == paths

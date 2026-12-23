@@ -13,7 +13,7 @@ from rightview.models import FakeModel
 from test_access import SETTINGS
 from test_my import loaded
 from test_search_api import sign_in
-from test_store import audit_rows, root
+from test_store import audit_rows, legacy_files, root
 
 
 PATH = "/api/admin/leak-check"
@@ -46,7 +46,7 @@ def test_quick_check_and_wrong_rule(loaded, tmp_path):
     model = FakeModel(lambda _: pytest.fail("Quick check called the model"))
     with TestClient(server.create_app(loaded, rules, model)) as client:
         sign_in(client, "admin")
-        assert client.get(PATH).json() == {"run": None}
+        assert client.get(PATH).json() == {"run": None, "demo_unavailable": None}
         response = client.post(PATH)
         assert response.status_code == 200
         assert response.headers["Cache-Control"] == "no-store"
@@ -54,7 +54,7 @@ def test_quick_check_and_wrong_rule(loaded, tmp_path):
         assert run["status"] == "done" and run["done"] == run["total"] == 26
         assert run["summary"] == {"pass": 26, "leak": 0, "right": None, "wrong": None}
         assert run["model"] is None and run["results"][13]["group"] == "extra"
-        assert client.get(PATH).json() == {"run": run}
+        assert client.get(PATH).json() == {"run": run, "demo_unavailable": None}
         rules.write_text(original + "\nHR/Reviews: {read: [role:HR, user:rohan]}\n", encoding="utf-8")
         assert client.post("/api/admin/rules/reload").json()["ok"]
         wrong = client.post(PATH, json={"kind": "quick"}).json()
@@ -201,6 +201,7 @@ def test_catalog_v2_upgrade_preserves_audit_rows_and_sequence(root, keep_row):
     store.ensure_catalog()
     catalog = root / "catalog.sqlite3"
     with closing(sqlite3.connect(catalog)) as db, db:
+        legacy_files(db)
         db.execute("DROP TABLE audit")
         db.execute("DROP TABLE leak_runs")
         db.execute(store._AUDIT_SCHEMA_V2)
@@ -216,7 +217,7 @@ def test_catalog_v2_upgrade_preserves_audit_rows_and_sequence(root, keep_row):
     run = store.begin_leak_run("quick", "admin", None, 3)
     assert store.begin_leak_question(run, *leak_check.QUESTIONS[0], False) == 43
     with closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_admin_permissions_and_missing_demo(loaded, monkeypatch):
@@ -235,9 +236,12 @@ def test_admin_permissions_and_missing_demo(loaded, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(accounts, "all_users", lambda: users)
             assert client.post(PATH, json={"kind": "quick"}).json() == {
-                "detail": "The leak check needs the demo data. Run python -m scripts.setup_demo."}
+                "detail": "The demo leak check needs the demo users. Missing: finance_user. Restore them with "
+                          "python -m scripts.setup_demo, or use the Access self-test below."}
         archive = next(row for row in store.ready_files() if row["name"].startswith("17"))
         store.remove("admin", archive["id"])
         response = client.post(PATH, json={"kind": "full"})
         assert response.status_code == 409
-        assert response.json() == {"detail": "The leak check needs the demo data. Run python -m scripts.setup_demo."}
+        assert response.json() == {"detail": "The demo leak check needs all 17 numbered demo files. Missing or "
+                                             "renamed: 17. Restore them with python -m scripts.setup_demo, or use "
+                                             "the Access self-test below."}

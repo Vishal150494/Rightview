@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { components } from './api/schema'
 import { api, ApiError } from './api/client'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
+import { Folder, RotateCw } from 'lucide-react'
+import { DeleteFolder, EditFolderAccess } from './FolderAccess'
+import { AccessMap } from './AccessMap'
 
 type AccessMap = components['schemas']['AccessMap']
 type AccessFile = components['schemas']['AccessFile']
@@ -39,6 +42,9 @@ function folderTree(folders: AccessFolder[]) {
   return roots
 }
 
+// Long lists scroll inside their own box so the rest of the page stays in reach.
+const scrollBox = 'max-h-[min(50svh,520px)] min-w-0'
+
 function message(error: unknown) {
   return error instanceof ApiError ? error.detail : 'Request failed'
 }
@@ -68,7 +74,7 @@ function RemoveAction({ file, onRemoved, refresh }: {
   }
 
   return <div className="space-y-2">
-    {!confirm ? <Button variant="destructive" disabled={busy} onClick={() => setConfirm(true)}>Remove file</Button> : <>
+    {!confirm ? <Button variant="outline" className="text-destructive" disabled={busy} onClick={() => setConfirm(true)}>Remove file</Button> : <>
       <p className="text-sm text-red-700 [overflow-wrap:anywhere]">
         Remove {file.name} from {file.folder}? This deletes the stored file and its search index. It can't be undone.
       </p>
@@ -126,9 +132,9 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
     }
   }
 
-  return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-xl border bg-white p-4 [overflow-wrap:anywhere]">
-    <h2 className="text-lg font-semibold">{file.folder}/{file.name}</h2>
-    <p className="text-sm">Status: {file.status}</p>
+  return <section aria-label="File detail" className="min-w-0 space-y-4 rounded-[14px] border bg-card p-4 shadow-card [overflow-wrap:anywhere]">
+    <h2 className="font-mono text-lg font-semibold">{file.folder}/{file.name}</h2>
+    <p className="text-sm">Status: <span className={`inline-flex h-6 items-center rounded-full px-2 text-xs font-medium ${file.status === 'ready' ? 'bg-success-soft text-success' : file.status === 'pending' ? 'bg-warning-soft text-warning-foreground' : 'bg-destructive-soft text-destructive'}`}>{file.status}</span></p>
     <p className="text-sm">Readers: <span>{file.readers.length ? file.readers.join(', ') : 'Nobody'}</span></p>
     <p className="text-sm">{file.override === null
       ? `Folder rule: ${folder?.read_from ?? 'none'}`
@@ -138,7 +144,7 @@ function FileDetail({ file, folder, users, refresh, onRemoved }: {
       <legend className="font-medium">Override for this file only (optional)</legend>
       <p className="text-sm">Without an override, this file follows the folder rule: {grants(folder?.read_grants ?? [])} can read.</p>
       <div className="grid gap-2 sm:grid-cols-2">
-        {choices.map(grant => <label key={grant} className="flex min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
+        {choices.map(grant => <label key={grant} className="flex min-h-11 min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
           <input type="checkbox" checked={ticks.includes(grant)} onChange={() => toggle(grant)} />{plain(grant)}
         </label>)}
       </div>
@@ -167,34 +173,45 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
   node: FolderNode, map: AccessMap, expanded: string[], toggle: (path: string) => void, select: (id: number) => void,
 }) {
   const open = expanded.includes(node.path)
+  const [editing, setEditing] = useState(false)
+  const cache = useQueryClient()
+  const createdBy = node.folder?.created_by
   const files = map.files.filter(file => file.folder === node.path)
   const descendants = map.files.filter(file => file.folder === node.path || file.folder.startsWith(`${node.path}/`))
   const hasOverride = descendants.some(file => file.override !== null)
 
-  return <li className="min-w-0 space-y-2">
-    <button type="button" aria-label={`Folder ${node.name}`} aria-expanded={open} onClick={() => toggle(node.path)}
-      className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left hover:bg-neutral-100 focus-visible:outline-2">
-      <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-      <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.name}</span>
-      <span className="text-xs text-neutral-600">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</span>
-      {hasOverride && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
-    </button>
-    {open && <div className="min-w-0 space-y-2 pl-3 sm:pl-5">
-      {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) &&
-        <p className="text-xs text-neutral-600 [overflow-wrap:anywhere]">Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.</p>}
-      {files.map(file => <button key={file.file_id} type="button" aria-label={file.name}
-        onClick={() => select(file.file_id)}
-        className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-neutral-100 focus-visible:outline-2">
-        <span className="min-w-0 [overflow-wrap:anywhere]">{file.name}</span>
-        {file.status !== 'ready' && <span className="rounded bg-red-100 px-2 py-0.5 text-xs">{file.status}</span>}
-        {file.override !== null && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs">Override</span>}
-      </button>)}
-      {!!node.children.length && <ul className="space-y-2">
-        {node.children.map(child => <FolderBranch key={child.path} node={child} map={map}
-          expanded={expanded} toggle={toggle} select={select} />)}
-      </ul>}
-    </div>}
-  </li>
+  const pill = 'inline-flex h-6 items-center rounded-full px-2 text-xs font-medium'
+  const cell = 'px-[14px] py-3 align-top lg:px-2.5'
+  return <Fragment>
+    <tr className="border-t">
+      <td className={cell}>
+        <button type="button" aria-label={`Folder ${node.name}`} aria-expanded={open} onClick={() => toggle(node.path)}
+          className="flex min-h-11 items-center gap-2 text-left hover:text-primary focus-visible:outline-2" style={{ paddingLeft: `${(node.path.split('/').length - 1) * 16}px` }}>
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span><Folder size={20} strokeWidth={1.75} className="shrink-0" /><span className="font-mono whitespace-nowrap">{node.name}</span>
+          <span className="sr-only">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}{hasOverride && ' Override'}</span>
+        </button>
+      </td>
+      <td className={cell}><div className="flex flex-wrap gap-1">{node.folder?.read_grants.length ? node.folder.read_grants.map(grant => <span key={grant} className={`${pill} ${grant === 'everyone' ? 'bg-warning-soft text-warning-foreground' : 'bg-secondary text-secondary-foreground'}`}>{plain(grant)}</span>) : <span className={`${pill} bg-muted text-muted-foreground`}>Nobody</span>}{createdBy && <span className={`${pill} bg-muted text-foreground`}>Created by {createdBy}</span>}</div></td>
+      <td className={`${cell} whitespace-nowrap`}>{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</td>
+      <td className={cell}>{hasOverride ? <span className={`${pill} bg-warning-soft text-warning-foreground`}>Override</span> : <span className={`${pill} bg-muted text-muted-foreground`}>None</span>}</td>
+    </tr>
+    {open && <>
+      {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) && <tr className="border-t"><td colSpan={4} className={`${cell} text-xs text-muted-foreground`}>Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.
+        {createdBy && <> Created in the app by {createdBy}. <Button variant="outline" className="ml-1" onClick={() => setEditing(true)}>Edit access</Button>
+          <EditFolderAccess folder={node.path} open={editing} onOpenChange={setEditing}
+            onSaved={() => Promise.all([cache.invalidateQueries({ queryKey: ['admin', 'map'] }), cache.invalidateQueries({ queryKey: ['admin', 'status'] })])} />
+          <DeleteFolder folder={node.path} empty={!descendants.length && !node.children.length}
+            onDeleted={() => cache.invalidateQueries({ queryKey: ['admin', 'map'] })} /></>}</td></tr>}
+      {files.map(file => <tr key={file.file_id} className="border-t"><td colSpan={4} className={cell}>
+        <button type="button" aria-label={file.name} onClick={() => select(file.file_id)} className="flex min-h-11 items-center gap-2 text-left hover:text-primary focus-visible:outline-2" style={{ paddingLeft: `${node.path.split('/').length * 16}px` }}>
+          <span className="font-mono [overflow-wrap:anywhere]">{file.name}</span>
+          {file.status !== 'ready' && <span className={`${pill} bg-destructive-soft text-destructive`}>{file.status}</span>}
+          {file.override !== null && <span className={`${pill} bg-warning-soft text-warning-foreground`}>Override</span>}
+        </button>
+      </td></tr>)}
+      {node.children.map(child => <FolderBranch key={child.path} node={child} map={map} expanded={expanded} toggle={toggle} select={select} />)}
+    </>}
+  </Fragment>
 }
 
 export default function Access() {
@@ -238,7 +255,7 @@ export default function Access() {
   }
 
   const reloadControl = <div className="space-y-2">
-    {!reloadConfirm ? <Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(true)}>Reload rules</Button> : <>
+    {!reloadConfirm ? <Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(true)}><RotateCw size={20} strokeWidth={1.75} />Reload rules</Button> : <>
       <p>Reload the folder rules from the settings file? If the file has an error, nobody can read or add files until it's fixed.</p>
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={reloadBusy} onClick={() => setReloadConfirm(false)}>Cancel reload</Button>
         <Button disabled={reloadBusy} onClick={() => void reload()}>Confirm reload</Button></div>
@@ -260,8 +277,8 @@ export default function Access() {
   }
 
   return <section className="min-w-0 space-y-6">
-    <h1 className="text-2xl font-semibold">Access map</h1>
-    {status.data?.rules_valid !== false && reloadControl}
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-[28px] leading-9 font-semibold">Access</h1><p className="text-[15px] text-muted-foreground">Who can read each folder, from the folder rules file and folders created in Rightview. Admins never see what files say.</p></div><div className="flex items-center gap-3">{status.data && <span className={`inline-flex h-6 items-center rounded-full px-3 text-xs font-medium ${status.data.problems.length ? 'bg-destructive-soft text-destructive' : 'bg-success-soft text-success'}`}>{status.data.problems.length ? `${status.data.problems.length} problems` : 'No problems'}</span>}{status.data?.rules_valid !== false && reloadControl}</div></div>
+    {map.data && <div className="flex flex-wrap items-center gap-6 rounded-[14px] border bg-card p-5 shadow-card"><div className="w-full max-w-[380px]"><AccessMap /></div><div><h2 className="text-xl font-semibold">Access map</h2><p className="text-muted-foreground">{map.data.folders.length} folders, {map.data.files.length} files, {map.data.files.filter(file => file.override !== null).length} file-level overrides</p></div></div>}
     {reloadError && <Alert variant="destructive"><AlertDescription>{reloadError}</AlertDescription></Alert>}
     {report && (report.ok ? <section className="space-y-2 text-sm [overflow-wrap:anywhere]">
       <p>Rules reloaded.</p>
@@ -275,7 +292,7 @@ export default function Access() {
         const gainedAdd = folder?.adders_after.filter(name => !folder.adders_before.includes(name)) ?? []
         const lostAdd = folder?.adders_before.filter(name => !folder.adders_after.includes(name)) ?? []
         const summary = [[gainedRead, 'gained read'], [lostRead, 'lost read'], [gainedAdd, 'gained add'], [lostAdd, 'lost add']] as const
-        return <details key={path} className="group min-w-0 rounded border p-2 [overflow-wrap:anywhere]">
+        return <details key={path} className="group min-w-0 rounded-[14px] border bg-card p-2 shadow-card [overflow-wrap:anywhere]">
           <summary className="flex min-h-11 cursor-pointer items-center"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-2 h-4 w-4 shrink-0 group-open:rotate-90"><path d="m9 18 6-6-6-6"/></svg>{path}: {summary.filter(([names]) => names.length).map(([names, action]) => `${names.length} ${action} access`).join(', ') || 'Files affected'}</summary>
           {!!gainedRead.length && <p>Can now read: {gainedRead.join(', ')}</p>}
           {!!lostRead.length && <p>Can no longer read: {lostRead.join(', ')}</p>}
@@ -294,24 +311,24 @@ export default function Access() {
     {map.isError && <Alert variant="destructive"><AlertDescription>{message(map.error)}</AlertDescription></Alert>}
     {map.data && status.data?.rules_valid && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
       <section aria-label="Folders" className="min-w-0 space-y-3">
-        <h2 className="text-lg font-semibold">Folders</h2>
-        <ul className="space-y-2">{folderTree(map.data.folders).map(node =>
+        <h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Folders</h2>
+        <div className={`${scrollBox} overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full min-w-[560px] text-left text-sm lg:min-w-0"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3 whitespace-nowrap lg:px-2.5">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
           <FolderBranch key={node.path} node={node} map={map.data} expanded={expanded}
-            toggle={toggle} select={setSelectedId} />)}</ul>
+            toggle={toggle} select={setSelectedId} />)}</tbody></table></div>
       </section>
       <div className="min-w-0">{selected && <FileDetail key={selected.file_id} file={selected}
         folder={map.data.folders.find(folder => folder.folder === selected.folder)} users={map.data.users}
         refresh={refresh} onRemoved={onRemoved} />}</div>
     </div>}
     {status.data && <section role="region" aria-label="Problems" className="min-w-0 space-y-3">
-      <h2 className="text-lg font-semibold">Problems</h2>
-      {!status.data.problems.length && <p className="text-sm text-neutral-600">No problems</p>}
-      <ul className="space-y-3">{status.data.problems.map(problem => <li key={problem.file_id}
-        className="min-w-0 space-y-2 rounded-lg border bg-white p-3 text-sm [overflow-wrap:anywhere]">
-        <p>#{problem.file_id} · {problem.folder} · {problem.status}</p>
-        <button type="button" className="text-left underline" onClick={() => selectProblem(problem)}>{problem.name}</button>
+      <h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Problems</h2>
+      {!status.data.problems.length && <p className="text-sm text-muted-foreground">No problems</p>}
+      {!!status.data.problems.length && <ul className={`${scrollBox} space-y-3 overflow-y-auto`}>{status.data.problems.map(problem => <li key={problem.file_id}
+        className="min-w-0 space-y-2 rounded-[14px] border bg-card p-3 text-sm shadow-card [overflow-wrap:anywhere]">
+        <p>#{problem.file_id} · <span className="font-mono">{problem.folder}</span> · <span className="inline-flex h-6 items-center rounded-full bg-destructive-soft px-2 text-xs font-medium text-destructive">{problem.status}</span></p>
+        <button type="button" className="min-h-11 text-left underline" onClick={() => selectProblem(problem)}>{problem.name}</button>
         <RemoveAction file={problem} onRemoved={onRemoved} refresh={refresh} />
-      </li>)}</ul>
+      </li>)}</ul>}
     </section>}
   </section>
 }

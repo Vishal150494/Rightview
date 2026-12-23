@@ -22,6 +22,13 @@ class AccountsError(ValueError):
     pass
 
 
+class LastAdmin(AccountsError):
+    pass
+
+
+ROLE_NAME = "[A-Za-z][A-Za-z0-9 _-]{0,31}"
+
+
 @contextmanager
 def _database():
     root = store.data_dir()
@@ -55,9 +62,11 @@ def _password_bytes(password):
 
 
 def create_user(username, password, roles, employee_folder, *, full_name=None, update=False):
-    if not re.fullmatch("[a-z0-9_]+", username):
+    if not re.fullmatch("[a-z0-9][a-z0-9_.-]*", username) or ".." in username:
         raise ValueError("Invalid username")
-    if not isinstance(roles, list) or not roles or not set(roles) <= access.ROLES:
+    # Roles beyond the built-in ones are allowed so rules can name them (D83).
+    if (not isinstance(roles, list) or not roles or len(set(roles)) != len(roles)
+            or not all(isinstance(role, str) and re.fullmatch(ROLE_NAME, role) for role in roles)):
         raise ValueError("Invalid roles")
     if "Admin" in roles and len(roles) > 1:
         raise ValueError("Admin must be the only role")
@@ -73,13 +82,32 @@ def create_user(username, password, roles, employee_folder, *, full_name=None, u
             db.execute("DELETE FROM sessions WHERE username=?", (username,))
 
 
-def set_password(username, password):
+def set_password(username, password, *, keep_session=None):
+    """Set a password and end the account's sessions, except keep_session (a signed cookie) if given."""
     hashed = bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt())
+    keep = _session_key(keep_session) if keep_session else None
     with _database() as db:
         result = db.execute("UPDATE users SET password_hash=? WHERE username=?", (hashed, username))
         if not result.rowcount:
             raise ValueError("Unknown user")
+        db.execute("DELETE FROM sessions WHERE username=? AND id_hash IS NOT ?", (username, keep))
+
+
+def remove_user(username, removed_by):
+    """Delete an account and all its sessions. Refuse removing yourself or the last admin."""
+    if username == removed_by:
+        raise LastAdmin("You cannot remove your own account.")
+    with _database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT roles FROM users WHERE username=?", (username,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown user")
+        if "Admin" in json.loads(row[0]):
+            admins = sum("Admin" in json.loads(roles) for (roles,) in db.execute("SELECT roles FROM users"))
+            if admins <= 1:
+                raise LastAdmin("You cannot remove the last admin.")
         db.execute("DELETE FROM sessions WHERE username=?", (username,))
+        db.execute("DELETE FROM users WHERE username=?", (username,))
 
 
 def get_user(username):

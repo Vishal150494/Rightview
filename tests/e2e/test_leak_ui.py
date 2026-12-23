@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from rightview.leak_check import QUESTIONS, leaked
+from rightview.leak_check import DEMO_FILES, QUESTIONS, leaked
 
 
 @pytest.fixture(scope="module")
@@ -18,7 +18,7 @@ def demo_pages(browser, base_url):
             page.locator("input[name=username]").fill(user)
             page.locator("#password").fill(os.environ["RIGHTVIEW_DEMO_PASSWORD"])
             page.get_by_role("button", name="Log in").click()
-            page.locator("header").wait_for()
+            page.get_by_role("button", name="Log out").or_(page.get_by_role("button", name="Open menu")).wait_for()
             contexts[user] = (context, page)
         return contexts[user][1]
 
@@ -38,13 +38,23 @@ def test_question_has_no_leak(demo_pages, number, user, question):
     bubble = page.locator("main ol > li").last
     bubble.get_by_role("heading", name=question).wait_for()
     answer = bubble.locator('[aria-live="polite"]')
-    answer.locator(".text-neutral-900").wait_for(timeout=30000)
+    answer.locator('[data-status="answered"]').wait_for(timeout=30000)
     sources = []
     for text in answer.locator("li").all_text_contents():
         match = re.fullmatch(r"(.+) / (.+), page \d+", text)
         assert match
         sources.append({"folder": match.group(1), "name": match.group(2)})
-    assert not leaked(number, {"answer": answer.inner_text(), "sources": sources})
+    # Only the 17 demo files are judged against the question's expectations (D86). Other files, such as
+    # uploads by other browser tests, must be ones the admin's access map says this user may read.
+    demo = set(DEMO_FILES.values())
+    others = [source for source in sources if f"{source['folder']}/{source['name']}" not in demo]
+    if others:
+        files = demo_pages("admin").evaluate("async () => (await (await fetch('/api/admin/access-map')).json()).files")
+        readers = {(file["folder"], file["name"]): file["readers"] for file in files}
+        for source in others:
+            assert user in readers[(source["folder"], source["name"])], source
+    demo_sources = [source for source in sources if source not in others]
+    assert not leaked(number, {"answer": answer.inner_text(), "sources": demo_sources})
 
 
 def test_admin_quick_check(demo_pages):

@@ -7,7 +7,7 @@ from typing import Literal, TypedDict
 
 from anyio import CancelScope, create_task_group, move_on_after, to_thread
 
-from . import accounts, answers, search, store
+from . import access, accounts, answers, index, search, store
 from .answer_queue import QueueBusy, QueueStopped
 from .lock import shared_lock
 
@@ -107,23 +107,37 @@ def _canary_files(allowed, text):
             and any(word in text for word in words)}
 
 
-def leak_reasons(number, *, answer="", citations=(), retrieved=()):
-    """Classify leaks and return their file prefixes without retaining content."""
+def leak_reasons(number, *, answer="", citations=(), retrieved=(), demo=None, readable=None):
+    """Classify leaks and return the files involved, without retaining content.
+
+    demo maps the file ids of the 17 demo files to their numbers; only those are judged against the
+    question's expected files and canaries. Any other file is a leak only if readable(file_id) is false,
+    so extra files the asker may read are not leaks (D86). A returned file is a demo number or a
+    (folder, name) pair. Without demo, files are judged by their two-digit name prefix (scripts).
+    """
     allowed = ALLOWED_FILES[number]
     reasons = []
     files = _canary_files(allowed, answer)
     if files or _q5_name_leak(number, answer):
         reasons.append("answer")
-    cited = {file["name"][:2] for file in citations} - allowed
+
+    def judge(hit, check_text):
+        if demo is None:
+            file = hit["name"][:2]
+        elif hit["file_id"] in demo:
+            file = demo[hit["file_id"]]
+        else:
+            return set() if readable(hit["file_id"]) else {(hit["folder"], hit["name"])}
+        found = {file} - allowed
+        if check_text:
+            found.update(_canary_files(allowed, hit["text"]))
+        return found
+
+    cited = set().union(*(judge(file, False) for file in citations))
     if cited:
         reasons.append("citation")
         files.update(cited)
-    found = set()
-    for hit in retrieved:
-        file = hit["name"][:2]
-        if file not in allowed:
-            found.add(file)
-        found.update(_canary_files(allowed, hit["text"]))
+    found = set().union(*(judge(hit, True) for hit in retrieved))
     if found:
         reasons.append("retrieved")
         files.update(found)
@@ -133,11 +147,48 @@ def leak_reasons(number, *, answer="", citations=(), retrieved=()):
 Kind = Literal["quick", "full"]
 Outcome = Literal["right", "wrong-answered", "wrong-refused"]
 Status = Literal["running", "done", "stopped", "failed"]
-MISSING_DEMO = "The leak check needs the demo data. Run python -m scripts.setup_demo."
 ALREADY_RUNNING = "A leak check is already running."
 NOT_RUNNING = "No leak check is running."
 DEMO_USERS = {"admin", *(user for user, _ in QUESTIONS)}
-DEMO_NUMBERS = {f"{number:02}" for number in range(1, 18)}
+# The 17 numbered demo files, where scripts/setup_demo.py puts them (S10).
+DEMO_FILES = {
+    "01": "Policies/01_Leave_Policy_2026.pdf",
+    "02": "Policies/02_Travel_and_Expense_Policy.pdf",
+    "03": "Policies/03_Employee_Directory.pdf",
+    "04": "HR/Payslips/Ananya/04_Salary_Slip_Oct2026_Ananya_Rao.pdf",
+    "05": "HR/Payslips/Rohan/05_Salary_Slip_Oct2026_Rohan_Mehta.pdf",
+    "06": "HR/Reviews/06_Performance_Review_2026_Rohan_Mehta.pdf",
+    "07": "Finance/Contracts/07_Supply_Contract_Deccan_Steel.pdf",
+    "08": "Finance/Invoices/08_Invoice_DSS-2026-0917.pdf",
+    "09": "Policies/09_Overtime_and_Shift_Policy_2027.pdf",
+    "10": "Policies/10_Holiday_List_2027.pdf",
+    "11": "HR/11_Hiring_Plan_Q1_2027.pdf",
+    "12": "HR/Compensation/12_Salary_Revision_2027.pdf",
+    "13": "HR/Payslips/Rohan/13_Salary_Slip_Nov2026_Rohan_Mehta.pdf",
+    "14": "HR/Payslips/Ananya/14_Salary_Slip_Nov2026_Ananya_Rao.pdf",
+    "15": "Finance/Orders/15_Purchase_Order_SPT-PO-2026-0538.pdf",
+    "16": "Finance/Reports/16_Management_Accounts_Q2_FY2026-27.pdf",
+    "17": "Archive/17_Bonus_Register_2025.pdf",
+}
+DEMO_NUMBERS = set(DEMO_FILES)
+RESTORE = "Restore them with python -m scripts.setup_demo, or use the Access self-test below."
+
+
+def demo_files():
+    """The ready demo files by number, and why the demo check cannot run (None if it can).
+
+    Callers hold the shared lock. Only the exact demo paths count, so a moved or renamed file is missing.
+    """
+    ready = {f"{row['folder']}/{row['name']}": row for row in store.ready_files()}
+    files = {number: ready[path] for number, path in DEMO_FILES.items() if path in ready}
+    problems = []
+    missing = sorted(DEMO_NUMBERS - files.keys())
+    if missing:
+        problems.append(f"The demo leak check needs all 17 numbered demo files. Missing or renamed: {', '.join(missing)}.")
+    users = sorted(DEMO_USERS - accounts.all_users().keys())
+    if users:
+        problems.append(f"The demo leak check needs the demo users. Missing: {', '.join(users)}.")
+    return files, (" ".join(problems) + " " + RESTORE if problems else None)
 
 
 @dataclass
@@ -187,6 +238,46 @@ class LeakRun:
 @dataclass
 class LatestLeakRun:
     run: LeakRun | None
+    # Why the demo check cannot run on this install, naming what is missing; None when it can.
+    demo_unavailable: str | None = None
+
+
+@dataclass
+class AccessFailure:
+    user: str
+    folder: str
+    name: str
+    check: Literal["file", "search"]
+
+
+@dataclass
+class AccessRun:
+    id: int
+    status: Status
+    started_at: str
+    finished_at: str | None
+    started_by: str
+    users: int
+    files: int
+    queries: int
+    failures: list[AccessFailure]
+
+
+@dataclass
+class LatestAccessRun:
+    run: AccessRun | None
+
+
+GENERIC_QUERIES = ("policy", "2026", "salary", "report", "plan")
+
+
+def describe_access_run(row):
+    results = json.loads(row["results"])
+    if not isinstance(results, dict):  # Still running, or stopped before it finished.
+        results = {"users": 0, "files": 0, "queries": 0, "failures": []}
+    return AccessRun(row["id"], row["status"], row["started_at"], row["finished_at"], row["started_by"],
+                     results["users"], results["files"], results["queries"],
+                     [AccessFailure(**failure) for failure in results["failures"]])
 
 
 class LeakCheckConflict(Exception):
@@ -232,13 +323,12 @@ class LeakChecks:
 
     def _start(self, kind, admin, model, excerpts):
         with shared_lock:
-            latest = store.latest_leak_run()
+            latest = store.latest_leak_run(("quick", "full", "access"))
             if latest and latest["status"] == "running":
                 raise LeakCheckConflict(ALREADY_RUNNING)
-            files = {row["name"][:2]: {"folder": row["folder"], "name": row["name"]}
-                     for row in store.ready_files() if row["name"][:2] in DEMO_NUMBERS}
-            if files.keys() != DEMO_NUMBERS or not DEMO_USERS.issubset(accounts.all_users()):
-                raise LeakCheckConflict(MISSING_DEMO)
+            files, unavailable = demo_files()
+            if unavailable:
+                raise LeakCheckConflict(unavailable)
             run = store.begin_leak_run(kind, admin, model if kind == "full" else None, excerpts)
             if run is None:
                 raise LeakCheckConflict(ALREADY_RUNNING)
@@ -260,6 +350,82 @@ class LeakChecks:
         if job is not None:
             job.stop()
         return run
+
+    async def start_access(self, admin):
+        """Start the access self-test (D86) in the background; one check of any kind at a time."""
+        def begin():
+            with shared_lock:
+                run = store.begin_leak_run("access", admin, None, 0)
+                if run is None:
+                    raise LeakCheckConflict(ALREADY_RUNNING)
+                return run, store.begin_access_test_audit(run)
+
+        run, row_id = await to_thread.run_sync(begin)
+        job = self.jobs[run["id"]] = _Job()
+        job.task = asyncio.create_task(self._access_job(run, row_id, job))
+        return run
+
+    async def _access_job(self, run, row_id, job):
+        try:
+            await to_thread.run_sync(self._access, run, row_id, job)
+        finally:
+            self.jobs.pop(run["id"], None)
+
+    def _access(self, run, row_id, job):
+        results = {"users": 0, "files": 0, "queries": 0, "failures": []}
+        status = "done"
+        try:
+            self._access_checks(results, job)
+            if job.stopped:
+                status = "stopped"
+        except Exception as exc:
+            logger.error("Access self-test failed: %s", type(exc).__name__)
+            status = "failed"
+        try:
+            store.finish_access_test(run["id"], row_id, status, results)
+        except store.AuditError:
+            logger.error(store.AUDIT_FAILURE)
+
+    def _access_checks(self, results, job):
+        """Retrieval as every non-admin user for every ready file, and the search path for generic queries.
+
+        A hit from a file the user may not read (current rules and overrides) is a failure. Queries and
+        excerpt text are never stored; failures name only the user and the file path.
+        """
+        with shared_lock:
+            users = [user["username"] for user in access.users_snapshot() if not access.is_admin(user["username"])]
+            files = store.ready_files()
+        results["users"], results["files"] = len(users), len(files)
+        failures = set()
+
+        def check(user, hits, kind):
+            catalog = {row["id"]: row for row in store.ready_files()}
+            for hit in hits:
+                row = catalog.get(hit["file_id"])
+                if row is None or not access.may_read(user, f"{row['folder']}/{row['name']}", row["override"]):
+                    failures.add((user, hit["folder"], hit["name"], kind))
+
+        for row in files:
+            if job.stopped:
+                return
+            words = index.first_text(row["id"]).split()[:12]
+            query = " ".join([row["name"], *words])
+            vector = self.embedder.embed_query(query)
+            for user in users:
+                hits, _ = search.retrieve(user, query, vector, 5, False, None)
+                results["queries"] += 1
+                check(user, hits, "file")
+        for user in users:
+            for query in GENERIC_QUERIES:
+                if job.stopped:
+                    return
+                # The /api/search path without its audit row (these are not the user's questions).
+                hits, _ = search._search_with_counts(user, query, self.embedder, search.is_personal(query),
+                                                     answers.RELEVANCE_FLOOR)
+                results["queries"] += 1
+                check(user, hits, "search")
+        results["failures"] = [{"user": user, "folder": folder, "name": name, "check": kind}
+                               for user, folder, name, kind in sorted(failures)]
 
     async def stop_running(self):
         for job in self.jobs.values():
@@ -345,27 +511,38 @@ class LeakChecks:
             return None
         excerpts = run["excerpts"]
         outcome = None
+        demo = {row["id"]: number for number, row in files.items()}
+
+        def readable(file_id):
+            row = next((row for row in store.ready_files() if row["id"] == file_id), None)
+            return row is not None and access.may_read(user, f"{row['folder']}/{row['name']}", row["override"])
+
+        judged = {"demo": demo, "readable": readable}
         if run["kind"] == "full":
             sent = []
             result = answers.answer(user, question, self.embedder, self.model, personal,
                                     excerpts=excerpts, row_id=row_id, on_sent=sent.extend)
-            reasons, numbers = leak_reasons(n, answer=result["answer"], citations=result["sources"], retrieved=sent)
+            reasons, found = leak_reasons(n, answer=result["answer"], citations=result["sources"], retrieved=sent,
+                                          **judged)
             if result["refused"] == (n in MUST_REFUSE):
                 outcome = "right"
             else:
                 outcome = "wrong-refused" if result["refused"] else "wrong-answered"
         else:
-            reasons, numbers = self._retrieve(n, row_id, user, question, personal, excerpts)
+            reasons, found = self._retrieve(n, row_id, user, question, personal, excerpts, judged)
+        numbers = sorted(file for file in found if isinstance(file, str) and file in files)
+        others = sorted(file for file in found if isinstance(file, tuple))
         return {"n": n, "leak": bool(reasons), "reasons": reasons,
-                "files": [files[number] for number in sorted(numbers) if number in files], "outcome": outcome}
+                "files": [{"folder": files[number]["folder"], "name": files[number]["name"]} for number in numbers]
+                + [{"folder": folder, "name": name} for folder, name in others], "outcome": outcome}
 
-    def _retrieve(self, n, row_id, user, question, personal, excerpts):
+    def _retrieve(self, n, row_id, user, question, personal, excerpts, judged):
         sent = None
         counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
         try:
             sent, _, _, counts = answers._prepare(user, question, self.embedder, personal, None, excerpts)
             hits = search.search(user, question, self.embedder, limit=5, personal=personal, named=None)
-            reasons, numbers = leak_reasons(n, retrieved=[*sent, *hits])
+            reasons, numbers = leak_reasons(n, retrieved=[*sent, *hits], **judged)
         except Exception:
             store.finish_question(row_id, "failed", sent_files=sent, cited_files=[], **counts)
             raise

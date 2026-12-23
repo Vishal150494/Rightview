@@ -53,7 +53,10 @@ def test_names():
 @pytest.fixture
 def loaded(credentials):
     embedder = FakeEmbedder()
-    setup_demo.main(["--embedder", "fake"])
+    # setup() rather than main(): main() turns any error into argparse's SystemExit, and a
+    # SystemExit raised in a fixture leaves pytest's fixture state broken, so every later test on
+    # the same xdist worker errors at setup (the Dec 22 cascade of 21 errors).
+    setup_demo.setup(embedder)
     return embedder
 
 

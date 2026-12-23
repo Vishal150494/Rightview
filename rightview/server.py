@@ -1,7 +1,13 @@
+import csv
 import hmac
+import io
+import json
 import logging
+import re
+import unicodedata
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from threading import Lock
@@ -13,7 +19,7 @@ from anyio import get_cancelled_exc_class, to_thread
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import StrictBool
+from pydantic import StrictBool, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -25,7 +31,7 @@ from .lock import shared_lock
 from .models import MODEL_FAILURE, ModelError, OllamaModel
 from .reconcile import reconcile
 from .settings import load_settings, session_secret
-from .upload_form import multipart_schema, read_pdf, upload_form, validate_folder
+from .upload_form import multipart_schema, read_pdf, upload_form, validate_folder, validate_name, validate_top_name
 
 
 logger = logging.getLogger(__name__)
@@ -46,7 +52,7 @@ class SecurityHeadersMiddleware:
         async def add_headers(message: Message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear",
+                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear", "/api/admin/audit/export",
                                      "/api/admin/leak-check", "/api/admin/leak-check/cancel"):
                     headers["Cache-Control"] = "no-store"
                 for name, value in (
@@ -201,6 +207,7 @@ class AccessUser:
     username: str
     roles: list[str]
     employee_folder: str | None
+    full_name: str | None
 
 
 @dataclass
@@ -212,6 +219,7 @@ class AccessFolder:
     add_from: str | None
     add_grants: list[str]
     adders: list[str]
+    created_by: str | None
 
 
 @dataclass
@@ -232,10 +240,39 @@ class AccessMap:
 
 
 @dataclass
+class MapSubfolder:
+    folder: str
+    files: int
+    readers: list[str] | None
+
+
+@dataclass
+class MapFolder:
+    folder: str
+    files: int
+    readers: list[str] | None
+    subfolders: list[MapSubfolder]
+
+
+@dataclass
+class MyAccessMap:
+    """D87: employees get only folders holding a file they may read (no locked names or counts)."""
+    admin: bool
+    lit: list[MapFolder]
+
+
+@dataclass
 class UploadFolder:
     folder: str
     everyone: bool
     readers: list[str]
+    personal_owner: str | None
+    file_count: int
+    total_files: int
+    last_added_at: str | None
+    created: bool
+    can_edit_access: bool
+    can_delete: bool
 
 
 @dataclass
@@ -245,6 +282,7 @@ class UploadAudience:
     readers: list[str]
     rule_folder: str | None
     override: bool
+    usernames: list[str]
 
 
 @dataclass
@@ -255,6 +293,14 @@ class FileEntry:
     status: str
     reason: str | None
     has_override: bool
+    size_bytes: int | None
+    added_at: str | None
+    added_by: str | None
+
+
+@dataclass
+class FileSearchResult(FileEntry):
+    view_only: bool
 
 
 @dataclass
@@ -271,6 +317,74 @@ class MoveFileBody:
     __pydantic_config__ = {"extra": "forbid"}
     folder: str
     confirm_everyone: StrictBool = False
+
+
+@dataclass
+class CreateFolderBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    folder: str
+    # Only for a top-level folder (D82); a subfolder inherits its readers.
+    readers: list[str] | None = None
+    everyone: StrictBool | None = None
+    adders: list[str] | None = None
+
+
+@dataclass
+class FolderAccessBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    readers: list[str]
+    everyone: StrictBool
+    adders: list[str]
+
+
+@dataclass
+class FolderAccess:
+    folder: str
+    created_by: str
+    readers: list[str]
+    everyone: bool
+    adders: list[str]
+
+
+@dataclass
+class FolderPerson:
+    username: str
+    full_name: str | None
+    can_add: bool
+
+
+# Starts with a letter or digit; ".." is refused in add_user (D83).
+Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]{1,31}$")]
+Password = Annotated[str, StringConstraints(max_length=200)]
+
+
+@dataclass
+class NewUserBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    username: Username
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+    roles: Annotated[list[str], Body(min_length=1, max_length=20)]
+    employee_folder: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] | None
+    password: Password
+
+
+@dataclass
+class ResetPasswordBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    password: Password
+
+
+@dataclass
+class ChangePasswordBody:
+    __pydantic_config__ = {"extra": "forbid"}
+    current_password: Password
+    new_password: Password
+
+
+@dataclass
+class UsersPage:
+    users: list[AccessUser]
+    roles: list[str]
 
 
 @dataclass
@@ -367,6 +481,69 @@ class AuditClearResult:
     deleted: int
 
 
+def _csv_cell(value):
+    text = "" if value is None else str(value)
+    # Spreadsheets run cells that start with these characters as formulas, also after a tab,
+    # a line break, a no-break space or other leading white space, and in their fullwidth forms
+    # (＝＋－＠), which NFKC folds to the plain signs.
+    risky = (text[:1] in ("\t", "\r", "\n", "\u00a0")
+             or unicodedata.normalize("NFKC", text).lstrip()[:1] in ("=", "+", "-", "@"))
+    return "'" + text if risky else text
+
+
+def _audit_csv(entries):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(["occurred_at", "user", "action", "folder", "file", "question", "details"])
+    for entry in entries:
+        folder = entry["folder"]
+        if entry["new_folder"]:
+            folder = f"{folder} -> {entry['new_folder']}"
+        details = ({"outcome": entry["outcome"]} if entry["outcome"] else {}) | (entry["details"] or {})
+        # The Audit table shows question text for question rows only; the export matches it.
+        question = entry["question"] if entry["action"] == "question" else None
+        writer.writerow([_csv_cell(value) for value in (
+            entry["occurred_at"], entry["username"], entry["action"], folder, entry["name"], question,
+            json.dumps(details, ensure_ascii=False, separators=(",", ":")) if details else "")])
+    return out.getvalue()
+
+
+_DAY = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+
+
+def _export_bound(value, end):
+    """(UTC instant, YYYY-MM-DD label) for an export bound, or None if invalid.
+
+    A date means a whole UTC day (its start, or its last microsecond for the end); a timestamp
+    must carry a time zone and is used as given.
+    """
+    try:
+        if re.fullmatch(_DAY, value):
+            day = date.fromisoformat(value)
+            moment = datetime.combine(day, datetime.min.time(), UTC)
+            if end:
+                moment += timedelta(days=1, microseconds=-1)
+            return moment, day.isoformat()
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if moment.tzinfo is None or not re.fullmatch(r"[0-9T:.+\-Z]+", value):
+        return None
+    moment = moment.astimezone(UTC)
+    return moment, moment.date().isoformat()
+
+
+def _lost_grants_message(username, lost, file_name):
+    parts = []
+    if f"user:{username}" in lost:
+        parts.append(f"{username} is named in {file_name} for: {', '.join(lost[f'user:{username}'])}.")
+    for grant, folders in lost.items():
+        if grant.startswith("role:"):
+            parts.append(f"{username} is the last account with {grant}, which {file_name} grants for: "
+                         f"{', '.join(folders)}.")
+    return " ".join(parts + ["Remove those grants and reload rules first."])
+
+
 def _access_file(row, usernames):
     path = f"{row['folder']}/{row['name']}"
     return AccessFile(row["file_id"], row["folder"], row["name"], row["status"],
@@ -387,9 +564,46 @@ def _access_map():
         read_from, read_grants, readers = access.rule_for(folder, "read")
         add_from, add_grants, adders = access.rule_for(folder, "add")
         entries.append(AccessFolder(folder, read_from, read_grants, readers,
-                                    add_from, add_grants, adders))
+                                    add_from, add_grants, adders, access.created_by(folder)))
     return AccessMap([AccessUser(**item) for item in users], entries,
                      [_access_file(row, names) for row in files])
+
+
+def _my_access_map(user):
+    """Top-level folders and their direct subfolders, with file counts in each subtree (D87).
+
+    Employees: only folders that hold at least one ready file they may read, counting those files.
+    Admin: every top-level folder from rules, files and created folders, counting every file, with the
+    accounts that may read a file placed there (folder rules; per-file overrides are on the Access page).
+    """
+    admin = "Admin" in user.roles
+    if admin:
+        rows = store.access_files()
+        paths = set(access.rule_folders()) | store.created_folders().keys() | {row["folder"] for row in rows}
+        names = [item["username"] for item in access.users_snapshot()]
+    else:
+        rows = [row for row in store.ready_files()
+                if access.may_read(user.username, f"{row['folder']}/{row['name']}", row["override"])]
+        paths = {row["folder"] for row in rows}
+    tops, subs = {}, {}
+    for path in paths:
+        parts = path.split("/")
+        tops.setdefault(parts[0], 0)
+        if len(parts) > 1:
+            subs.setdefault("/".join(parts[:2]), 0)
+    for row in rows:
+        parts = row["folder"].split("/")
+        tops[parts[0]] += 1
+        if len(parts) > 1:
+            subs["/".join(parts[:2])] += 1
+
+    def readers(folder):
+        return [name for name in names if access.may_read(name, f"{folder}/probe.pdf")] if admin else None
+
+    return MyAccessMap(admin, [
+        MapFolder(top, count, readers(top),
+                  [MapSubfolder(sub, subs[sub], readers(sub)) for sub in sorted(subs) if sub.split("/")[0] == top])
+        for top, count in sorted(tops.items(), key=lambda item: item[0].casefold())])
 
 
 def _rules_report(before, after):
@@ -421,7 +635,7 @@ def _file_operation(request, *, duplicate_detail="A file with that name already 
         _valid_rules(request.app.state)
         try:
             yield
-        except store.FileNameExists:
+        except (store.FileNameExists, store.FolderExists):
             raise UploadConflict("exists", duplicate_detail) from None
         except store.FileMissing:
             raise HTTPException(404, "File not found") from None
@@ -433,16 +647,132 @@ def _file_operation(request, *, duplicate_detail="A file with that name already 
 
 def _folder_audience(username, folder):
     rule_folder, grants, readers = access.rule_for(folder, "read")
-    return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder, False)
+    # A file inside the folder decides who can read it; may_read already excludes admins.
+    probe = folder + "/probe.pdf"
+    usernames = [user["username"] for user in access.users_snapshot() if access.may_read(user["username"], probe)]
+    return UploadAudience(access.may_add(username, folder), "everyone" in grants, readers, rule_folder, False,
+                          usernames)
+
+
+def _addable_folders(username, files, created_folders):
+    candidates = set(access.rule_folders()) | created_folders.keys()
+    for row in files:
+        # A file the asker cannot read must not reveal its folder's name (D20).
+        if not access.may_read(username, f"{row['folder']}/{row['name']}", row["override"]):
+            continue
+        folder = row["folder"]
+        while folder:
+            candidates.add(folder)
+            folder = folder.rpartition("/")[0]
+    return sorted(folder for folder in candidates if access.may_add(username, folder))
+
+
+def _upload_folder(username, folder, files, created_at):
+    audience = _folder_audience(username, folder)
+    # Counts and dates only include files the asker may read (D80), so an add-only folder
+    # does not reveal how many files others put there.
+    readable = [row for row in files
+                if (row["folder"] == folder or row["folder"].startswith(folder + "/"))
+                and access.may_read(username, f"{row['folder']}/{row['name']}", row["override"])]
+    direct = [row for row in readable if row["folder"] == folder]
+    last_added_at = max((row["added_at"] for row in readable if row["added_at"] is not None),
+                        default=created_at)
+    return UploadFolder(folder, audience.everyone, audience.readers, access.personal_owner(folder + "/x"),
+                        len(direct), len(readable), last_added_at, created_at is not None,
+                        access.created_by(folder) == username,
+                        created_at is not None and (access.created_by(folder) == username or
+                                                       "/" in folder and folder not in access.rule_folders()))
+
+
+def _check_people(names, allowed, label):
+    if len(names) > 500 or len(set(names)) != len(names) or any(name not in allowed for name in names):
+        raise HTTPException(422, f"Unknown {label}: choose from the list.")
+
+
+def _check_folder_people(readers, adders, creator):
+    users = [user["username"] for user in access.users_snapshot() if not access.is_admin(user["username"])]
+    _check_people(readers, set(users), "reader")
+    _check_people(adders, {name for name in users if access.has_add_grant(name)} | {creator}, "adder")
+
+
+def _refresh_folder_rules(state):
+    # Readers are checked at question time, so the new lists apply to the very next request.
+    try:
+        access.set_catalog_rules(store.top_folder_rules())
+    except (store.StoreError, access.SettingsError):
+        access.invalidate_rules()
+        state.rules_valid = False
+        state.rules_error = "Catalog unavailable"
+        raise HTTPException(503, "Catalog unavailable") from None
+
+
+def _top_folder_access(folder, user):
+    # The same 404 for a folder that does not exist and one that is not yours, so nobody can
+    # learn which folders exist or who reads them (D82).
+    creator = access.created_by(folder)
+    if creator is None or "/" in folder or (user.username != creator and "Admin" not in user.roles):
+        raise HTTPException(404, "Folder not found")
+    row = next(row for row in store.top_folder_rules() if row["path"] == folder)
+    return FolderAccess(folder, creator, row["readers"], row["everyone"], row["adders"])
+
+
+USERNAME_RULE = ("Usernames use 2 to 32 lowercase letters, digits, _, . or -, start with a letter or digit "
+                 "and have no two dots in a row.")
+
+
+def _check_new_password(password):
+    # Messages name the rule only; the password itself is never echoed or logged.
+    if len(password) < 12:
+        raise HTTPException(422, "Use at least 12 characters.")
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(422, "Use at most 72 bytes.")
+
+
+def _employee_folder(value):
+    if not value:
+        return None
+    name = value.removeprefix("HR/Payslips/")
+    if "/" in name:
+        raise HTTPException(422, "Enter the employee folder name, for example Kiran.")
+    validate_name(name)
+    return name
+
+
+def _audit_account(username, action, target):
+    try:
+        store.record_user_action(username, action, target)
+    except store.AuditError:
+        raise HTTPException(503, store.AUDIT_FAILURE) from None
+
+
+def _refresh_users(state):
+    # Account changes rebuild rule members from the loaded rules; the rules file is not re-read.
+    if not state.rules_valid:
+        return
+    try:
+        access.set_users(accounts.all_users())
+    except (access.SettingsError, accounts.AccountsError) as error:
+        access.invalidate_rules()
+        state.rules_valid = False
+        state.rules_error = str(error)
+
+
+def _file_entry(row):
+    return FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"],
+                     row["override"] is not None, row["size_bytes"], row["added_at"], row["added_by"])
 
 
 def _file_audience(username, folder, file_id):
+    # Only for folders the caller may add to; the same 403 whether the folder exists or not (D82).
+    if not access.may_add(username, folder):
+        raise HTTPException(403, "Adding files to this folder is not allowed")
     audience = _folder_audience(username, folder)
     if file_id is not None:
         _editable_file(file_id, username)
         file = _current_access_file(file_id)
         if file.override is not None:
-            return UploadAudience(audience.can_add, "everyone" in file.override, file.readers, None, True)
+            return UploadAudience(audience.can_add, "everyone" in file.override, file.readers, None, True,
+                                  file.readers)
     return audience
 
 
@@ -451,9 +781,16 @@ def _confirm_audience(audience, confirmed):
         raise UploadConflict("confirm_everyone", "Confirm that everyone can read this folder.")
 
 
+def _override_of(file_id):
+    row = next((row for row in store.access_files() if row["file_id"] == file_id), None)
+    return None if row is None else row["override"]
+
+
 def _editable_file(file_id, username):
+    # Add rights on the folder and read rights on the file (D20); the same 404 otherwise, so an
+    # add-only account learns nothing about files it may not read.
     row = store.file_record(file_id)
-    if not access.may_add(username, row["folder"]):
+    if not access.may_change(username, f"{row['folder']}/{row['name']}", _override_of(file_id)):
         raise HTTPException(404, "File not found")
     return row
 
@@ -576,6 +913,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 app.state.excerpts = settings.excerpts
                 app.state.model_name = getattr(model, "model", settings.model)
                 store.ensure_catalog()
+                access.set_catalog_rules(store.top_folder_rules())
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
                 store.mark_unfinished_questions_stopped()
@@ -638,6 +976,14 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/me")
     def me(user: Identity = Depends(current_user)) -> Identity:
         return user
+
+    @app.get("/api/me/access-map")
+    def my_access_map(user: Identity = Depends(current_user)) -> MyAccessMap:
+        with shared_lock:
+            try:
+                return _my_access_map(user)
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
 
     @app.post("/api/logout")
     def logout(request: Request, response: Response):
@@ -714,12 +1060,72 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/upload/folders")
     def upload_folders(request: Request, user: Identity = Depends(require_uploader)) -> list[UploadFolder]:
         with _file_operation(request):
-            folders = []
-            for folder in sorted(access.rule_folders()):
-                audience = _folder_audience(user.username, folder)
-                if audience.can_add:
-                    folders.append(UploadFolder(folder, audience.everyone, audience.readers))
-            return folders
+            files = store.access_files()
+            created = store.created_folders()
+            return [_upload_folder(user.username, folder, files, created.get(folder))
+                    for folder in _addable_folders(user.username, files, created)]
+
+    @app.post("/api/folders", status_code=201, responses={409: {"model": ConflictDetail}})
+    def create_folder(body: CreateFolderBody, request: Request,
+                      user: Identity = Depends(require_uploader)) -> UploadFolder:
+        with _file_operation(request, duplicate_detail="That folder already exists."):
+            folder = body.folder
+            validate_folder(folder)
+            if "/" in folder:
+                if body.readers is not None or body.everyone is not None or body.adders is not None:
+                    raise HTTPException(422, "Only a top-level folder can have its own readers.")
+                if not access.may_add(user.username, folder):
+                    raise HTTPException(403, "Adding folders here is not allowed")
+                created_at = store.create_folder(user.username, folder)
+                return _upload_folder(user.username, folder, [], created_at)
+            validate_top_name(folder)
+            if folder != folder.strip():
+                raise HTTPException(422, "Folder names cannot start or end with a space.")
+            if not access.has_add_grant(user.username):
+                raise HTTPException(403, "Adding folders here is not allowed")
+            readers, adders = body.readers or [], body.adders or []
+            _check_folder_people(readers, adders, user.username)
+            created_at = store.create_top_folder(user.username, folder, readers, bool(body.everyone), adders)
+            _refresh_folder_rules(request.app.state)
+            return _upload_folder(user.username, folder, [], created_at)
+
+    @app.delete("/api/folders/{folder:path}", responses={409: {"model": ConflictDetail}})
+    def delete_folder(folder: str, request: Request, user: Identity = Depends(current_user)) -> dict[str, str]:
+        with _file_operation(request, duplicate_detail="Move or delete everything in this folder first."):
+            # The same 404 for a folder that does not exist and one the caller may not change (D91).
+            creator = access.created_by(folder)
+            allowed = ("Admin" in user.roles or user.username == creator) if creator is not None \
+                else access.may_add(user.username, folder)
+            claimed = creator is None and folder in access.rule_folders()  # folder_rules.yaml owns it now
+            if not allowed or claimed or folder not in store.created_folders():
+                raise HTTPException(404, "Folder not found")
+            store.delete_folder(user.username, folder)
+            if creator is not None:
+                _refresh_folder_rules(request.app.state)
+            return {"deleted": folder}
+
+    @app.get("/api/upload/people")
+    def folder_people(request: Request, user: Identity = Depends(current_user)) -> list[FolderPerson]:
+        with _file_operation(request):
+            if "Admin" not in user.roles and not access.has_add_grant(user.username):
+                raise HTTPException(403, "Only people who can add files can choose readers")
+            return [FolderPerson(item["username"], item["full_name"], access.has_add_grant(item["username"]))
+                    for item in access.users_snapshot() if not access.is_admin(item["username"])]
+
+    @app.get("/api/upload/folder-access")
+    def folder_access(folder: str, request: Request, user: Identity = Depends(current_user)) -> FolderAccess:
+        with _file_operation(request):
+            return _top_folder_access(folder, user)
+
+    @app.patch("/api/folders/{folder}")
+    def edit_folder_access(folder: str, body: FolderAccessBody, request: Request,
+                           user: Identity = Depends(current_user)) -> FolderAccess:
+        with _file_operation(request):
+            current = _top_folder_access(folder, user)
+            _check_folder_people(body.readers, body.adders, current.created_by)
+            store.update_top_folder(user.username, folder, body.readers, body.everyone, body.adders)
+            _refresh_folder_rules(request.app.state)
+            return _top_folder_access(folder, user)
 
     @app.get("/api/upload/audience")
     def upload_audience(folder: str, request: Request, file_id: int | None = None, user: Identity = Depends(require_uploader)) -> UploadAudience:
@@ -751,8 +1157,31 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.get("/api/files")
     def list_files(request: Request, user: Identity = Depends(require_uploader)) -> list[FileEntry]:
         with _file_operation(request):
-            return [FileEntry(row["file_id"], row["folder"], row["name"], row["status"], row["error"], row["override"] is not None)
-                    for row in store.access_files() if access.may_add(user.username, row["folder"])]
+            return [_file_entry(row) for row in store.access_files()
+                    if access.may_change(user.username, f"{row['folder']}/{row['name']}", row["override"])]
+
+    @app.get("/api/files/search")
+    def search_files(request: Request, q: Annotated[str, StringConstraints(strip_whitespace=True,
+                     min_length=2, max_length=100), Query()],
+                     user: Identity = Depends(require_uploader)) -> list[FileSearchResult]:
+        with _file_operation(request):
+            username = user.username
+            files = store.access_files()
+            if not _addable_folders(username, files, store.created_folders()):
+                raise HTTPException(403, "Search is for people who can add files")
+            term = q.casefold()
+            matches = []
+            for row in files:
+                folder, name = row["folder"], row["name"]
+                path = f"{folder}/{name}"
+                if (access.may_read(username, path, row["override"])
+                        and any(term in value.casefold() for value in (name, folder, row["added_by"] or ""))):
+                    matches.append((path, row))
+            matches.sort(key=lambda match: match[0])
+            matches.sort(key=lambda match: match[1]["added_at"] or "", reverse=True)
+            return [FileSearchResult(**asdict(_file_entry(row)),
+                                     view_only=not access.may_change(username, path, row["override"]))
+                    for path, row in matches[:50]]
 
     def replace_pdf(request, file_id, username, name, data):
         with _file_operation(request, duplicate_detail="A file with that name already exists in this folder."):
@@ -787,7 +1216,116 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             pipeline.move(user.username, file_id, body.folder, embedder)
             moved = _current_access_file(file_id)
             has_override = moved.override is not None
-            return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], has_override, audience)
+            return MovedFile(file_id, moved.folder, moved.name, moved.status, row["error"], has_override,
+                             row["size_bytes"], row["added_at"], row["added_by"], audience)
+
+    @app.get("/api/admin/users")
+    def list_users(user: Identity = Depends(require_admin)) -> UsersPage:
+        # From the accounts database, so the page works even while the folder rules are invalid.
+        with shared_lock:
+            users = accounts.all_users()
+            held = {role for info in users.values() for role in info["roles"]}
+            return UsersPage([AccessUser(name, info["roles"], info["employee_folder"], info["full_name"])
+                              for name, info in sorted(users.items())],
+                             sorted(held | access.rule_roles()))
+
+    @app.post("/api/admin/users", status_code=201)
+    def add_user(body: NewUserBody, user: Identity = Depends(require_admin)) -> AccessUser:
+        if ".." in body.username:
+            raise HTTPException(422, USERNAME_RULE)
+        _check_new_password(body.password)
+        roles = body.roles
+        if (len(set(roles)) != len(roles)
+                or not all(re.fullmatch(accounts.ROLE_NAME, role) for role in roles)):
+            raise HTTPException(422, "Role names use letters, digits, spaces, _ or - and start with a letter.")
+        if "Admin" in roles and len(roles) > 1:
+            raise HTTPException(422, "Admin must be the only role.")
+        folder = _employee_folder(body.employee_folder)
+        full_name = body.full_name or None
+        with shared_lock:
+            if accounts.get_user(body.username) is not None:
+                raise HTTPException(409, "That username is already taken.")
+            try:
+                accounts.create_user(body.username, body.password, roles, folder, full_name=full_name)
+            except accounts.AccountsError:
+                raise HTTPException(409, "That username is already taken.") from None
+            _refresh_users(app.state)
+            _audit_account(user.username, "user_add", body.username)
+            return AccessUser(body.username, roles, folder, full_name)
+
+    @app.delete("/api/admin/users/{username}")
+    def remove_user(username: str, user: Identity = Depends(require_admin)) -> dict[str, str]:
+        with shared_lock:
+            if username == user.username:
+                raise HTTPException(409, "You cannot remove your own account.")
+            if accounts.get_user(username) is None:
+                raise HTTPException(404, "User not found")
+            # A rules file grant would pass to any later account with the same name, and removing
+            # the account would make the rules invalid for everyone, so refuse and change nothing (D83).
+            # The same for a role only this account holds: the grant would become unknown.
+            users = accounts.all_users()
+            lost = access.rules_file_grants_lost(username, users, rules_path)
+            if lost:
+                raise HTTPException(409, _lost_grants_message(username, lost, Path(rules_path).name))
+            # The same for a file override granting a role only this account holds: a later account
+            # with that role would get the file back.
+            roles = access.lost_role_grants(username, users)
+            overridden = {}
+            for row in store.access_files():
+                for grant in row["override"] or ():
+                    if grant in roles:
+                        overridden.setdefault(grant, []).append(f"{row['folder']}/{row['name']}")
+            if overridden:
+                raise HTTPException(409, " ".join(
+                    [f"{username} is the last account with {grant}, which file overrides grant for: "
+                     f"{', '.join(sorted(paths))}." for grant, paths in sorted(overridden.items())]
+                    + ["Change those overrides first."]))
+            try:
+                store.remove_account(user.username, username,
+                                     lambda: accounts.remove_user(username, user.username))
+            except accounts.LastAdmin as error:
+                raise HTTPException(409, str(error)) from None
+            except ValueError as error:
+                if isinstance(error, store.StoreError):
+                    raise HTTPException(503, "Catalog unavailable") from None
+                raise HTTPException(404, "User not found") from None
+            _refresh_users(app.state)
+            if app.state.rules_valid:
+                _refresh_folder_rules(app.state)
+            return {"status": "ok"}
+
+    @app.post("/api/admin/users/{username}/password")
+    def reset_password(username: str, body: ResetPasswordBody, request: Request,
+                       user: Identity = Depends(require_admin)) -> dict[str, str]:
+        _check_new_password(body.password)
+        keep = request.cookies.get("rv_session") if username == user.username else None
+        with shared_lock:
+            try:
+                accounts.set_password(username, body.password, keep_session=keep)
+            except ValueError:
+                raise HTTPException(404, "User not found") from None
+            _audit_account(user.username, "password_reset", username)
+            return {"status": "ok"}
+
+    @app.post("/api/me/password")
+    def change_password(body: ChangePasswordBody, request: Request,
+                        user: Identity = Depends(current_user)) -> dict[str, str]:
+        state = request.app.state
+        key = "password:" + user.username
+        with state.login_lock:
+            _failure_count(state.failures, key, monotonic())
+        _check_new_password(body.new_password)
+        if not accounts.check_password(user.username, body.current_password):
+            with state.login_lock:
+                now = monotonic()
+                state.failures[key] = (_failure_count(state.failures, key, now) + 1, now)
+            raise HTTPException(400, "Your current password is not right.")
+        with state.login_lock:
+            state.failures.pop(key, None)
+        with shared_lock:
+            accounts.set_password(user.username, body.new_password, keep_session=request.cookies.get("rv_session"))
+            _audit_account(user.username, "password_change", user.username)
+            return {"status": "ok"}
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:
@@ -848,7 +1386,11 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             except store.StoreError:
                 raise HTTPException(503, "Catalog unavailable") from None
             try:
-                access.load_rules(rules_path, accounts.all_users())
+                catalog = store.top_folder_rules()
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
+            try:
+                access.load_rules(rules_path, accounts.all_users(), catalog)
             except access.SettingsError as error:
                 report = RulesReport(False, str(error), [], [])
             else:
@@ -895,6 +1437,33 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             raise HTTPException(503, store.AUDIT_FAILURE,
                                 headers={"Cache-Control": "no-store"}) from None
 
+    @app.get("/api/admin/audit/export", response_class=Response,
+             responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}})
+    def export_audit(start: Annotated[str, Query(max_length=40)], end: Annotated[str, Query(max_length=40)],
+                     label_start: Annotated[str | None, Query(pattern=_DAY)] = None,
+                     label_end: Annotated[str | None, Query(pattern=_DAY)] = None,
+                     user: Identity = Depends(require_admin)):
+        headers = {"Cache-Control": "no-store"}
+        first, last = _export_bound(start, False), _export_bound(end, True)
+        if first is None or last is None:
+            raise HTTPException(422, "Use dates (YYYY-MM-DD) or ISO 8601 times with a time zone.", headers=headers)
+        if (label_start is None) != (label_end is None):
+            raise HTTPException(422, "Give both label dates or neither.", headers=headers)
+        if label_start is None:
+            label_start, label_end = first[1], last[1]
+        if first[0] > last[0] or label_start > label_end:
+            raise HTTPException(422, "The start date must be on or before the end date.", headers=headers)
+        # Local calendar days may be 366 days plus a daylight-saving hour long.
+        if last[0] - first[0] >= timedelta(days=366, hours=1):
+            raise HTTPException(422, "Choose at most 366 days.", headers=headers)
+        try:
+            entries = store.export_audit(user.username, first[0], last[0], label_start, label_end)
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE, headers=headers) from None
+        # Only digits and dashes reach the file name.
+        headers["Content-Disposition"] = f'attachment; filename="rightview-audit-{label_start}-to-{label_end}.csv"'
+        return Response(_audit_csv(entries), media_type="text/csv; charset=utf-8", headers=headers)
+
     @app.post("/api/admin/audit/clear")
     def clear_audit(body: AuditClearBody, response: Response,
                     user: Identity = Depends(require_admin)) -> AuditClearResult:
@@ -928,9 +1497,33 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     def latest_leak_check(user: Identity = Depends(require_admin)) -> leak_check.LatestLeakRun:
         try:
             row = store.latest_leak_run()
+            with shared_lock:
+                _, unavailable = leak_check.demo_files()
+        except (store.AuditError, store.StoreError, accounts.AccountsError):
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        return leak_check.LatestLeakRun(leak_check.describe_run(row) if row else None, unavailable)
+
+    @app.post("/api/admin/access-test", status_code=202)
+    async def start_access_test(user: Identity = Depends(require_admin)) -> leak_check.AccessRun:
+        if app.state.answer_queue.closed:
+            raise HTTPException(503, STOPPED)
+        if not app.state.rules_valid:
+            raise HTTPException(409, "Folder rules are invalid. Reload a valid file first.")
+        try:
+            run = await checks.start_access(user.username)
+        except leak_check.LeakCheckConflict as error:
+            raise HTTPException(409, str(error)) from None
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
-        return leak_check.LatestLeakRun(leak_check.describe_run(row) if row else None)
+        return leak_check.describe_access_run(run)
+
+    @app.get("/api/admin/access-test")
+    def latest_access_test(user: Identity = Depends(require_admin)) -> leak_check.LatestAccessRun:
+        try:
+            row = store.latest_leak_run(("access",))
+        except store.AuditError:
+            raise HTTPException(503, store.AUDIT_FAILURE) from None
+        return leak_check.LatestAccessRun(leak_check.describe_access_run(row) if row else None)
 
     @app.post("/api/admin/leak-check/cancel")
     async def cancel_leak_check(user: Identity = Depends(require_admin)) -> leak_check.LeakRun:

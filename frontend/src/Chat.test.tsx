@@ -20,7 +20,8 @@ async function start(failure?: Response) {
     url === '/api/me' ? Response.json(identity)
       : url === '/api/health' ? Response.json({ status: 'ok' })
         : url === '/api/upload/folders' ? Response.json([])
-          : failure ?? new Response(body)))
+          : url === '/api/me/access-map' ? Response.json({ admin: false, lit: [] })
+            : failure ?? new Response(body)))
   vi.stubGlobal('fetch', request)
   history.replaceState(null, '', '/')
   const view = render(<App />)
@@ -56,7 +57,10 @@ test('Enter sends only the question with CSRF and final replaces the draft as pl
   emit('final', { answer, refused: false, sources: [source] })
   expect((await screen.findByText(answer)).children.length).toBe(0)
   expect(screen.queryByText('First draft')).toBeNull()
-  expect(screen.getByText('Policies / Leave.pdf, page 2')).toBeDefined()
+  const citation = screen.getByText('Policies / Leave.pdf, page 2')
+  expect(citation.className).toContain('inline-flex')
+  expect(citation.className).toContain('font-mono')
+  expect(screen.getByRole('textbox').closest('[data-slot=card-content]')?.className).toContain('px-3')
   expect(document.activeElement).toBe(input)
 })
 
@@ -68,6 +72,7 @@ test('refusal replaces provisional text and hides sources', async () => {
   emit('final', { answer: 'Refused', refused: true, sources: [source] })
   await screen.findByText('Refused')
   expect(screen.queryByText('Draft')).toBeNull()
+  expect(screen.getByText('Nothing from files outside your access was read.')).toBeTruthy()
   expect(screen.queryByText(/Leave.pdf/)).toBeNull()
 })
 
@@ -137,5 +142,38 @@ test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async
   } else {
     expect(screen.queryByText('Leave?')).toBeNull()
     expect(screen.queryByText('Draft')).toBeNull()
+  }
+})
+
+
+test('suggestions fill and focus the composer without sending', async () => {
+  const { input, request } = await start()
+  for (const question of ['How many earned leave days do I get per year?', 'What was my net pay in November?', 'What is the daily meal limit when travelling?']) {
+    fireEvent.click(button(question))
+    expect((input as HTMLTextAreaElement).value).toBe(question)
+    expect(document.activeElement).toBe(input)
+    expect(asks(request)).toHaveLength(0)
+  }
+})
+
+test('count warns at 450 characters', async () => {
+  const { type } = await start()
+  type('x'.repeat(450))
+  expect(screen.getByText('450 / 500 · 50 left').className).toContain('text-warning-foreground')
+})
+
+
+test('following the conversation keeps new answers in view', async () => {
+  const scroll = vi.fn()
+  const original = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = scroll
+  try {
+    const { emit } = await start()
+    fireEvent.click(button('Send'))
+    emit('delta', { text: 'Following' })
+    await screen.findByText('Following')
+    expect(scroll).toHaveBeenCalled()
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
   }
 })

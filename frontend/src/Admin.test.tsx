@@ -12,10 +12,10 @@ const employee = { username: 'rohan', roles: ['Employee'], csrf_token: crypto.ra
 function fixtures() {
   const map: AccessMap = {
     folders: [
-      { folder: 'Policies', read_from: 'Policies', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'HR', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'HR/Payslips', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'] },
-      { folder: 'Unmapped', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [] },
+      { folder: 'Policies', read_from: 'Policies', read_grants: ['everyone'], readers: ['rohan', 'meera'], add_from: 'Policies', add_grants: ['role:HR'], adders: ['meera'], created_by: null },
+      { folder: 'HR', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'], created_by: null },
+      { folder: 'HR/Payslips', read_from: 'HR', read_grants: ['role:HR'], readers: ['meera'], add_from: 'HR', add_grants: ['role:HR'], adders: ['meera'], created_by: null },
+      { folder: 'Unmapped', read_from: null, read_grants: [], readers: [], add_from: null, add_grants: [], adders: [], created_by: null },
     ],
     files: [
       { file_id: 1, folder: 'Policies', name: 'handbook.pdf', status: 'ready', override: null, readers: ['rohan', 'meera'] },
@@ -23,9 +23,9 @@ function fixtures() {
       { file_id: 3, folder: 'Unmapped', name: '<img src=x onerror=alert(1)>.pdf', status: 'missing', override: null, readers: [] },
     ],
     users: [
-      { username: 'admin', roles: ['Admin'], employee_folder: null },
-      { username: 'rohan', roles: ['Employee'], employee_folder: 'Rohan' },
-      { username: 'meera', roles: ['HR'], employee_folder: null },
+      { username: 'admin', roles: ['Admin'], employee_folder: null, full_name: null },
+      { username: 'rohan', roles: ['Employee'], employee_folder: 'Rohan', full_name: 'Rohan Mehta' },
+      { username: 'meera', roles: ['HR'], employee_folder: null, full_name: 'Meera Iyer' },
     ],
   }
   const status: AdminStatus = {
@@ -64,9 +64,14 @@ afterEach(() => {
 test('admin home redirects to access, has admin navigation and never renders chat', async () => {
   const { request } = start('/', admin)
   await screen.findByRole('heading', { name: 'Access map' })
+  expect(screen.getByRole('heading', { name: 'Access', level: 1 })).toBeTruthy()
+  expect(screen.getByText('4 folders, 3 files, 1 file-level overrides')).toBeTruthy()
   expect(location.pathname).toBe('/admin')
   expect(screen.getByRole('link', { name: 'Access' }).getAttribute('href')).toBe('/admin')
   expect(screen.getByRole('link', { name: 'Users' }).getAttribute('href')).toBe('/admin/users')
+  expect(screen.getByRole('link', { name: 'Access' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('link', { name: 'Audit' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Leak report' })).toBeTruthy()
   expect(screen.queryByText('Ask your documents')).toBeNull()
   await waitFor(() => expect(calls(request, '/api/admin/status')).toHaveLength(1))
   await waitFor(() => expect(calls(request, '/api/admin/access-map')).toHaveLength(1))
@@ -89,6 +94,7 @@ test('admin login opens the access area', async () => {
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
   await screen.findByRole('heading', { name: 'Access map' })
+  expect(screen.getByText('Who can read each folder, from the folder rules file and folders created in Rightview. Admins never see what files say.')).toBeTruthy()
   expect(location.pathname).toBe('/admin')
   expect(screen.queryByText('Ask your documents')).toBeNull()
 })
@@ -405,9 +411,9 @@ test('problem list renders hostile name literally and selects the file in the tr
   const problems = await screen.findByRole('region', { name: 'Problems' })
   const name = '<img src=x onerror=alert(1)>.pdf'
   expect(within(problems).getByText(/missing/)).toBeTruthy()
-  expect(document.querySelector('img')).toBeNull()
+  expect(problems.querySelector('img')).toBeNull()
   fireEvent.click(within(problems).getByRole('button', { name: name }))
-  expect(screen.getByText('Nobody')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: 'File detail' })).getByText('Nobody')).toBeTruthy()
   expect(screen.getByRole('button', { name: /Unmapped/ }).getAttribute('aria-expanded')).toBe('true')
 })
 
@@ -415,15 +421,148 @@ test('empty problem report says No problems', async () => {
   const data = fixtures()
   data.status.problems = []
   start('/admin', admin, data)
-  expect(await screen.findByText('No problems')).toBeTruthy()
+  expect(within(await screen.findByRole('region', { name: 'Problems' })).getByText('No problems')).toBeTruthy()
 })
 
-test('users page shows read-only user data and setup note', async () => {
-  const { request } = start('/admin/users')
+const usersPage = {
+  users: [
+    { username: 'admin', roles: ['Admin'], employee_folder: null, full_name: null },
+    { username: 'rohan', roles: ['Employee'], employee_folder: 'Rohan', full_name: 'Rohan Mehta' },
+  ],
+  roles: ['Admin', 'Employee', 'Finance', 'HR'],
+}
+
+function startUsers(handle: (url: string, init: RequestInit) => Response | undefined = () => undefined) {
+  return start('/admin/users', admin, fixtures(), (url, init) => handle(url, init) ?? (url === '/api/admin/users' ? Response.json(usersPage) : undefined))
+}
+
+test('users page lists accounts from the users endpoint', async () => {
+  const { request } = startUsers()
   await screen.findByRole('heading', { name: 'Users' })
   const row = (await screen.findByRole('cell', { name: /rohan/ })).parentElement!
+  expect(within(row).getByText('Rohan Mehta')).toBeTruthy()
   expect(within(row).getByRole('cell', { name: 'Roles:Employee' })).toBeTruthy()
   expect(within(row).getByRole('cell', { name: 'Employee folder:Rohan' })).toBeTruthy()
-  expect(screen.getByText('Accounts are created by the setup script for now.')).toBeTruthy()
-  expect(calls(request, '/api/admin/access-map')).toHaveLength(1)
+  expect(calls(request, '/api/admin/access-map')).toHaveLength(0)
+})
+
+test('admin adds a user with roles, other role and employee folder', async () => {
+  const secret = crypto.randomUUID()
+  const { request } = startUsers((url, init) => url === '/api/admin/users' && init.method === 'POST'
+    ? Response.json({ username: 'kiran', roles: ['Employee', 'Sales'], employee_folder: 'Kiran', full_name: 'Kiran Nair' }, { status: 201 }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Add user' }))
+  const rule = 'Usernames use 2 to 32 lowercase letters, digits, _, . or -, start with a letter or digit and have no two dots in a row.'
+  for (const bad of ['Kiran', '..', '.kiran', 'ki..ran', '_kiran']) {
+    fireEvent.change(dialog.getByLabelText('Username'), { target: { value: bad } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
+    expect(await dialog.findByText(rule)).toBeTruthy()
+  }
+  expect(calls(request, '/api/admin/users').filter((call: [string, RequestInit]) => call[1]?.method === 'POST')).toHaveLength(0)
+  fireEvent.change(dialog.getByLabelText('Username'), { target: { value: 'kiran' } })
+  fireEvent.change(dialog.getByLabelText('Full name'), { target: { value: 'Kiran Nair' } })
+  expect(dialog.getAllByRole('checkbox').map(box => box.parentElement!.textContent)).toEqual(usersPage.roles)
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Employee' }))
+  fireEvent.change(dialog.getByLabelText('Other role'), { target: { value: 'Sales' } })
+  fireEvent.change(dialog.getByLabelText('Employee folder (optional)'), { target: { value: 'Kiran' } })
+  fireEvent.change(dialog.getByLabelText('Starting password'), { target: { value: 'short' } })
+  fireEvent.change(dialog.getByLabelText('Confirm password'), { target: { value: 'short' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
+  expect(await dialog.findByText('Use at least 12 characters.')).toBeTruthy()
+  fireEvent.change(dialog.getByLabelText('Starting password'), { target: { value: secret } })
+  fireEvent.change(dialog.getByLabelText('Confirm password'), { target: { value: secret } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Add user' }))
+  expect(await screen.findByText('Added kiran.')).toBeTruthy()
+  const call = calls(request, '/api/admin/users').find(([, init]: [string, RequestInit]) => init.method === 'POST')!
+  expect(JSON.parse(call[1].body as string)).toEqual({ username: 'kiran', full_name: 'Kiran Nair', roles: ['Employee', 'Sales'], employee_folder: 'Kiran', password: secret })
+  expect(screen.queryByText(secret)).toBeNull()
+})
+
+test('admin resets a password and removes a user after confirming', async () => {
+  const secret = crypto.randomUUID()
+  const { request } = startUsers((url, init) => {
+    if (url === '/api/admin/users/rohan/password' && init.method === 'POST') return Response.json({ status: 'ok' })
+    if (url === '/api/admin/users/rohan' && init.method === 'DELETE') return Response.json({ status: 'ok' })
+    return undefined
+  })
+  const trigger = await screen.findByRole('button', { name: 'Actions for rohan' })
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Reset password' }))
+  const reset = within(await screen.findByRole('dialog', { name: 'Reset password for rohan' }))
+  fireEvent.change(reset.getByLabelText('New password'), { target: { value: secret } })
+  fireEvent.change(reset.getByLabelText('Confirm password'), { target: { value: secret } })
+  fireEvent.click(reset.getByRole('button', { name: 'Reset password' }))
+  expect(await screen.findByText('Password reset for rohan. They were signed out.')).toBeTruthy()
+  expect(JSON.parse(calls(request, '/api/admin/users/rohan/password')[0][1].body)).toEqual({ password: secret })
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for rohan' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove user' }))
+  const remove = within(await screen.findByRole('dialog', { name: 'Remove rohan?' }))
+  expect(calls(request, '/api/admin/users/rohan')).toHaveLength(0)
+  fireEvent.click(remove.getByRole('button', { name: 'Remove rohan' }))
+  expect(await screen.findByText('Removed rohan.')).toBeTruthy()
+  expect(calls(request, '/api/admin/users/rohan')[0][1].method).toBe('DELETE')
+})
+
+test('removing a user the rules file names shows the refusal in the dialog', async () => {
+  const detail = 'rohan is named in folder_rules.yaml for: HR/Payslips/Rohan. Remove those grants and reload rules first.'
+  startUsers((url, init) => url === '/api/admin/users/rohan' && init.method === 'DELETE'
+    ? Response.json({ detail }, { status: 409 }) : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for rohan' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove user' }))
+  const remove = within(await screen.findByRole('dialog', { name: 'Remove rohan?' }))
+  fireEvent.click(remove.getByRole('button', { name: 'Remove rohan' }))
+  expect((await remove.findByRole('alert')).textContent).toBe(detail)
+  expect(screen.queryByText('Removed rohan.')).toBeNull()
+})
+
+test('the signed-in admin has no Remove user item', async () => {
+  startUsers()
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for admin' }))
+  expect(await screen.findByRole('menuitem', { name: 'Reset password' })).toBeTruthy()
+  expect(screen.queryByRole('menuitem', { name: 'Remove user' })).toBeNull()
+})
+
+
+test('access table shows folder reader grants, counts and overrides', async () => {
+  start()
+  const table = await screen.findByRole('table', { name: 'Folders' })
+  for (const heading of ['Folder', 'Readers', 'Files', 'Overrides']) expect(within(table).getByRole('columnheader', { name: heading })).toBeTruthy()
+  const row = within(table).getByRole('button', { name: 'Folder Policies' }).closest('tr')!
+  expect(within(row).getByText('Everyone').className).toContain('bg-warning-soft')
+  expect(within(row).getByRole('cell', { name: '1 file' })).toBeTruthy()
+  fireEvent.click(within(row).getByRole('button', { name: 'Folder Policies' }))
+  fireEvent.click(within(table).getByRole('button', { name: 'handbook.pdf' }))
+  expect(screen.getByRole('region', { name: 'File detail' })).toBeTruthy()
+})
+
+test('the folders table and the problems list scroll in their own boxes', async () => {
+  start()
+  const table = await screen.findByRole('table', { name: 'Folders' })
+  expect(table.parentElement!.className).toContain('max-h-[min(50svh,520px)]')
+  expect(table.parentElement!.className).toContain('overflow-auto')
+  expect(table.querySelector('thead')!.className).toMatch(/\bsticky\b.*\btop-0\b/)
+  // On a phone the table scrolls sideways in its box rather than breaking folder names letter by letter.
+  expect(table.className).toContain('min-w-[560px]')
+  // Beside the file detail on a wide screen the four columns fit without that minimum (checked at 1280px in e2e).
+  expect(table.className).toContain('lg:min-w-0')
+  const names = table.querySelectorAll('button[aria-label^="Folder "] span.font-mono')
+  expect(names.length).toBeGreaterThan(0)
+  for (const name of Array.from(names)) {
+    expect(name.className).toContain('whitespace-nowrap')
+    expect(name.className).not.toContain('overflow-wrap:anywhere')
+  }
+  const list = within(screen.getByRole('region', { name: 'Problems' })).getByRole('list')
+  expect(list.className).toContain('max-h-[min(50svh,520px)]')
+  expect(list.className).toContain('overflow-y-auto')
+})
+
+test('folders created in the app show who created them', async () => {
+  const data = fixtures()
+  data.map.folders.push({ folder: 'Projects', read_from: 'Projects', read_grants: ['user:meera', 'user:rohan'], readers: ['meera', 'rohan'], add_from: 'Projects', add_grants: ['user:meera'], adders: ['meera'], created_by: 'meera' })
+  start('/admin', admin, data)
+  const table = within(await screen.findByRole('table', { name: 'Folders' }))
+  expect(table.getByText('Created by meera')).toBeTruthy()
+  expect(table.getAllByText(/^Created by/)).toHaveLength(1)
+  fireEvent.click(table.getByRole('button', { name: 'Folder Projects' }))
+  expect(table.getByRole('button', { name: 'Edit access' })).toBeTruthy()
 })

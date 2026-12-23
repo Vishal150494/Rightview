@@ -32,15 +32,20 @@ def setup(embedder):
 
 
 @contextmanager
-def _archive_add_rule(settings, users):
+def _archive_add_rule(settings, users, *, read=False):
     # The instance lock keeps the server offline while simulating a removed folder rule.
     with shared_lock:
         access.load_rules(settings, users)
         try:
             folder = ("Archive",)
             grants = ["role:HR"]
-            access._rules[folder] = {"add": access._members(grants, folder, users)}
+            members = access._members(grants, folder, users)
+            access._rules[folder] = {"add": members}
             access._grant_rules[folder] = {"add": grants}
+            if read:
+                # Replacing a file needs read as well as add rights on it (D20).
+                access._rules[folder]["read"] = set(members)
+                access._grant_rules[folder]["read"] = grants
             yield
         finally:
             access.load_rules(settings, users)
@@ -62,6 +67,7 @@ def _load_demo(embedder):
     access.load_rules(settings, users)
     reconcile(embedder)
     existing = {(row["folder"], row["name"]): row for row in store.all_files()}
+    overrides = {row["file_id"]: row["override"] for row in store.access_files()}
     loaded = skipped = replaced = 0
     archive = DEMO / ARCHIVE_FILE
     paths = (path for path in DEMO.rglob("*") if path.is_file() and path.suffix.lower() == ".pdf")
@@ -74,7 +80,15 @@ def _load_demo(embedder):
         if row is not None and row["fingerprint"] == sha256(data).hexdigest():
             skipped += 1
             continue
-        with _archive_add_rule(settings, users) if path == archive else nullcontext():
+        override = None if row is None else overrides[row["id"]]
+        # Replacing needs read rights on the file (D20), which an admin's override can take away.
+        if override is not None and not access.may_read(owner, f"{folder}/{path.name}", override):
+            print(f"Skipped changed file {folder}/{path.name}: an admin override hides it from {owner}. "
+                  "To update it, sign in as admin, open the file on the Access page, untick every box, "
+                  "choose 'Use folder rule instead', then run python -m scripts.setup_demo again.")
+            skipped += 1
+            continue
+        with _archive_add_rule(settings, users, read=row is not None) if path == archive else nullcontext():
             if row is None:
                 pipeline.add(owner, folder, path.name, data, embedder)
                 loaded += 1

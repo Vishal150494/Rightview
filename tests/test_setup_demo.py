@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from rightview import access, pipeline, store
+from rightview import access, accounts, pipeline, store
 from rightview.embeddings import FakeEmbedder
 from scripts import setup_demo
 from test_access import SETTINGS, USERS
@@ -112,3 +112,23 @@ def test_other_dimension_stops_before_repairs(root, monkeypatch, capsys):
     assert "real store" in message and "re-index" in message and "do not delete" in message
     unchanged = disk(root) == before
     assert unchanged, "Dimension mismatch changed stored files"
+
+
+@pytest.mark.parametrize("number", ["08", "17"])
+def test_changed_demo_file_hidden_by_override_is_skipped(root, tmp_path, monkeypatch, capsys, number):
+    demo = shutil.copytree(setup_demo.DEMO, tmp_path / "demo")
+    monkeypatch.setattr(setup_demo, "DEMO", demo)
+    setup_demo.main(["--embedder", "fake"])
+    original = next(row for row in store.ready_files() if row["name"].startswith(number))
+    before = store.read_bytes(original["id"])
+    access.load_rules(SETTINGS, accounts.all_users())
+    store.set_override("admin", original["id"], [])
+    (demo / original["folder"] / original["name"]).write_bytes(text_pdf(["edited demo invoice"]))
+    capsys.readouterr()
+    setup_demo.main(["--embedder", "fake"])
+    output = capsys.readouterr().out
+    assert f"Skipped changed file {original['folder']}/{original['name']}: an admin override" in output
+    assert "Use folder rule instead" in output
+    assert "Loaded 0, skipped 17, replaced 0" in output
+    assert store.read_bytes(original["id"]) == before
+    assert_archive_unmapped()

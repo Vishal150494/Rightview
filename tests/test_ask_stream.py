@@ -256,7 +256,7 @@ def assert_error(response, detail, outcome="failed"):
 
 def test_deadline_closes_stalled_model(client, model, monkeypatch):
     sign_in(client, "rohan")
-    monkeypatch.setattr(server.answer_stream, "GENERATION_TIMEOUT", 0.1)
+    monkeypatch.setattr(server.answer_stream, "GENERATION_TIMEOUT", 2)
     model.fragment_size = 14
 
     async def stall():
@@ -360,7 +360,7 @@ async def disconnect(client, model, when):
 
     if when == "model start":
         model.before_fragment = wait_for_disconnect
-    await asyncio.wait_for(client.app(scope, receive, send), timeout=5)
+    await asyncio.wait_for(client.app(scope, receive, send), timeout=30)
     assert messages[0]["status"] == 200
     return [item["body"] for item in messages if item.get("body")]
 

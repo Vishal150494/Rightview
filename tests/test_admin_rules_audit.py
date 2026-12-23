@@ -289,3 +289,136 @@ def test_malformed_audit_file_list_returns_503(client):
     response = client.get(AUDIT, params={"action": "question"})
     assert (response.status_code, response.json()) == (503, {"detail": "Audit log unavailable"})
     assert response.headers["Cache-Control"] == "no-store"
+
+
+EXPORT = "/api/admin/audit/export"
+
+
+def test_audit_export_csv_is_admin_only_dated_and_audited(client):
+    import csv
+    import io
+    from datetime import UTC, datetime, timedelta
+
+    client, _ = client
+    today = datetime.now(UTC).date()
+    params = {"start": str(today - timedelta(days=29)), "end": str(today)}
+    assert client.get(EXPORT, params=params).status_code == 401
+    sign_in(client, "meera")
+    assert client.get(EXPORT, params=params).status_code == 403
+    with closing(sqlite3.connect(store.data_dir() / "catalog.sqlite3")) as db, db:
+        db.execute("""INSERT INTO audit (occurred_at, username, action, folder)
+                      VALUES (?, 'meera', 'folder', '=SUM(A1)')""", (datetime.now(UTC).isoformat(),))
+        db.execute("""INSERT INTO audit (occurred_at, username, action, folder, name, new_folder)
+                      VALUES (?, '@meera', 'move', 'HR', '+evil.pdf', 'Policies')""",
+                   ((datetime.now(UTC) - timedelta(days=40)).isoformat(),))
+        db.execute("""INSERT INTO audit (occurred_at, username, action, question, personal, outcome)
+                      VALUES (?, 'rohan', 'question', '=Asked question text?', 0, 'refused')""",
+                   (datetime.now(UTC).isoformat(),))
+        db.execute("""INSERT INTO audit (occurred_at, username, action, question, personal, outcome)
+                      VALUES (?, 'rohan', 'leak_check', 'Leak check question text?', 0, 'searched')""",
+                   (datetime.now(UTC).isoformat(),))
+    sign_in(client, "admin")
+    before = audit_rows(store.data_dir())
+    response = client.get(EXPORT, params=params)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/csv; charset=utf-8"
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="rightview-audit-{params["start"]}-to-{params["end"]}.csv"')
+    assert response.headers["cache-control"] == "no-store"
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert rows[0] == ["occurred_at", "user", "action", "folder", "file", "question", "details"]
+    in_range = [row for row in before if row["occurred_at"][:10] >= params["start"]]
+    assert [row[2] for row in rows[1:]] == [row["action"] for row in in_range]
+    assert ["'=SUM(A1)", ""] == next(row[3:5] for row in rows if row[2] == "folder")
+    # Question text is shown in the Audit table for question rows only, so the export matches that.
+    assert next(row for row in rows if row[2] == "question")[5:] == ["'=Asked question text?", '{"outcome":"refused"}']
+    assert next(row for row in rows if row[2] == "leak_check")[5] == ""
+    assert "Leak check question text" not in response.text and "@meera" not in response.text
+    assert all(row[1] != "'@meera" for row in rows)
+    export = audit_rows(store.data_dir())[-1]
+    assert (export["username"], export["action"]) == ("admin", "export")
+    assert json.loads(export["details"]) == {
+        **params, "rows": len(rows) - 1, "from": f"{params['start']}T00:00:00+00:00",
+        "to": f"{params['end']}T23:59:59.999999+00:00"}
+
+    old = {"start": str(today - timedelta(days=45)), "end": str(today - timedelta(days=35))}
+    rows = list(csv.reader(io.StringIO(client.get(EXPORT, params=old).text)))
+    assert rows[1:] == [[rows[1][0], "'@meera", "move", "HR -> Policies", "'+evil.pdf", "", ""]]
+
+    count = len(audit_rows(store.data_dir()))
+    for bad in ({"start": str(today), "end": str(today - timedelta(days=1))},
+                {"start": str(today - timedelta(days=366)), "end": str(today)},
+                {"start": "2026-02-30", "end": str(today)}, {"start": str(today)}):
+        response = client.get(EXPORT, params=bad)
+        assert response.status_code == 422, bad
+    assert client.get(EXPORT, params={"start": str(today - timedelta(days=365)), "end": str(today)}).status_code == 200
+    assert len(audit_rows(store.data_dir())) == count + 1
+
+
+def test_audit_export_takes_local_days_as_utc_instants(client):
+    import csv
+    import io
+
+    client, _ = client
+    sign_in(client, "admin")
+    # Local calendar days 2026-12-20..21 in India (UTC+05:30) are these UTC instants.
+    times = ["2026-12-19T18:29:59.999999+00:00", "2026-12-19T18:30:00+00:00", "2026-12-21T18:29:59.500000+00:00",
+             "2026-12-21T18:30:00.000001+00:00"]
+    with closing(sqlite3.connect(store.data_dir() / "catalog.sqlite3")) as db, db:
+        db.execute("DELETE FROM audit")
+        for n, moment in enumerate(times):
+            db.execute("INSERT INTO audit (occurred_at, username, action, folder) VALUES (?, 'meera', 'folder', ?)",
+                       (moment, f"F{n}"))
+    params = {"start": "2026-12-19T18:30:00.000Z", "end": "2026-12-21T18:29:59.999Z",
+              "label_start": "2026-12-20", "label_end": "2026-12-21"}
+    response = client.get(EXPORT, params=params)
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == 'attachment; filename="rightview-audit-2026-12-20-to-2026-12-21.csv"'
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert [row[3] for row in rows[1:]] == ["F1", "F2"]
+    export = json.loads(audit_rows(store.data_dir())[-1]["details"])
+    assert export == {"start": "2026-12-20", "end": "2026-12-21", "from": "2026-12-19T18:30:00+00:00",
+                      "to": "2026-12-21T18:29:59.999000+00:00", "rows": 2}
+    # Without labels the file name uses the UTC dates of the instants.
+    response = client.get(EXPORT, params={"start": "2026-12-19T18:30:00+00:00", "end": "2026-12-21T18:29:59Z"})
+    assert response.headers["content-disposition"] == 'attachment; filename="rightview-audit-2026-12-19-to-2026-12-21.csv"'
+    # A local 366-day range across a daylight-saving change is 366 days and an hour.
+    assert client.get(EXPORT, params={"start": "2025-03-01T05:00:00Z", "end": "2026-03-02T04:59:59.999Z"}).status_code == 200
+    count = len(audit_rows(store.data_dir()))
+    for bad in ({"start": "2026-12-19T18:30:00", "end": "2026-12-21T18:29:59Z"},
+                {"start": "2026-12-21T18:30:00Z", "end": "2026-12-19T18:29:59Z"},
+                {"start": "2025-12-19T18:30:00Z", "end": "2026-12-21T18:29:59Z"},
+                {"start": "2026-12-19T18:30:00Z", "end": "2026-12-21T18:29:59Z", "label_start": "2026-12-20"},
+                {**params, "label_start": "2026-12-20\"x"}, {**params, "label_end": "20261221"},
+                {**params, "label_start": "2026-12-22"}, {"start": "today", "end": "2026-12-21"},
+                {"start": "2026-W51-1", "end": "2026-12-21"}):
+        response = client.get(EXPORT, params=bad)
+        assert response.status_code == 422, bad
+        assert "content-disposition" not in response.headers
+    assert len(audit_rows(store.data_dir())) == count
+
+
+def test_audit_export_failure_returns_503(client, monkeypatch):
+    client, _ = client
+    sign_in(client, "admin")
+
+    def fail(*args):
+        raise store.AuditError(store.AUDIT_FAILURE)
+
+    monkeypatch.setattr(store, "export_audit", fail)
+    response = client.get(EXPORT, params={"start": "2026-12-01", "end": "2026-12-02"})
+    assert response.status_code == 503 and response.json() == {"detail": store.AUDIT_FAILURE}
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("=SUM(A1)", "'=SUM(A1)"), ("+1", "'+1"), ("-1", "'-1"), ("@x", "'@x"),
+    ("\t=cmd", "'\t=cmd"), ("\tplain", "'\tplain"), ("\r=cmd", "'\r=cmd"), ("\rplain", "'\rplain"),
+    (" =cmd", "' =cmd"), (" +1", "' +1"), (" -1", "' -1"), ("  @x", "'  @x"),
+    ("\n=cmd", "'\n=cmd"), ("\nplain", "'\nplain"), ("\u00a0=cmd", "'\u00a0=cmd"), ("\u00a0plain", "'\u00a0plain"),
+    ("\uff1dSUM(A1)", "'\uff1dSUM(A1)"), ("\uff0b1", "'\uff0b1"), ("\uff0d1", "'\uff0d1"), ("\uff20x", "'\uff20x"),
+    (" \uff1dcmd", "' \uff1dcmd"), ("\u3000=cmd", "'\u3000=cmd"),
+    ("plain", "plain"), (" plain", " plain"), ("a=b", "a=b"), ("", ""), (None, ""), (3, "3"),
+])
+def test_csv_cells_that_a_spreadsheet_could_run_get_a_quote(value, expected):
+    from rightview.server import _csv_cell
+    assert _csv_cell(value) == expected

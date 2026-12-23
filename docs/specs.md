@@ -33,7 +33,10 @@ Goal: documents arrive through an upload page into a store only the server can r
 - Before saving, the page shows who will see the file. Saving into a folder everyone can read needs an extra confirmation.
 - Files go into a store only the server can read; staff have no other path to it.
 - Added files are indexed, replaced files re-indexed, moved files get their new folder's access, and deleted or removed files leave the search.
-- Anyone who may add to a folder may replace, delete or move files in it. A move needs add rights on both folders and shows the new audience.
+- Anyone who may add to a folder and read a file in it may replace, delete or move that file (D20). A move needs add rights on both folders and shows the new audience.
+- Uploaders can create empty folders wherever they may add files. The folder uses the existing read rules.
+- Uploaders can also create a new top-level folder and choose who may read it and add to it; the creator or the admin can change that later. Folders in the settings file always win (D82).
+- Uploaders can search readable files by name, folder or uploader. Results mark files in folders where they lack add rights as view only.
 - The admin can remove any file by name without opening it.
 - Core handles digital PDFs only; scanned PDFs come after the contest (S11).
 - Files the system can't read are listed on the admin screen and told to the uploader, never skipped silently.
@@ -50,6 +53,7 @@ Goal: every question is tied to one known person.
 - The admin creates each user with a username, password and role (Employee, HR, Finance, Management or standalone Admin) plus the employee name used for their personal folder.
 - Questions with "my", "me", "I", "mine" or "myself" use the asker's own personal folder and shared documents, plus the personal folders of employees the question names. Normal read permissions apply to every file. Even HR cannot use any other personal folder.
 - Passwords are stored hashed, never as plain text.
+- The admin adds and removes users and resets passwords on the Users page; everyone can change their own password (D83).
 
 Done when: test 10 (Rohan's own pay) and test 13 (Meera asking for "my" pay) both pass.
 
@@ -100,7 +104,7 @@ Goal: prove on screen that nothing leaks.
 - Admin only.
 - Runs on the Sahyadri demo data; customer test questions come after the contest.
 
-Status: the leak report page checks all 26 demo questions and reports the 13 headline questions separately from the extras. A deliberately wrong folder rule turns affected questions red.
+Status: the leak report page checks all 26 demo questions and reports the 13 headline questions separately from the extras. A deliberately wrong folder rule turns affected questions red. On an install without the full demo set it names what is missing, and an Access self-test checks retrieval and search as every account for every file on any install (D86).
 
 ## S9. Model switch
 

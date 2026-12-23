@@ -12,6 +12,7 @@ from .answer_queue import BUSY, STOPPED, QueueBusy, QueueStopped
 from .embeddings import EmbeddingError
 from .lock import locked
 from .models import MODEL_FAILURE, ModelError
+from .rows import applies, narrowed_to_named_row, prompt_hits, wrong_row
 from .streaming import AnswerDecoder
 
 
@@ -51,6 +52,18 @@ async def _next_fragment(fragments, deadline):
         raise ModelError(MODEL_FAILURE) from None
 
 
+async def _quiet_reply(model, messages, deadline):
+    decoder = AnswerDecoder()
+    fragments = model.stream(messages)
+    try:
+        while (fragment := await _next_fragment(fragments, deadline)) is not None:
+            decoder.feed(fragment)
+        return decoder.finish()
+    finally:
+        with CancelScope(shield=True):
+            await fragments.aclose()
+
+
 async def _events(queue, ticket, row_id, username, question, personal, embedder, model, excerpts):
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
@@ -68,13 +81,15 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             decoder = AnswerDecoder()
             buffer = []
             last_release = None
-            messages = answers._messages(username, user["employee_folder"], sent, question,
+            messages = answers._messages(username, user["employee_folder"], prompt_hits(question, sent), question,
                                          full_name=user["full_name"])
+            # An answer that may need the row check is shown only once it has passed.
+            held = applies(question, sent)
             fragments = model.stream(messages)
             try:
                 while (fragment := await _next_fragment(fragments, deadline)) is not None:
                     text = decoder.feed(fragment)
-                    if text:
+                    if text and not held:
                         buffer.append(text)
                     if buffer and (last_release is None or monotonic() - last_release >= DELTA_INTERVAL):
                         if await to_thread.run_sync(check_access) is None:
@@ -88,6 +103,21 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
             finally:
                 with CancelScope(shield=True):
                     await fragments.aclose()
+            if (reply is not None and wrong_row(question, reply["answer"], sent)
+                    and await to_thread.run_sync(check_access) is not None):
+                # Ask once more with only the named row. The final event replaces the streamed text.
+                reply = await _quiet_reply(model, answers._messages(
+                    username, user["employee_folder"], narrowed_to_named_row(question, sent), question,
+                    full_name=user["full_name"]), current_time() + GENERATION_TIMEOUT)
+                if wrong_row(question, reply["answer"], sent):
+                    reply = {"answer": answers.REFUSAL, "sources": []}
+            other = answers._version_check(question, reply, sent) if reply is not None else None
+            if other and await to_thread.run_sync(check_access) is not None:
+                # The final event replaces the streamed text when the two versions disagree (D89).
+                second = await _quiet_reply(model, answers._messages(
+                    username, user["employee_folder"], other, question,
+                    full_name=user["full_name"]), current_time() + GENERATION_TIMEOUT)
+                reply = answers._with_version(question, reply, second, sent)
         result = await to_thread.run_sync(_finalize, queue, row_id, sent, counts, reply, recheck)
     except QueueStopped:
         return

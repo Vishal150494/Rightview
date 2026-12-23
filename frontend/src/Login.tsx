@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, sessionKey } from './api/client'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
+import mark from './assets/brand/rightview-mark.svg?no-inline'
+import accessMap from './assets/illustrations/access-map-dark.svg?no-inline'
 import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 
@@ -37,13 +38,16 @@ export default function Login() {
   }
 
   return (
-    <main className="grid min-h-svh place-items-center bg-neutral-50 p-5">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle><h1 className="text-2xl font-semibold tracking-tight">Rightview</h1></CardTitle>
-          <p className="text-sm text-neutral-600">Log in to ask about your documents.</p>
-        </CardHeader>
-        <CardContent>
+    <main className="grid min-h-svh bg-background md:grid-cols-2">
+      <section className="flex flex-col justify-center gap-6 bg-brand-navy px-6 py-8 text-white md:px-14 md:py-12">
+        <div className="flex items-center gap-3 text-[22px] font-semibold"><img src={mark} alt="" className="size-10" />Rightview</div>
+        <h1 className="text-[40px] leading-[48px] font-semibold">See only what's yours to see.</h1>
+        <p className="text-[17px] leading-[27px] text-[#C6D0DD]">Every folder you can read is lit. Everything else stays dark, for you and for the model.</p>
+        <img src={accessMap} alt="" className="w-full max-w-[560px] [@media(max-width:767px)_and_(max-height:639px)]:hidden" />
+      </section>
+      <section className="grid place-items-center p-6"><div className="w-full max-w-[400px] space-y-5">
+          <h2 className="text-[26px] font-semibold">Log in</h2>
+          <p className="text-sm text-muted-foreground">Log in to ask about your documents.</p>
           <form onSubmit={submit} className="grid gap-5">
             <div className="grid gap-2">
               <Label htmlFor="username">Username</Label>
@@ -78,10 +82,10 @@ export default function Login() {
               </div>
             </div>
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-            <Button type="submit" disabled={pending} className="h-11">Log in</Button>
+            <Button type="submit" disabled={pending} className="h-12 w-full">Log in</Button>
+            <p className="text-sm text-subtle-foreground">Accounts are set up by your admin.</p>
           </form>
-        </CardContent>
-      </Card>
+        </div></section>
     </main>
   )
 }

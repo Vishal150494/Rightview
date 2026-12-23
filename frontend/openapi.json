@@ -1,6 +1,38 @@
 {
   "components": {
     "schemas": {
+      "AccessFailure": {
+        "properties": {
+          "check": {
+            "enum": [
+              "file",
+              "search"
+            ],
+            "title": "Check",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user": {
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "folder",
+          "name",
+          "check"
+        ],
+        "title": "AccessFailure",
+        "type": "object"
+      },
       "AccessFile": {
         "properties": {
           "file_id": {
@@ -79,6 +111,17 @@
             "title": "Adders",
             "type": "array"
           },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
           "folder": {
             "title": "Folder",
             "type": "string"
@@ -116,7 +159,8 @@
           "readers",
           "add_from",
           "add_grants",
-          "adders"
+          "adders",
+          "created_by"
         ],
         "title": "AccessFolder",
         "type": "object"
@@ -153,6 +197,75 @@
         "title": "AccessMap",
         "type": "object"
       },
+      "AccessRun": {
+        "properties": {
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/AccessFailure"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "queries": {
+            "title": "Queries",
+            "type": "integer"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "started_by": {
+            "title": "Started By",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "stopped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "started_at",
+          "finished_at",
+          "started_by",
+          "users",
+          "files",
+          "queries",
+          "failures"
+        ],
+        "title": "AccessRun",
+        "type": "object"
+      },
       "AccessUser": {
         "properties": {
           "employee_folder": {
@@ -165,6 +278,17 @@
               }
             ],
             "title": "Employee Folder"
+          },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
           },
           "roles": {
             "items": {
@@ -181,7 +305,8 @@
         "required": [
           "username",
           "roles",
-          "employee_folder"
+          "employee_folder",
+          "full_name"
         ],
         "title": "AccessUser",
         "type": "object"
@@ -549,6 +674,27 @@
         "title": "Body_login_api_login_post",
         "type": "object"
       },
+      "ChangePasswordBody": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "maxLength": 200,
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "maxLength": 200,
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "ChangePasswordBody",
+        "type": "object"
+      },
       "ConflictDetail": {
         "properties": {
           "code": {
@@ -575,6 +721,59 @@
           "detail"
         ],
         "title": "ConflictDetail",
+        "type": "object"
+      },
+      "CreateFolderBody": {
+        "additionalProperties": false,
+        "properties": {
+          "adders": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adders"
+          },
+          "everyone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "title": "CreateFolderBody",
         "type": "object"
       },
       "FileChange": {
@@ -618,6 +817,28 @@
       },
       "FileEntry": {
         "properties": {
+          "added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added At"
+          },
+          "added_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By"
+          },
           "file_id": {
             "title": "File Id",
             "type": "integer"
@@ -645,6 +866,17 @@
             ],
             "title": "Reason"
           },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -656,7 +888,10 @@
           "name",
           "status",
           "reason",
-          "has_override"
+          "has_override",
+          "size_bytes",
+          "added_at",
+          "added_by"
         ],
         "title": "FileEntry",
         "type": "object"
@@ -687,6 +922,161 @@
           "status"
         ],
         "title": "FileProblem",
+        "type": "object"
+      },
+      "FileSearchResult": {
+        "properties": {
+          "added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added At"
+          },
+          "added_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "has_override": {
+            "title": "Has Override",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "view_only": {
+            "title": "View Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_id",
+          "folder",
+          "name",
+          "status",
+          "reason",
+          "has_override",
+          "size_bytes",
+          "added_at",
+          "added_by",
+          "view_only"
+        ],
+        "title": "FileSearchResult",
+        "type": "object"
+      },
+      "FolderAccess": {
+        "properties": {
+          "adders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Adders",
+            "type": "array"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "everyone": {
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "readers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Readers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "created_by",
+          "readers",
+          "everyone",
+          "adders"
+        ],
+        "title": "FolderAccess",
+        "type": "object"
+      },
+      "FolderAccessBody": {
+        "additionalProperties": false,
+        "properties": {
+          "adders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Adders",
+            "type": "array"
+          },
+          "everyone": {
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "readers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Readers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "readers",
+          "everyone",
+          "adders"
+        ],
+        "title": "FolderAccessBody",
         "type": "object"
       },
       "FolderChange": {
@@ -732,6 +1122,36 @@
           "adders_after"
         ],
         "title": "FolderChange",
+        "type": "object"
+      },
+      "FolderPerson": {
+        "properties": {
+          "can_add": {
+            "title": "Can Add",
+            "type": "boolean"
+          },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "full_name",
+          "can_add"
+        ],
+        "title": "FolderPerson",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -817,8 +1237,38 @@
         "title": "IndexedFile",
         "type": "object"
       },
+      "LatestAccessRun": {
+        "properties": {
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "title": "LatestAccessRun",
+        "type": "object"
+      },
       "LatestLeakRun": {
         "properties": {
+          "demo_unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Unavailable"
+          },
           "run": {
             "anyOf": [
               {
@@ -1090,6 +1540,80 @@
         "title": "LeakSummary",
         "type": "object"
       },
+      "MapFolder": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers"
+          },
+          "subfolders": {
+            "items": {
+              "$ref": "#/components/schemas/MapSubfolder"
+            },
+            "title": "Subfolders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "files",
+          "readers",
+          "subfolders"
+        ],
+        "title": "MapFolder",
+        "type": "object"
+      },
+      "MapSubfolder": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "readers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers"
+          }
+        },
+        "required": [
+          "folder",
+          "files",
+          "readers"
+        ],
+        "title": "MapSubfolder",
+        "type": "object"
+      },
       "MoveFileBody": {
         "additionalProperties": false,
         "properties": {
@@ -1111,6 +1635,28 @@
       },
       "MovedFile": {
         "properties": {
+          "added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added At"
+          },
+          "added_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By"
+          },
           "audience": {
             "$ref": "#/components/schemas/UploadAudience"
           },
@@ -1141,6 +1687,17 @@
             ],
             "title": "Reason"
           },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -1153,9 +1710,84 @@
           "status",
           "reason",
           "has_override",
+          "size_bytes",
+          "added_at",
+          "added_by",
           "audience"
         ],
         "title": "MovedFile",
+        "type": "object"
+      },
+      "MyAccessMap": {
+        "description": "D87: employees get only folders holding a file they may read (no locked names or counts).",
+        "properties": {
+          "admin": {
+            "title": "Admin",
+            "type": "boolean"
+          },
+          "lit": {
+            "items": {
+              "$ref": "#/components/schemas/MapFolder"
+            },
+            "title": "Lit",
+            "type": "array"
+          }
+        },
+        "required": [
+          "admin",
+          "lit"
+        ],
+        "title": "MyAccessMap",
+        "type": "object"
+      },
+      "NewUserBody": {
+        "additionalProperties": false,
+        "properties": {
+          "employee_folder": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Folder"
+          },
+          "full_name": {
+            "maxLength": 100,
+            "title": "Full Name",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 200,
+            "title": "Password",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Roles",
+            "type": "array"
+          },
+          "username": {
+            "pattern": "^[a-z0-9][a-z0-9_.-]{1,31}$",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "full_name",
+          "roles",
+          "employee_folder",
+          "password"
+        ],
+        "title": "NewUserBody",
         "type": "object"
       },
       "OverrideBody": {
@@ -1173,6 +1805,21 @@
           "grants"
         ],
         "title": "OverrideBody",
+        "type": "object"
+      },
+      "ResetPasswordBody": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "maxLength": 200,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "ResetPasswordBody",
         "type": "object"
       },
       "RulesReport": {
@@ -1355,6 +2002,13 @@
               }
             ],
             "title": "Rule Folder"
+          },
+          "usernames": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Usernames",
+            "type": "array"
           }
         },
         "required": [
@@ -1362,20 +2016,59 @@
           "everyone",
           "readers",
           "rule_folder",
-          "override"
+          "override",
+          "usernames"
         ],
         "title": "UploadAudience",
         "type": "object"
       },
       "UploadFolder": {
         "properties": {
+          "can_delete": {
+            "title": "Can Delete",
+            "type": "boolean"
+          },
+          "can_edit_access": {
+            "title": "Can Edit Access",
+            "type": "boolean"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
           "everyone": {
             "title": "Everyone",
             "type": "boolean"
           },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
           "folder": {
             "title": "Folder",
             "type": "string"
+          },
+          "last_added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Added At"
+          },
+          "personal_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Owner"
           },
           "readers": {
             "items": {
@@ -1383,14 +2076,49 @@
             },
             "title": "Readers",
             "type": "array"
+          },
+          "total_files": {
+            "title": "Total Files",
+            "type": "integer"
           }
         },
         "required": [
           "folder",
           "everyone",
-          "readers"
+          "readers",
+          "personal_owner",
+          "file_count",
+          "total_files",
+          "last_added_at",
+          "created",
+          "can_edit_access",
+          "can_delete"
         ],
         "title": "UploadFolder",
+        "type": "object"
+      },
+      "UsersPage": {
+        "properties": {
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/AccessUser"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "users",
+          "roles"
+        ],
+        "title": "UsersPage",
         "type": "object"
       },
       "ValidationError": {
@@ -1457,6 +2185,40 @@
           }
         },
         "summary": "Access Map"
+      }
+    },
+    "/api/admin/access-test": {
+      "get": {
+        "operationId": "latest_access_test_api_admin_access_test_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LatestAccessRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Latest Access Test"
+      },
+      "post": {
+        "operationId": "start_access_test_api_admin_access_test_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start Access Test"
       }
     },
     "/api/admin/audit": {
@@ -1586,6 +2348,90 @@
           }
         },
         "summary": "Clear Audit"
+      }
+    },
+    "/api/admin/audit/export": {
+      "get": {
+        "operationId": "export_audit_api_admin_audit_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "label_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "label_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Audit"
       }
     },
     "/api/admin/files/{file_id}": {
@@ -1834,6 +2680,156 @@
         "summary": "Status"
       }
     },
+    "/api/admin/users": {
+      "get": {
+        "operationId": "list_users_api_admin_users_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Users"
+      },
+      "post": {
+        "operationId": "add_user_api_admin_users_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewUserBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessUser"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add User"
+      }
+    },
+    "/api/admin/users/{username}": {
+      "delete": {
+        "operationId": "remove_user_api_admin_users__username__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Remove User Api Admin Users  Username  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove User"
+      }
+    },
+    "/api/admin/users/{username}/password": {
+      "post": {
+        "operationId": "reset_password_api_admin_users__username__password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Reset Password Api Admin Users  Username  Password Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Password"
+      }
+    },
     "/api/ask": {
       "post": {
         "operationId": "ask_api_ask_post",
@@ -2018,6 +3014,51 @@
         "summary": "Upload File"
       }
     },
+    "/api/files/search": {
+      "get": {
+        "operationId": "search_files_api_files_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 2,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileSearchResult"
+                  },
+                  "title": "Response Search Files Api Files Search Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Files"
+      }
+    },
     "/api/files/{file_id}": {
       "delete": {
         "operationId": "delete_file_api_files__file_id__delete",
@@ -2189,6 +3230,154 @@
         "summary": "Replace File"
       }
     },
+    "/api/folders": {
+      "post": {
+        "operationId": "create_folder_api_folders_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFolderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadFolder"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Folder"
+      }
+    },
+    "/api/folders/{folder}": {
+      "delete": {
+        "operationId": "delete_folder_api_folders__folder__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Delete Folder Api Folders  Folder  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictDetail"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Folder"
+      },
+      "patch": {
+        "operationId": "edit_folder_access_api_folders__folder__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderAccessBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Folder Access"
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health_api_health_get",
@@ -2275,6 +3464,66 @@
           }
         },
         "summary": "Me"
+      }
+    },
+    "/api/me/access-map": {
+      "get": {
+        "operationId": "my_access_map_api_me_access_map_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAccessMap"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "My Access Map"
+      }
+    },
+    "/api/me/password": {
+      "post": {
+        "operationId": "change_password_api_me_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Change Password Api Me Password Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Password"
       }
     },
     "/api/search": {
@@ -2370,6 +3619,45 @@
         "summary": "Upload Audience"
       }
     },
+    "/api/upload/folder-access": {
+      "get": {
+        "operationId": "folder_access_api_upload_folder_access_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Folder Access"
+      }
+    },
     "/api/upload/folders": {
       "get": {
         "operationId": "upload_folders_api_upload_folders_get",
@@ -2390,6 +3678,28 @@
           }
         },
         "summary": "Upload Folders"
+      }
+    },
+    "/api/upload/people": {
+      "get": {
+        "operationId": "folder_people_api_upload_people_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FolderPerson"
+                  },
+                  "title": "Response Folder People Api Upload People Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Folder People"
       }
     }
   }

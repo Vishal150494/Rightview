@@ -1,6 +1,6 @@
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 import pytest
@@ -35,8 +35,20 @@ def audit_rows(root):
         return [dict(row) for row in db.execute("SELECT * FROM audit ORDER BY id")]
 
 
+def legacy_files(db):
+    """Put the files table back in its pre-v4 shape for startup tests."""
+    db.execute("DROP TABLE IF EXISTS folders")
+    db.execute("ALTER TABLE files RENAME TO files_new")
+    db.execute(store._FILES_SCHEMA_V3)
+    columns = "id, folder, name, storage_name, fingerprint, status, chunk_count, error"
+    db.execute(f"INSERT INTO files ({columns}) SELECT {columns} FROM files_new")
+    db.execute("UPDATE sqlite_sequence SET seq = (SELECT seq FROM sqlite_sequence WHERE name = 'files_new') WHERE name = 'files'")
+    db.execute("DROP TABLE files_new")
+
+
 def test_fresh_audit_accepts_pending_and_all_question_outcomes(root):
     with store._catalog(create=True) as (db, _):
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         insert = """INSERT INTO audit
             (occurred_at, username, action, question, personal, sent_files,
              scope_file_count, excluded_chunk_count, below_floor_count, cited_files, outcome)
@@ -51,15 +63,136 @@ def test_upgrade_pre_audit_preserves_existing_catalog(root):
     file_id = store.add("meera", "HR", "x.pdf", b"one")
     before = snapshot(root)
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        legacy_files(db)
         db.execute("DROP TABLE IF EXISTS audit")
         db.execute("DROP TABLE overrides")
         db.execute("PRAGMA user_version = 0")
     store.ensure_catalog()
     assert store.file_record(file_id)["name"] == "x.pdf"
     assert audit_rows(root) == []
-    assert snapshot(root) == before
+    rows, files = snapshot(root)
+    assert rows == {file_id: {**before[0][file_id], "added_at": None, "added_by": None}}
+    assert files == before[1]
     store.move("meera", file_id, "Policies")
     assert [row["action"] for row in audit_rows(root)] == ["move"]
+
+
+def old_leak_runs(db):
+    """Put back the leak_runs table of catalogs v3 and v4 (no 'access' kind), with one run in it."""
+    db.execute("DROP TABLE leak_runs")
+    db.execute(store._LEAK_RUNS_SCHEMA_V3)
+    db.execute("""INSERT INTO leak_runs (id, kind, status, started_at, started_by, excerpts, results)
+                  VALUES (7, 'quick', 'done', '2026-12-01T00:00:00+00:00', 'admin', 3, '[]')""")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("""INSERT INTO leak_runs (kind, status, started_at, started_by, excerpts, results)
+                      VALUES ('access', 'done', 'x', 'admin', 0, '[]')""")
+
+
+def check_leak_runs_upgraded(root):
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+        assert [tuple(row) for row in db.execute("SELECT id, kind, status FROM leak_runs")] == [(7, "quick", "done")]
+    run = store.begin_leak_run("access", "admin", None, 0)
+    assert run["id"] == 8 and run["kind"] == "access"
+
+
+def test_upgrade_v3_preserves_files_and_backfills_details(root):
+    first = store.add("meera", "HR", "first.pdf", b"one")
+    store.replace("meera", first, b"replacement")
+    store.move("meera", first, "Policies")
+    store.set_override("admin", first, ["role:HR"])
+    store.mark_ready(first, store.file_record(first)["fingerprint"], 2)
+    cleared = store.add("meera", "HR", "cleared.pdf", b"clear")
+    missing = store.add("meera", "HR", "missing.pdf", b"gone")
+    store.mark_missing(missing)
+    (root / "files" / store.file_record(missing)["storage_name"]).unlink()
+    before = snapshot(root)
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        legacy_files(db)
+        db.execute("ALTER TABLE audit RENAME TO audit_new")
+        db.execute(store._AUDIT_SCHEMA_V3)
+        db.execute("INSERT INTO audit SELECT * FROM audit_new WHERE file_id <> ?", (cleared,))
+        db.execute("DROP TABLE audit_new")
+        db.execute("UPDATE audit SET username='finance_user' WHERE action='replace'")
+        db.execute("UPDATE sqlite_sequence SET seq=40 WHERE name='audit'")
+        db.execute("UPDATE sqlite_sequence SET seq=30 WHERE name='files'")
+        old_leak_runs(db)
+        db.execute("PRAGMA user_version = 3")
+    history = audit_rows(root)
+    replacement = next(row for row in history if row["action"] == "replace")
+    missing_add = next(row for row in history if row["file_id"] == missing)
+    store.ensure_catalog()
+    rows, files = snapshot(root)
+    assert rows == {
+        first: {**before[0][first], "size_bytes": len(b"replacement"),
+                "added_at": replacement["occurred_at"], "added_by": "finance_user"},
+        cleared: {**before[0][cleared], "size_bytes": len(b"clear"), "added_at": None, "added_by": None},
+        missing: {**before[0][missing], "size_bytes": None,
+                  "added_at": missing_add["occurred_at"], "added_by": "meera"},
+    }
+    assert files == before[1]
+    assert store.access_files()[0]["override"] == ["role:HR"]
+    assert audit_rows(root) == history
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert store.add("meera", "HR", "new.pdf", b"new") == 31
+    assert audit_rows(root)[-1]["id"] == 41
+    check_leak_runs_upgraded(root)
+
+
+def test_upgrade_v4_keeps_every_row_and_allows_export(root):
+    first = store.add("meera", "HR", "first.pdf", b"one")
+    store.set_override("admin", first, ["role:HR"])
+    store.create_folder("meera", "HR/Empty")
+    store.export_audit("admin", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC), "2026-01-01", "2026-01-01")
+    before = snapshot(root)
+    folders = store.created_folders()
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        db.execute("DELETE FROM audit WHERE action = 'export'")
+        db.execute("ALTER TABLE audit RENAME TO audit_new")
+        db.execute(store._AUDIT_SCHEMA_V4)
+        db.execute("INSERT INTO audit SELECT * FROM audit_new")
+        db.execute("DROP TABLE audit_new")
+        db.execute("UPDATE sqlite_sequence SET seq=40 WHERE name='audit'")
+        db.execute("ALTER TABLE folders RENAME TO folders_new")
+        db.execute(store._FOLDERS_SCHEMA_V4)
+        db.execute("INSERT INTO folders SELECT path, created_by, created_at FROM folders_new")
+        db.execute("DROP TABLE folders_new")
+        old_leak_runs(db)
+        db.execute("PRAGMA user_version = 4")
+        for action in ("export", "user_add", "password_change"):
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO audit (occurred_at, username, action) VALUES ('x', 'admin', ?)", (action,))
+    history = audit_rows(root)
+    with pytest.raises(store.StoreError, match="Invalid Rightview catalog"):
+        store.file_record(first)
+    store.ensure_catalog()
+    assert snapshot(root) == before
+    assert store.created_folders() == folders
+    assert store.access_files()[0]["override"] == ["role:HR"]
+    assert audit_rows(root) == history
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert [tuple(row) for row in db.execute("SELECT path, readers, everyone, adders FROM folders")] == [
+            ("HR/Empty", None, None, None)]
+    assert store.top_folder_rules() == []
+    store.export_audit("admin", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 3, tzinfo=UTC), "2026-01-01", "2026-01-02")
+    assert audit_rows(root)[-1]["id"] == 41 and audit_rows(root)[-1]["action"] == "export"
+    store.record_user_action("admin", "user_add", "kiran")
+    assert audit_rows(root)[-1]["action"] == "user_add"
+    check_leak_runs_upgraded(root)
+
+
+@pytest.mark.parametrize("version", [3, 4, 5])
+def test_unexpected_files_schema_is_rejected(root, version):
+    store.ensure_catalog()
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        if version == 3:
+            legacy_files(db)
+        if version < 5:
+            db.execute(f"PRAGMA user_version = {version}")
+        db.execute("ALTER TABLE files ADD COLUMN unexpected TEXT")
+    with pytest.raises(store.StoreError, match="Invalid Rightview catalog"):
+        store.ensure_catalog()
 
 
 def test_file_action_history(root):
@@ -82,7 +215,7 @@ def test_file_action_history(root):
         assert row["question"] is row["outcome"] is None
 
 
-@pytest.mark.parametrize("action", ["add", "replace", "delete", "move"])
+@pytest.mark.parametrize("action", ["add", "replace", "delete", "move", "folder"])
 def test_audit_failure_rolls_back_catalog_change(root, action):
     file_id = store.add("meera", "HR", "x.pdf", b"one")
     before = snapshot(root)[0], audit_rows(root)
@@ -94,11 +227,13 @@ def test_audit_failure_rolls_back_catalog_change(root, action):
         "replace": lambda: store.replace("meera", file_id, b"two"),
         "delete": lambda: store.delete("meera", file_id),
         "move": lambda: store.move("meera", file_id, "Policies"),
+        "folder": lambda: store.create_folder("meera", "HR/New"),
     }
     with pytest.raises(sqlite3.IntegrityError, match="audit unavailable"):
         operations[action]()
     assert (snapshot(root)[0], audit_rows(root)) == before
     assert store.read_bytes(file_id) == b"one"
+    assert store.created_folders() == {}
 
 
 def refused(root, operation, *args):
@@ -172,6 +307,7 @@ def test_add_catalog_and_opaque_storage(root):
         "id": file_id, "folder": "HR/Reviews", "name": "review.PdF",
         "storage_name": storage_name, "fingerprint": sha256(b"one").hexdigest(),
         "status": "pending", "chunk_count": 0, "error": None,
+        "size_bytes": 3, "added_by": "meera", "added_at": audit_rows(root)[0]["occurred_at"],
     }
 
 
@@ -187,12 +323,13 @@ def test_replace_keeps_id_and_resets_index_state(root):
     old = snapshot(root)[0][file_id]
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
         db.execute("UPDATE files SET status='unreadable', error='blank'")
-    store.replace("meera", file_id, b"two")
+    store.replace("meera", file_id, b"replacement")
     rows, files = snapshot(root)
     new = rows[file_id]["storage_name"]
     assert new != old["storage_name"]
-    assert files == {new: b"two"}
-    assert rows == {file_id: {**old, "storage_name": new, "fingerprint": sha256(b"two").hexdigest()}}
+    assert files == {new: b"replacement"}
+    assert rows == {file_id: {**old, "storage_name": new, "fingerprint": sha256(b"replacement").hexdigest(),
+                              "size_bytes": len(b"replacement"), "added_at": audit_rows(root)[-1]["occurred_at"]}}
 
 
 def test_move_only_changes_folder_and_requires_both_permissions(root):
@@ -213,6 +350,11 @@ def test_changes_use_current_folder_permissions(root, tmp_path):
     access.load_rules(rules, USERS)
     refused(root, store.replace, "meera", file_id, b"two")
     refused(root, store.delete, "meera", file_id)
+    # Add rights without read rights are not enough to change a file (D20).
+    refused(root, store.replace, "finance_user", file_id, b"two")
+    refused(root, store.delete, "finance_user", file_id)
+    rules.write_text("HR: {add: [role:HR]}\nPolicies: {read: [role:Finance], add: [role:Finance]}\n")
+    access.load_rules(rules, USERS)
     store.replace("finance_user", file_id, b"two")
     store.delete("finance_user", file_id)
 
