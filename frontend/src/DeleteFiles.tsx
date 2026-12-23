@@ -64,10 +64,10 @@ export function SelectionBar({ files, selected, setSelected, onDone }: {
       Select all ({files.length})
     </label>}
     <span role="status" className="text-subtle-foreground">{selected.length ? selected.length + ' selected' : ''}</span>
-    {selected.length > 0 && <>
-      <Button variant="outline" className="min-h-11 text-destructive" onClick={() => { setResult(null); setDone(0); setBatch(selected) }}><Trash2 aria-hidden="true" /> Delete selected</Button>
-      <Button variant="ghost" className="min-h-11" onClick={() => { setSelected([]); all.current?.focus() }}>Clear</Button>
-    </>}
+    {selected.length > 0 && <div className="ml-auto flex items-center gap-2">
+      <Button variant="ghost" className="min-h-11" title="Untick all files. Nothing is deleted." onClick={() => { setSelected([]); all.current?.focus() }}>Clear selection</Button>
+      <Button variant="outline" className="min-h-11 text-destructive" aria-label="Delete selected" onClick={() => { setResult(null); setDone(0); setBatch(selected) }}><Trash2 aria-hidden="true" /> Delete</Button>
+    </div>}
     <Dialog.Root open={!!batch} onOpenChange={open => { if (!open && !running) close() }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
