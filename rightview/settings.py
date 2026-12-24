@@ -21,7 +21,7 @@ def load_settings():
     model = os.environ.get("RIGHTVIEW_MODEL") or "qwen2.5:7b"
     if len(model) > 100 or any(char.isspace() or not char.isprintable() for char in model):
         raise SettingsError("RIGHTVIEW_MODEL must be an Ollama model name")
-    embedder = os.environ.get("RIGHTVIEW_EMBEDDER", "ollama")
+    embedder = os.environ.get("RIGHTVIEW_EMBEDDER") or "ollama"
     if embedder not in ("ollama", "fake"):
         raise SettingsError("RIGHTVIEW_EMBEDDER must be ollama or fake")
     try:

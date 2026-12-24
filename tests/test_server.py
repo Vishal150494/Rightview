@@ -155,6 +155,8 @@ def test_settings(tmp_path, monkeypatch):
     )
     os.environ["RIGHTVIEW_DATA_DIR"] = "external"
     assert load_settings() == (Path("external"), "fake", 2 * 1024 * 1024, "qwen2.5:7b", 3)
+    os.environ["RIGHTVIEW_EMBEDDER"] = ""
+    assert load_settings().embedder == "ollama"
     for value, expected in [("", "qwen2.5:7b"), ("model:latest", "model:latest")]:
         os.environ["RIGHTVIEW_MODEL"] = value
         assert load_settings().model == expected

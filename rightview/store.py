@@ -300,6 +300,8 @@ def _catalog(create=False, upgrade=False):
                 _create_catalog(db)
             elif upgrade and version in (0, 2, 3, 4):
                 if version == 0 and db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
+                    if len(stored_names()) > 1:
+                        raise StoreError("Invalid Rightview catalog")
                     _create_catalog(db)
                 else:
                     db.execute("BEGIN IMMEDIATE")
