@@ -1,5 +1,7 @@
 """Leak check outside the demo (D86): demo check judged against the demo files only, and the access self-test."""
 import json
+import sqlite3
+from contextlib import closing
 from time import monotonic, sleep
 from types import SimpleNamespace
 
@@ -131,3 +133,19 @@ def test_one_check_at_a_time_and_invalid_rules(client):
     client.app.state.rules_valid = False
     response = client.post(SELF_TEST)
     assert (response.status_code, response.json()) == (409, {"detail": "Folder rules are invalid. Reload a valid file first."})
+
+
+def test_access_test_audit_failure_rolls_back_the_run(client):
+    sign_in(client, "admin")
+    with closing(sqlite3.connect(store.data_dir() / "catalog.sqlite3")) as db:
+        with db:
+            db.execute("""CREATE TRIGGER reject_access_audit BEFORE INSERT ON audit
+                          WHEN NEW.action = 'leak_check'
+                          BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END""")
+        response = client.post(SELF_TEST)
+        with db:
+            db.execute("DROP TRIGGER reject_access_audit")
+    assert (response.status_code, response.json()) == (503, {"detail": "Audit log unavailable"})
+    assert client.get(SELF_TEST).json()["run"] is None
+    assert client.post(SELF_TEST).status_code == 202
+    assert wait_done(client)["status"] == "done"

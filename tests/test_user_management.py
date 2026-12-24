@@ -177,6 +177,47 @@ def test_wrong_current_password_is_rate_limited(client):
     assert client.post("/api/me/password", json=body).status_code == 429
 
 
+@pytest.mark.parametrize("operation, status, detail", [
+    ("login", 401, "Invalid username or password"),
+    ("change", 400, "Your current password is not right."),
+])
+def test_admin_reset_wins_after_old_password_check(client, monkeypatch, operation, status, detail):
+    sign_in(client, "admin")
+    employee = TestClient(client.app)
+    current, reset, new = (password() for _ in range(3))
+    assert add(client, secret=current).status_code == 201
+    if operation == "change":
+        sign_in_as(employee, NEW, current)
+    check = accounts.bcrypt.checkpw
+
+    def reset_after_check(value, hashed):
+        valid = check(value, hashed)
+        assert valid
+        response = client.post(f"/api/admin/users/{NEW}/password", json={"password": reset})
+        assert response.status_code == 200
+        return valid
+
+    with monkeypatch.context() as patch:
+        patch.setattr(accounts.bcrypt, "checkpw", reset_after_check)
+        if operation == "login":
+            response = employee.post("/api/login", json={"username": NEW, "password": current})
+        else:
+            response = employee.post("/api/me/password", json={"current_password": current, "new_password": new})
+    assert (response.status_code, response.json().get("detail")) == (status, detail)
+    assert employee.get("/api/me").status_code == 401
+    assert accounts.check_password(NEW, reset)
+    assert [action for _, action, _ in account_audit()] == ["user_add", "password_reset"]
+
+
+def test_admin_reset_keeps_only_the_browser_that_requested_it(client):
+    sign_in(client, "admin")
+    other = TestClient(client.app)
+    sign_in(other, "admin")
+    assert client.post("/api/admin/users/admin/password", json={"password": password()}).status_code == 200
+    assert client.get("/api/me").status_code == 200
+    assert other.get("/api/me").status_code == 401
+
+
 def test_removing_a_user_named_in_the_rules_file_is_refused(client):
     sign_in(client, "admin")
     response = client.delete("/api/admin/users/rohan")
@@ -274,6 +315,44 @@ def override_for(file_id):
 
 def _review_id():
     return next(row["id"] for row in store.ready_files() if row["name"].startswith("06_Performance_Review"))
+
+
+def test_readding_a_name_cleans_up_after_interrupted_removal(client, monkeypatch):
+    sign_in(client, "admin")
+    secret = password()
+    assert add(client, roles=["HR"], secret=secret).status_code == 201
+    employee = TestClient(client.app)
+    sign_in_as(employee, NEW, secret)
+    assert employee.post("/api/folders", json={"folder": "Projects", "readers": ["rohan"], "adders": []}).status_code == 201
+    review = _review_id()
+    assert client.put(f"/api/admin/files/{review}/override", json={"grants": [f"user:{NEW}"]}).status_code == 200
+    remove = accounts.remove_user
+
+    def interrupt_after_account_commit(username, admin):
+        remove(username, admin)
+        raise RuntimeError("interrupted removal")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(accounts, "remove_user", interrupt_after_account_commit)
+        assert client.delete(f"/api/admin/users/{NEW}").status_code == 500
+    assert accounts.get_user(NEW) is None
+    assert store.top_folder_rules()[0]["created_by"] == NEW
+    assert override_for(review) == [f"user:{NEW}"]
+    assert [action for _, action, _ in account_audit()] == ["user_add"]
+
+    assert add(client, roles=["HR"], secret=secret).status_code == 201
+    assert store.top_folder_rules()[0]["readers"] == ["rohan"]
+    assert store.top_folder_rules()[0]["adders"] == []
+    assert access.created_by("Projects") == f"{NEW} (removed)"
+    assert access.may_read("rohan", "Projects/x.pdf")
+    assert not access.may_read(NEW, "Projects/x.pdf") and not access.may_add(NEW, "Projects")
+    assert override_for(review) == []
+    audit = account_audit()
+    assert [action for _, action, _ in audit] == ["user_add", "user_remove", "user_add"]
+    assert audit[1] == ("admin", "user_remove", {"username": NEW, "folders": [
+        {"folder": "Projects", "reader": True, "adder": True, "creator": True}], "files": [
+        {"file_id": review, "folder": "HR/Reviews", "name": "06_Performance_Review_2026_Rohan_Mehta.pdf",
+         "removed": f"user:{NEW}"}]})
 
 
 def test_removed_user_leaves_file_overrides_and_a_readded_name_gets_nothing(client, loaded):

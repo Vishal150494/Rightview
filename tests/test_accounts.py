@@ -104,7 +104,8 @@ def test_validation(credentials, monkeypatch):
 def test_only_digest_stored_and_expired_rows_removed(credentials, monkeypatch):
     accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["Employee"], "Rohan")
     monkeypatch.setattr(accounts, "time", lambda: 100)
-    cookie, csrf = accounts.create_session("rohan")
+    checked = accounts.verified_password_hash("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"])
+    cookie, csrf = accounts.create_session("rohan", checked)
     raw_id = cookie.split(".")[0].encode()
     path = store.data_dir() / "accounts.sqlite3"
     found = raw_id in path.read_bytes()

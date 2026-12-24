@@ -82,15 +82,20 @@ def create_user(username, password, roles, employee_folder, *, full_name=None, u
             db.execute("DELETE FROM sessions WHERE username=?", (username,))
 
 
-def set_password(username, password, *, keep_session=None):
+def set_password(username, password, *, keep_session=None, checked_hash=None):
     """Set a password and end the account's sessions, except keep_session (a signed cookie) if given."""
     hashed = bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt())
     keep = _session_key(keep_session) if keep_session else None
     with _database() as db:
-        result = db.execute("UPDATE users SET password_hash=? WHERE username=?", (hashed, username))
+        result = db.execute("""UPDATE users SET password_hash=?
+                               WHERE username=? AND (? IS NULL OR password_hash=?)""",
+                            (hashed, username, checked_hash, checked_hash))
         if not result.rowcount:
+            if checked_hash is not None:
+                return False
             raise ValueError("Unknown user")
         db.execute("DELETE FROM sessions WHERE username=? AND id_hash IS NOT ?", (username, keep))
+        return True
 
 
 def remove_user(username, removed_by):
@@ -129,23 +134,32 @@ def all_users():
 
 
 def check_password(username, password):
+    return verified_password_hash(username, password) is not None
+
+
+def verified_password_hash(username, password):
     try:
         data = _password_bytes(password)
     except ValueError:
         bcrypt.checkpw(secrets.token_bytes(32), _DUMMY)
-        return False
+        return None
     with _database() as db:
         row = db.execute("SELECT password_hash FROM users WHERE username=?", (username,)).fetchone()
-    return bcrypt.checkpw(data, row[0] if row else _DUMMY) and row is not None
+    if bcrypt.checkpw(data, row[0] if row else _DUMMY) and row is not None:
+        return row[0]
+    return None
 
 
-def create_session(username):
+def create_session(username, checked_hash):
     raw = secrets.token_urlsafe(32).encode("ascii")
     cookie = Signer(session_secret()).sign(raw).decode("ascii")
     csrf = secrets.token_urlsafe(32)
     with _database() as db:
-        db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)",
-                   (sha256(raw).hexdigest(), username, csrf, time() + 12 * 3600))
+        result = db.execute("""INSERT INTO sessions
+                               SELECT ?, username, ?, ? FROM users WHERE username=? AND password_hash=?""",
+                            (sha256(raw).hexdigest(), csrf, time() + 12 * 3600, username, checked_hash))
+        if not result.rowcount:
+            return None
     return cookie, csrf
 
 
