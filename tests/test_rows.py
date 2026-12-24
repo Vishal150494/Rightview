@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from rightview import answers, server
+from rightview import answers, server, store
 from rightview.documents import chunk_pages, extract_pages
 from rightview.models import FakeModel
 from rightview.rows import narrowed_to_named_row, wrong_row
@@ -91,6 +91,29 @@ def test_answer_asks_again_with_the_named_row(loaded, monkeypatch, second, expec
     result = answers.answer("rohan", QUESTION, loaded, model, False, excerpts=50)
     assert len(model.calls) == 2
     assert result["answer"].endswith(expected) and result["refused"] == (expected == answers.REFUSAL)
+
+
+def test_ask_does_not_retry_the_named_row_after_access_is_revoked(loaded, monkeypatch):
+    monkeypatch.setattr(answers, "RELEVANCE_FLOOR", -10)
+    directory = next(row["id"] for row in store.ready_files() if row["name"] == DIRECTORY.name)
+    model = neighbour_model()
+    complete = model.complete
+
+    def revoke_on_first_reply(messages):
+        reply = complete(messages)
+        if len(model.calls) == 1:
+            assert reply["answer"].endswith("201.")
+            store.set_override("admin", directory, [])
+        return reply
+
+    monkeypatch.setattr(model, "complete", revoke_on_first_reply)
+    with TestClient(server.create_app(loaded, SETTINGS, model)) as client:
+        sign_in(client, "rohan")
+        response = client.post("/api/ask", json={"question": QUESTION})
+    assert response.status_code == 200
+    assert len(model.calls) == 1
+    assert response.json() == {"answer": answers.REFUSAL, "refused": True, "sources": []}
+    assert store.read_audit(action="question")[0][0]["outcome"] == "revoked"
 
 
 def test_stream_final_event_carries_the_corrected_value(loaded, monkeypatch):

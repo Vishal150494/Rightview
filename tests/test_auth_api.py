@@ -175,13 +175,13 @@ def test_stale_failures_are_pruned(client, monkeypatch):
 
 def test_login_checks_can_overlap(client, monkeypatch):
     barrier = Barrier(2)
-    original = accounts.check_password
+    original = accounts.verified_password_hash
 
     def check(username, password):
         barrier.wait(timeout=5)
         return original(username, password)
 
-    monkeypatch.setattr(accounts, "check_password", check)
+    monkeypatch.setattr(accounts, "verified_password_hash", check)
     with ThreadPoolExecutor(max_workers=2) as pool:
         calls = [pool.submit(login, client, user, wrong=True) for user in ("rohan", "meera")]
         assert [call.result(timeout=10).status_code for call in calls] == [401, 401]
@@ -195,7 +195,8 @@ def test_startup_disables_auto_telemetry_and_cleans_sessions(credentials, tmp_pa
     assert app._telemetry["auto_configure"] is False
     accounts.create_user("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"], ["Employee"], "Rohan")
     monkeypatch.setattr(accounts, "time", lambda: 100)
-    cookie, _ = accounts.create_session("rohan")
+    checked = accounts.verified_password_hash("rohan", os.environ["RIGHTVIEW_DEMO_PASSWORD"])
+    cookie, _ = accounts.create_session("rohan", checked)
     monkeypatch.setattr(accounts, "time", lambda: 43300)
     with TestClient(app):
         monkeypatch.setattr(accounts, "time", lambda: 100)

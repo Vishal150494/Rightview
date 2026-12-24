@@ -174,6 +174,31 @@ def test_move_preserves_override_and_reports_effective_readers(upload_client):
     assert not found(client, file_id, "Velvet comet marks the uploaded slip")
 
 
+@pytest.mark.parametrize("source, destination, expected", [
+    ("HR", "HR/Payslips/Ananya", ["meera"]),
+    ("HR/Payslips/Ananya", "HR", ["meera", "rohan"]),
+])
+def test_move_preview_matches_readers_of_saved_override_at_destination(upload_client, source, destination, expected):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    file_id = add(client, folder="HR")["file_id"]
+    sign_in(client, "admin")
+    grants = ["role:HR", "user:rohan"]
+    assert client.put(f"/api/admin/files/{file_id}/override", json={"grants": grants}).status_code == 200
+    sign_in(client, "meera")
+    if source != "HR":
+        assert move(client, file_id, source).status_code == 200
+    preview = client.get("/api/upload/audience", params={"folder": destination, "file_id": file_id})
+    moved = move(client, file_id, destination)
+    assert preview.status_code == moved.status_code == 200
+    sign_in(client, "admin")
+    files = client.get("/api/admin/access-map").json()["files"]
+    actual = next(row for row in files if row["file_id"] == file_id)
+    assert actual["folder"] == destination and actual["override"] == grants
+    assert preview.json()["readers"] == preview.json()["usernames"] == actual["readers"] == expected
+    assert moved.json()["audience"] == preview.json()
+
+
 def test_folder_and_name_validation(upload_client):
     client, _ = upload_client
     sign_in(client, "meera")

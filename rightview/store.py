@@ -586,10 +586,11 @@ def update_top_folder(username, folder, readers, everyone, adders):
 REMOVED_CREATOR = " (removed)"
 
 
-def remove_account(admin, username, delete_account):
+def remove_account(admin, username, delete_account=None):
     """Take a removed account out of every app folder's lists and audit it, in one catalog transaction.
 
     delete_account() runs inside the transaction, so a refusal there (last admin) changes nothing here.
+    Without it, recover an interrupted removal and audit only if there were leftover grants.
     """
     with _catalog() as (db, _):
         db.execute("BEGIN IMMEDIATE")
@@ -618,12 +619,14 @@ def remove_account(admin, username, delete_account):
             db.execute("UPDATE overrides SET grants = ? WHERE file_id = ?",
                        (json.dumps([item for item in grants if item != grant]), row["id"]))
             files.append({"file_id": row["id"], "folder": row["folder"], "name": row["name"], "removed": grant})
-        details = ({"username": username} | ({"folders": changed} if changed else {})
-                   | ({"files": files} if files else {}))
-        db.execute("INSERT INTO audit (occurred_at, username, action, details) VALUES (?, ?, 'user_remove', ?)",
-                   (datetime.now(UTC).isoformat(), admin, json.dumps(details)))
-        delete_account()
-        return changed
+        if delete_account is not None or changed or files:
+            details = ({"username": username} | ({"folders": changed} if changed else {})
+                       | ({"files": files} if files else {}))
+            db.execute("INSERT INTO audit (occurred_at, username, action, details) VALUES (?, ?, 'user_remove', ?)",
+                       (datetime.now(UTC).isoformat(), admin, json.dumps(details)))
+        if delete_account is not None:
+            delete_account()
+        return bool(changed or files)
 
 
 def top_folder_rules():
@@ -719,15 +722,18 @@ def latest_leak_run(kinds=("quick", "full")):
         return dict(row) if row else None
 
 
-def begin_access_test_audit(run):
-    """One audit row per access self-test (D86): no queries or document text, only counts at the end."""
+def begin_access_test(admin):
+    """Start the access self-test and its audit row in one transaction (D86)."""
     with _audit_catalog() as db:
-        return db.execute(
+        run = _begin_leak_run(db, "access", admin, None, 0)
+        if run is None:
+            return None
+        row_id = db.execute(
             """INSERT INTO audit (occurred_at, username, action, details, outcome)
                VALUES (?, ?, 'leak_check', ?, 'searched')""",
-            (datetime.now(UTC).isoformat(), run["started_by"],
-             json.dumps({"run_id": run["id"], "by": run["started_by"], "kind": "access"})),
+            (datetime.now(UTC).isoformat(), admin, json.dumps({"run_id": run["id"], "by": admin, "kind": "access"})),
         ).lastrowid
+        return run, row_id
 
 
 def finish_access_test(run_id, row_id, status, results):
@@ -746,14 +752,18 @@ def finish_access_test(run_id, row_id, status, results):
 
 def begin_leak_run(kind, started_by, model, excerpts):
     with _audit_catalog() as db:
-        row = db.execute(
-            """INSERT INTO leak_runs (kind, status, started_at, started_by, model, excerpts, results)
-               SELECT ?, 'running', ?, ?, ?, ?, '[]'
-               WHERE NOT EXISTS (SELECT 1 FROM leak_runs WHERE status = 'running')
-               RETURNING *""",
-            (kind, datetime.now(UTC).isoformat(), started_by, model, excerpts),
-        ).fetchone()
-        return dict(row) if row else None
+        return _begin_leak_run(db, kind, started_by, model, excerpts)
+
+
+def _begin_leak_run(db, kind, started_by, model, excerpts):
+    row = db.execute(
+        """INSERT INTO leak_runs (kind, status, started_at, started_by, model, excerpts, results)
+           SELECT ?, 'running', ?, ?, ?, ?, '[]'
+           WHERE NOT EXISTS (SELECT 1 FROM leak_runs WHERE status = 'running')
+           RETURNING *""",
+        (kind, datetime.now(UTC).isoformat(), started_by, model, excerpts),
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def append_leak_result(run_id, result):

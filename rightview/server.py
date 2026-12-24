@@ -769,7 +769,7 @@ def _file_audience(username, folder, file_id):
     audience = _folder_audience(username, folder)
     if file_id is not None:
         _editable_file(file_id, username)
-        file = _current_access_file(file_id)
+        file = _current_access_file(file_id, folder=folder)
         if file.override is not None:
             return UploadAudience(audience.can_add, "everyone" in file.override, file.readers, None, True,
                                   file.readers)
@@ -810,10 +810,12 @@ def _admin_store_error(error):
     return HTTPException(503, "Catalog unavailable")
 
 
-def _current_access_file(file_id):
+def _current_access_file(file_id, *, folder=None):
     row = next((row for row in store.access_files() if row["file_id"] == file_id), None)
     if row is None:
         raise store.FileMissing("File operation refused")
+    if folder is not None:
+        row["folder"] = folder
     usernames = [user["username"] for user in access.users_snapshot()]
     return _access_file(row, usernames)
 
@@ -877,15 +879,16 @@ def login(request: Request, response: Response, username: str = Body(), password
         now = monotonic()
         state.failures = {name: entry for name, entry in state.failures.items() if now - entry[1] < 900}
         _failure_count(state.failures, username, now)
-    valid = accounts.check_password(username, password)
+    checked_hash = accounts.verified_password_hash(username, password)
     with state.login_lock:
         now = monotonic()
         count = _failure_count(state.failures, username, now)
-        if not valid:
+        session = accounts.create_session(username, checked_hash) if checked_hash is not None else None
+        if session is None:
             state.failures[username] = (count + 1, now)
             raise HTTPException(401, "Invalid username or password")
         state.failures.pop(username, None)
-    cookie, csrf = accounts.create_session(username)
+    cookie, csrf = session
     response.set_cookie("rv_session", cookie, httponly=True, samesite="strict", path="/")
     return Identity(username, accounts.get_user(username)["roles"], csrf)
 
@@ -1246,6 +1249,12 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             if accounts.get_user(body.username) is not None:
                 raise HTTPException(409, "That username is already taken.")
             try:
+                cleaned = store.remove_account(user.username, body.username)
+            except store.StoreError:
+                raise HTTPException(503, "Catalog unavailable") from None
+            if cleaned and app.state.rules_valid:
+                _refresh_folder_rules(app.state)
+            try:
                 accounts.create_user(body.username, body.password, roles, folder, full_name=full_name)
             except accounts.AccountsError:
                 raise HTTPException(409, "That username is already taken.") from None
@@ -1315,17 +1324,19 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         with state.login_lock:
             _failure_count(state.failures, key, monotonic())
         _check_new_password(body.new_password)
-        if not accounts.check_password(user.username, body.current_password):
-            with state.login_lock:
-                now = monotonic()
-                state.failures[key] = (_failure_count(state.failures, key, now) + 1, now)
-            raise HTTPException(400, "Your current password is not right.")
+        checked_hash = accounts.verified_password_hash(user.username, body.current_password)
+        if checked_hash is not None:
+            with shared_lock:
+                if accounts.set_password(user.username, body.new_password, checked_hash=checked_hash,
+                                         keep_session=request.cookies.get("rv_session")):
+                    with state.login_lock:
+                        state.failures.pop(key, None)
+                    _audit_account(user.username, "password_change", user.username)
+                    return {"status": "ok"}
         with state.login_lock:
-            state.failures.pop(key, None)
-        with shared_lock:
-            accounts.set_password(user.username, body.new_password, keep_session=request.cookies.get("rv_session"))
-            _audit_account(user.username, "password_change", user.username)
-            return {"status": "ok"}
+            now = monotonic()
+            state.failures[key] = (_failure_count(state.failures, key, now) + 1, now)
+        raise HTTPException(400, "Your current password is not right.")
 
     @app.get("/api/admin/status")
     def status(user: Identity = Depends(current_user)) -> AdminStatus:
@@ -1381,26 +1392,22 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     @app.post("/api/admin/rules/reload")
     def reload_rules(user: Identity = Depends(require_admin)) -> RulesReport:
         with shared_lock:
+            unavailable = False
             try:
                 before = _access_map()
-            except store.StoreError:
-                raise HTTPException(503, "Catalog unavailable") from None
-            try:
                 catalog = store.top_folder_rules()
-            except store.StoreError:
-                raise HTTPException(503, "Catalog unavailable") from None
-            try:
                 access.load_rules(rules_path, accounts.all_users(), catalog)
+                report = _rules_report(before, _access_map())
             except access.SettingsError as error:
                 report = RulesReport(False, str(error), [], [])
-            else:
-                try:
-                    report = _rules_report(before, _access_map())
-                except store.StoreError:
-                    access.invalidate_rules()
-                    app.state.rules_valid = False
-                    app.state.rules_error = "Catalog unavailable"
-                    raise HTTPException(503, "Catalog unavailable") from None
+            except (store.StoreError, accounts.AccountsError) as error:
+                unavailable = True
+                detail = "Catalog unavailable" if isinstance(error, store.StoreError) else "Accounts unavailable"
+                report = RulesReport(False, detail, [], [])
+            if not report.ok:
+                access.invalidate_rules()
+                app.state.rules_valid = False
+                app.state.rules_error = report.error
             try:
                 store.record_rules_reload(user.username, report.ok,
                                           [asdict(row) for row in report.folders],
@@ -1410,8 +1417,11 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 app.state.rules_valid = False
                 app.state.rules_error = store.AUDIT_FAILURE
                 raise HTTPException(503, store.AUDIT_FAILURE) from None
-            app.state.rules_valid = report.ok
-            app.state.rules_error = report.error
+            if report.ok:
+                app.state.rules_valid = True
+                app.state.rules_error = None
+            if unavailable:
+                raise HTTPException(503, report.error)
             return report
 
     @app.get("/api/admin/audit")

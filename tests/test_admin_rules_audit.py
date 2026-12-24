@@ -6,7 +6,7 @@ import pytest
 from anyio import to_thread
 from fastapi.testclient import TestClient
 
-from rightview import access, accounts, answers, search, store
+from rightview import access, accounts, answers, search, server, store
 from rightview.embeddings import FakeEmbedder
 from rightview.models import FakeModel, quote_first
 from rightview.server import create_app
@@ -257,6 +257,38 @@ def test_reload_audit_failure_fails_closed(client):
     assert client.get("/api/admin/status").json()["rules_valid"] is False
     assert client.get("/api/admin/access-map").status_code == 409
     assert not access.users_snapshot()
+
+
+@pytest.mark.parametrize("module, operation, fail_on, error", [
+    (server, "_access_map", 1, store.StoreError),
+    (server, "_access_map", 2, store.StoreError),
+    (store, "top_folder_rules", 1, store.StoreError),
+    (accounts, "all_users", 1, accounts.AccountsError),
+])
+def test_reload_dependency_failure_fails_closed_and_recovers(client, monkeypatch, module, operation, fail_on, error):
+    client, _ = client
+    sign_in(client, "admin")
+    assert access.may_read("rohan", "Policies/leave.pdf") and access.may_add("meera", "Policies")
+    original = getattr(module, operation)
+    calls = 0
+
+    def fail_once():
+        nonlocal calls
+        calls += 1
+        if calls == fail_on:
+            raise error("unavailable")
+        return original()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, operation, fail_once)
+        response = client.post(RELOAD)
+    assert response.status_code == 503
+    status = client.get("/api/admin/status").json()
+    assert status["rules_valid"] is False and status["rules_error"] == response.json()["detail"]
+    assert not access.may_read("rohan", "Policies/leave.pdf") and not access.may_add("meera", "Policies")
+    assert json.loads(reload_rows()[-1]["details"]) == {"ok": False}
+    assert client.post(RELOAD).json()["ok"] is True
+    assert access.may_read("rohan", "Policies/leave.pdf") and access.may_add("meera", "Policies")
 
 
 def test_audit_failures_are_safe_and_clear_rolls_back(client, monkeypatch):

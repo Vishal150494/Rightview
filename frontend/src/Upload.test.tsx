@@ -251,23 +251,25 @@ test('sends everyone confirmation only for files going to everyone-readable fold
 
 
 test.each([
-  ['replacement.pdf', 'New name: replacement.pdf', false],
-  ['slip.pdf', 'Name stays: slip.pdf', false],
-  ['taken.pdf', 'New name: taken.pdf', true],
-] as const)('previews and submits a replacement named %s', async (name, preview, conflict) => {
+  ['replacement.pdf', 'New name: replacement.pdf', 'ready'],
+  ['slip.pdf', 'Name stays: slip.pdf', 'ready'],
+  ['taken.pdf', 'New name: taken.pdf', 'conflict'],
+  ['scan.pdf', 'New name: scan.pdf', 'unreadable'],
+] as const)('previews and submits a replacement named %s', async (name, preview, status) => {
   const set = vi.spyOn(FormData.prototype, 'set')
   history.replaceState(null, '', '/upload')
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+  const request = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
     if (url === '/api/health') return Response.json({ status: 'ok' })
     if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
     if (url === '/api/files') return Response.json([{ file_id: 9, folder: 'HR', name: 'slip.pdf', status: 'ready', reason: null, has_override: false }])
     if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
-    if (url === '/api/files/9/replace' && init.method === 'POST') return conflict
+    if (url === '/api/files/9/replace' && init.method === 'POST') return status === 'conflict'
       ? Response.json({ code: 'exists', detail: 'A file with that name already exists in this folder.' }, { status: 409 })
-      : Response.json({ file_id: 9, folder: 'HR', name, status: 'ready', reason: null })
+      : Response.json({ file_id: 9, folder: 'HR', name, status, reason: status === 'unreadable' ? 'Empty PDF' : null })
     throw new Error(`Unexpected request ${url}`)
-  }))
+  })
+  vi.stubGlobal('fetch', request)
   render(<App />)
   await chooseFileAction('slip.pdf', 'Replace')
   const dialog = within(screen.getByRole('dialog', { name: 'replace slip.pdf' }))
@@ -277,10 +279,18 @@ test.each([
     await dialog.findByText('Who can see it: meera')
     expect(dialog.getByText(preview)).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: 'Confirm replace' }))
-    if (conflict) {
+    if (status === 'conflict') {
       expect((await dialog.findByRole('alert')).textContent).toBe('A file with that name already exists in this folder.')
+    } else if (status === 'unreadable') {
+      expect((await dialog.findByRole('alert')).textContent).toBe(
+        "Saved but unreadable: Empty PDF. Replace it with a readable PDF (scanned PDFs aren't supported yet)",
+      )
+      expect(screen.getByRole('dialog', { name: 'replace slip.pdf' })).toBeTruthy()
     } else {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    if (status !== 'conflict') {
+      await waitFor(() => expect(request.mock.calls.filter(([url]) => url === '/api/files')).toHaveLength(2))
     }
     expect(set).toHaveBeenCalledWith('file', replacement, name)
   } finally {

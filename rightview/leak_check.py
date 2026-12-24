@@ -355,10 +355,10 @@ class LeakChecks:
         """Start the access self-test (D86) in the background; one check of any kind at a time."""
         def begin():
             with shared_lock:
-                run = store.begin_leak_run("access", admin, None, 0)
-                if run is None:
+                started = store.begin_access_test(admin)
+                if started is None:
                     raise LeakCheckConflict(ALREADY_RUNNING)
-                return run, store.begin_access_test_audit(run)
+                return started
 
         run, row_id = await to_thread.run_sync(begin)
         job = self.jobs[run["id"]] = _Job()

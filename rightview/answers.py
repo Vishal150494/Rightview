@@ -232,13 +232,18 @@ def answer(username, question, embedder, model, personal, named=None, *, excerpt
                                  full_name=user["full_name"])
             reply = _complete(model, messages)
             if wrong_row(question, reply["answer"], sent):
-                # Ask once more with only the named row; refuse if the answer is still another row's.
-                reply = _complete(model, _messages(username, user["employee_folder"],
-                                                   narrowed_to_named_row(question, sent), question,
-                                                   full_name=user["full_name"]))
-                if wrong_row(question, reply["answer"], sent):
-                    reply = {"answer": REFUSAL, "sources": []}
-            other = _version_check(question, reply, sent)
+                with shared_lock:
+                    current = _recheck(username, question, personal, named, sent, catalog)
+                if current is None:
+                    reply = None
+                else:
+                    # Ask once more with only the named row; refuse if the answer is still another row's.
+                    reply = _complete(model, _messages(username, user["employee_folder"],
+                                                       narrowed_to_named_row(question, sent), question,
+                                                       full_name=user["full_name"]))
+                    if wrong_row(question, reply["answer"], sent):
+                        reply = {"answer": REFUSAL, "sources": []}
+            other = _version_check(question, reply, sent) if reply is not None else None
             if other:
                 with shared_lock:
                     if _recheck(username, question, personal, named, sent, catalog) is None:
@@ -249,7 +254,7 @@ def answer(username, question, embedder, model, personal, named=None, *, excerpt
                 reply = _with_version(question, reply, second, sent)
         with shared_lock:
             if sent:
-                current = _recheck(username, question, personal, named, sent, catalog)
+                current = _recheck(username, question, personal, named, sent, catalog) if reply is not None else None
                 if current is None:
                     outcome = "revoked"
                 else:

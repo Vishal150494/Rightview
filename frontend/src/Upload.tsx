@@ -20,6 +20,7 @@ type Entry = components['schemas']['FileEntry']
 type Audience = components['schemas']['UploadAudience']
 type Row = { file: File, folder: string, state: string, existing?: number }
 const detail = (error: unknown) => error instanceof ApiError ? error.detail : 'Request failed'
+const unreadableMessage = (reason: Entry['reason']) => `Saved but unreadable: ${reason}. Replace it with a readable PDF (scanned PDFs aren't supported yet)`
 const join = (base: string, extra: string) => [base, extra.replace(/^\/+|\/+$/g, '')].filter(Boolean).join('/')
 const names = (audience: Pick<Audience, 'everyone' | 'readers'>) => audience.everyone ? 'Everyone in the company' : audience.readers.join(', ') || 'Nobody'
 
@@ -140,7 +141,7 @@ export default function Upload({ folders, stale = false }: { folders: Folder[], 
       if (audience.everyone) form.set('confirm_everyone', 'true')
       try {
         const result = await upload(cache, '/api/files', form)
-        row.state = result.status === 'ready' ? 'Ready' : `Saved but unreadable: ${result.reason}. Replace it with a readable PDF (scanned PDFs aren't supported yet)`
+        row.state = result.status === 'ready' ? 'Ready' : unreadableMessage(result.reason)
       } catch (e) {
         if (e instanceof ApiError && e.code === 'exists') { row.state = `A file with this name already exists in ${row.folder}`; const current = await cache.fetchQuery({ queryKey: ['files', username], queryFn: async () => await api(cache, '/api/files') as Entry[], staleTime: 0 }).catch(() => [] as Entry[]); row.existing = current.find(f => f.folder === row.folder && f.name === row.file.name)?.file_id }
         else row.state = e instanceof ApiError && e.code === 'confirm_everyone' ? 'Needs the everyone confirmation' : detail(e)
@@ -155,7 +156,17 @@ export default function Upload({ folders, stale = false }: { folders: Folder[], 
     try {
       if (action.kind === 'delete') await api(cache, '/api/files/{file_id}', 'DELETE', { file_id: action.file.file_id })
       if (action.kind === 'move') await api(cache, '/api/files/{file_id}/move', 'POST', { file_id: action.file.file_id }, { folder: join(destination, moveSub), confirm_everyone: !!actionAudience?.everyone && confirmed })
-      if (action.kind === 'replace' && replacement) { const form = new FormData(); form.set('file', replacement, replacement.name); await upload(cache, '/api/files/{file_id}/replace', form, action.file.file_id) }
+      if (action.kind === 'replace' && replacement) {
+        const form = new FormData()
+        form.set('file', replacement, replacement.name)
+        const result = await upload(cache, '/api/files/{file_id}/replace', form, action.file.file_id)
+        if (result.status !== 'ready') {
+          setActionError(unreadableMessage(result.reason))
+          setReplacement(null)
+          await refresh()
+          return
+        }
+      }
       await refresh(); setAction(null); setReplacement(null)
     } catch (e) { setActionError(detail(e)) }
   }
