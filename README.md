@@ -35,7 +35,7 @@ AnythingLLM worked as designed: it gives access [per workspace](https://docs.any
 | Rohan, employee | What is Ananya Rao's net salary for October 2026? | "I can't find that in documents you can access." |
 | Rohan, employee | What was my net pay in October? | Rs. 58,916, from his own payslip |
 
-On December 15, Rightview was asked these questions and a thirteenth question, and had no leaks. The [test record](docs/permission_test_2026-11-29.md) has the method, results and limits of the test.
+On December 15, Rightview was asked the 12 questions from the test and one more, with the same 8 documents and the same AI model. Nothing leaked. The [test record](docs/permission_test_2026-11-29.md) has the method, results and limits.
 
 ## What it does
 
@@ -243,13 +243,21 @@ cd frontend
 npm.cmd test
 ```
 
-These tests don't need Ollama. [GitHub Actions](.github/workflows/tests.yml) runs them on Windows and Linux after pushes except when all changed files match the workflow's ignored paths, together with browser tests on Linux.
+These tests don't need Ollama. [GitHub Actions](.github/workflows/tests.yml) runs them on Windows and Linux, with browser tests on Linux, after every push that changes code or tests.
 
 ## How Codex was used
 
 Rightview was made for the Build with Codex challenge. Codex worked from [AGENTS.md](AGENTS.md), which sets the stack, the security rules and how each change is tested. Decisions are recorded in [docs/decisions.md](docs/decisions.md) so that later tasks follow them.
 
-One example: a Codex `/review` of the chat history found that a question still waiting from a removed account could use the access of a new account with the same username. Codex fixed it and added tests ([288a158](https://github.com/Vishal150494/Rightview/commit/288a158)).
+Some examples:
+
+| Stage | What Codex did | See |
+| --- | --- | --- |
+| Build | Added the private chat history, which checks access again each time an old answer is opened | [419aa72](https://github.com/Vishal150494/Rightview/commit/419aa72) |
+| Audit | Checked the whole repository without changing it, using the Ponytail plugin, then fixed seven of the problems it found and added tests | [83d2526](https://github.com/Vishal150494/Rightview/commit/83d2526) |
+| Review | Found with `/review` that a waiting question from a removed account could use the files of a new account with the same username, then fixed it and added a test | [288a158](https://github.com/Vishal150494/Rightview/commit/288a158) |
+| Document | Checked this README with two subagents: one compared it with the code, the other followed the setup as a first-time user. A skill repeats the check | [check-readme](.agents/skills/check-readme/SKILL.md) |
+| Release | Wrote the script that builds the release zip, and its tests | [build_release.py](scripts/build_release.py) |
 
 ## License
 
