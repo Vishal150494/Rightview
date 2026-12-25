@@ -8,3 +8,5 @@ frontend/dist/
 
 # Browser test output (tests/e2e)
 e2e-artifacts/
+
+/release/
