@@ -14,8 +14,9 @@ from documents they may see, decided by folder.
 4. Goal-driven. Every task has a check. Write or update the test first, run
    the test files for the code you changed (pytest tests/test_x.py), and report
    the result. Run the full suite only when a prompt asks for it: GitHub
-   Actions runs it on Linux and Windows after every push
-   (.github/workflows/tests.yml).
+   Actions runs it on Linux and Windows after pushes except those changing only
+   documentation (.github/workflows/tests.yml). After editing docs/decisions.md,
+   run `pytest tests/test_decisions_doc.py` because CI will not run for that edit alone.
    For frontend code run `npm run typecheck` and the test files you changed (`npx vitest run path`); CI runs the rest.
    After you push, do not wait for, poll or check GitHub Actions; end your reply.
    Claude checks the CI result. Keep the final report short.
@@ -85,3 +86,9 @@ Use only these. If a task seems to need anything else, stop and ask first.
 - Assumptions you made
 - Test result (command and pass/fail count)
 - Open questions for me
+
+## Code Review Rules
+- Report first: a way for a person to see text, names or answers they may not read, and secrets in code, logs or files.
+- Check access again after anything that takes time: waiting in the queue, retrieval, generation.
+- Report README statements that the code doesn't support, and setup steps that would fail on Windows.
+- Don't report choices that docs/decisions.md explains.

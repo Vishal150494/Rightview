@@ -1,10 +1,15 @@
 name: Tests
 
-# Runs the full pytest suite on every push to any branch, and on demand from the
+# Runs the full pytest suite on pushes that change more than documentation, and on demand from the
 # Actions tab (the "Run workflow" button appears once this file is on main).
 # Live Ollama tests skip here; run them locally with: pytest --ollama
 on:
   push:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
   workflow_dispatch:
 
 permissions:
