@@ -8,7 +8,6 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
-      - ".agents/**"
       - "LICENSE"
       - ".gitignore"
   workflow_dispatch:

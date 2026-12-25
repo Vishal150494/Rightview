@@ -84,6 +84,8 @@ py -3.13 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt -c constraints.txt
 ```
 
+If `py` can't find Python 3.13, run `python --version`. If that shows 3.13, use `python -m venv .venv` for the first command.
+
 **4. Build the website.**
 
 ```powershell
