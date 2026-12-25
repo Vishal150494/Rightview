@@ -9,6 +9,18 @@ from playwright.sync_api import expect
 from tests.e2e.helpers import no_sideways_scroll
 
 
+def test_access_scroll_does_not_extend_past_app(login):
+    admin = login("admin", 1280, 800)
+    folders = admin.get_by_role("table", name="Folders")
+    folders.get_by_role("button", name="Folder HR").click()
+    folders.get_by_role("button", name="Folder Payslips").click()
+    box = folders.locator("xpath=..")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight")
+    admin.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+    assert admin.locator("aside").evaluate("e => e.getBoundingClientRect().top") == 0
+    assert admin.evaluate("document.documentElement.scrollHeight <= document.getElementById('root').offsetHeight")
+
+
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_audit_log_downloads_as_csv(login, theme):
     admin = login("admin")
