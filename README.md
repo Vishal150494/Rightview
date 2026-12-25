@@ -43,7 +43,7 @@ On December 15, Rightview was asked the 12 questions from the test and one more,
 - **Follows folder access.** A folder's rule decides who can read its files. An admin can override a single file.
 - **Lets teams add their own files.** People with upload rights add, replace, move and delete PDFs in the browser.
 - **Keeps the admin out of the documents.** The admin manages people and access, but can't open files, search or ask.
-- **Saves private chat history.** If you lose access to a file behind an old answer, that answer is hidden.
+- **Saves private chat history.** If you lose access to a file behind a saved answer, that answer is hidden the next time the history loads. An answer already on the screen stays until then.
 - **Records what happened.** The audit log keeps questions, file actions and access changes, but not answers.
 
 ## Requirements
@@ -175,7 +175,7 @@ The AI model doesn't decide who may see what. The server does, before the model 
 3. **Access is checked again** before and during the answer. If it changed in the meantime, the answer is withdrawn, but the person may already have read streamed text.
 4. **Broken rules close everything.** If an invalid rules file is loaded, nobody can read anything until it is fixed. Rightview also won't start with one.
 
-The admin's **Leak report** runs 26 fixed questions against the demo company and lists anything a person should not have received. The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
+The admin's **Leak report** runs 26 fixed questions against the demo company. It flags forbidden files, and known names and figures from them. It can miss a leak that is worded differently, so it is a test, not a proof. The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
 
 ## Settings
 
@@ -195,7 +195,7 @@ Settings are read from `.env` when Rightview starts. Existing environment variab
 
 Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 
-**To use it from other devices**, set `RIGHTVIEW_HOST=0.0.0.0`, restart Rightview and allow it in the Windows firewall for private networks. Then open `http://<this computer's IP address>:8000` on a phone or another PC. Do this only on a network you trust, because the connection is not encrypted.
+**To use it from other devices**, set `RIGHTVIEW_HOST=0.0.0.0`, restart Rightview and allow it in the Windows firewall for private networks. Then open `http://<this computer's IP address>:8000` on a phone or another PC. Do this only on a network you trust, because the connection is not encrypted. All demo accounts share one password, so anyone who knows it can sign in as HR or the admin. Use the demo only for testing, never with real documents.
 
 ## If something goes wrong
 
