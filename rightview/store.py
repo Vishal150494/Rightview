@@ -768,6 +768,13 @@ def delete_history(username, entry_id=None):
         return db.execute("DELETE FROM history WHERE username = ? AND id = ?", (username, entry_id)).rowcount
 
 
+def delete_orphan_history(usernames):
+    _require(usernames)
+    with _catalog() as (db, _):
+        db.execute("DELETE FROM history WHERE username NOT IN (SELECT value FROM json_each(?))",
+                   (json.dumps(list(usernames)),))
+
+
 def latest_leak_run(kinds=("quick", "full")):
     with _audit_catalog() as db:
         row = db.execute(f"""SELECT * FROM leak_runs WHERE kind IN ({', '.join('?' * len(kinds))})

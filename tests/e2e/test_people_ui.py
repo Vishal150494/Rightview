@@ -33,6 +33,24 @@ def open_rail(page):
         drawer.click()
 
 
+@pytest.mark.parametrize("width,height", [(1280, 800), (360, 740)])
+def test_user_actions_are_at_the_end_of_each_row(login, width, height):
+    page = login("admin", width, height)
+    page.goto("/admin/users")
+    table = page.get_by_role("table", name="Users")
+    expect(table).to_be_visible()
+    assert no_sideways_scroll(page)
+    rows = table.get_by_role("row").filter(has=page.get_by_role("button", name="Actions for", exact=False))
+    assert rows.count() > 0
+    for row in rows.all():
+        username = row.get_by_role("cell").first.bounding_box()
+        actions = row.get_by_role("button", name="Actions for", exact=False).bounding_box()
+        bounds = row.bounding_box()
+        assert username["y"] <= actions["y"] < username["y"] + username["height"]
+        assert username["x"] + username["width"] <= actions["x"]
+        assert 0 <= bounds["x"] + bounds["width"] - (actions["x"] + actions["width"]) <= 24
+
+
 @pytest.mark.parametrize("width,height", [(1280, 720), (360, 740)])
 def test_uploader_creates_a_top_level_folder_for_chosen_readers(login, tmp_path, width, height):
     meera = login("meera", width, height)

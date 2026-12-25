@@ -189,7 +189,7 @@ export default function Users() {
         <div role="cell" className="col-start-1"><span className="font-medium sm:hidden">Username: </span><span aria-hidden="true" className="mr-2 inline-grid size-9 place-items-center rounded-full bg-secondary font-semibold text-secondary-foreground">{user.username.slice(0, 2).toUpperCase()}</span>{user.username}{user.full_name && <span className="block text-subtle-foreground">{user.full_name}</span>}</div>
         <div role="cell" className="col-start-1 sm:col-start-auto"><span className="font-medium sm:hidden">Roles: </span>{user.roles.map(role => <span key={role} className="mr-1 inline-flex h-6 items-center rounded-full bg-secondary px-2 text-xs font-medium text-secondary-foreground">{role}</span>)}</div>
         <div role="cell" className="col-start-1 sm:col-start-auto"><span className="font-medium sm:hidden">Employee folder: </span><span className="font-mono">{user.employee_folder ?? '—'}</span></div>
-        <div role="cell" className="col-start-2 row-start-1 sm:col-start-auto"><UserActions user={user} self={user.username === me} open={next => { setNotice(''); setAction(next) }} /></div>
+        <div role="cell" className="col-start-2 row-start-1 sm:col-start-4"><UserActions user={user} self={user.username === me} open={next => { setNotice(''); setAction(next) }} /></div>
       </div>)}
     </div>}
     <Dialog.Root open={action !== null} onOpenChange={open => { if (!open) setAction(null) }}>

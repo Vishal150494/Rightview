@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
+from itertools import count
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
+_history_order = count(1)
 
 
 class SecurityHeadersMiddleware:
@@ -48,6 +50,10 @@ class SecurityHeadersMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+
+        if scope["method"] == "POST" and scope["path"] == "/api/ask/stream":
+            # Record arrival before authentication or the shared lock can delay acceptance.
+            scope["rightview.ask_order"] = next(_history_order)
 
         async def add_headers(message: Message):
             if message["type"] == "http.response.start":
@@ -975,6 +981,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 app.state.excerpts = settings.excerpts
                 app.state.model_name = getattr(model, "model", settings.model)
                 store.ensure_catalog()
+                store.delete_orphan_history(users)
                 access.set_catalog_rules(store.top_folder_rules())
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
@@ -1002,6 +1009,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     app.state.startup = startup
     app.state.answer_queue = AnswerQueue()
     checks = app.state.leak_checks = leak_check.LeakChecks(app.state.answer_queue, embedder, model)
+    history_cleared = {}
 
     def join_answer_queue():
         queue = app.state.answer_queue
@@ -1106,7 +1114,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             # Serialize acceptance with account removal and username reuse.
             user = current_user(request)
             can_ask(user)
-            return store.begin_question(user.username, question, personal, save_history=True)
+            save_history = request.scope["rightview.ask_order"] > history_cleared.get(user.username, 0)
+            return store.begin_question(user.username, question, personal, save_history=save_history)
 
     @app.post("/api/ask/stream", response_class=StreamingResponse,
               responses={200: {"content": {"text/event-stream": {}}, "headers": {
@@ -1154,7 +1163,9 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 deleted = store.delete_history(user.username, entry_id)
             except store.StoreError:
                 raise HTTPException(503, "History is unavailable") from None
-            if entry_id is not None and not deleted:
+            if entry_id is None:
+                history_cleared[user.username] = next(_history_order)
+            elif not deleted:
                 raise HTTPException(404, "Question not found")
         return {"status": "ok"}
 

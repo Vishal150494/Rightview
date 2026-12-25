@@ -7,7 +7,7 @@ import pytest
 from anyio import to_thread
 from fastapi.testclient import TestClient
 
-from rightview import accounts, pipeline, search, store
+from rightview import access, accounts, pipeline, search, server, store
 from rightview.models import ModelError
 from rightview.server import create_app
 from test_access import SETTINGS
@@ -98,6 +98,32 @@ def test_history_survives_restart(loaded, model, rules):
         assert rows()[-1]["outcome"] == "stopped"
 
 
+@pytest.mark.parametrize("account_store", ["readable", "empty", "unreadable"])
+def test_startup_cleans_orphan_history_only_with_a_valid_account_list(loaded, model, rules, monkeypatch, account_store):
+    accounts.create_user(NEW, password(), ["Employee"], None)
+    orphan = store.begin_question(NEW, QUESTION, False, save_history=True)
+    kept = store.begin_question("rohan", QUESTION, False, save_history=True)
+    accounts.remove_user(NEW, "admin")
+    assert [row["id"] for row in store.read_history(NEW, None)[0]] == [orphan]
+
+    app = create_app(loaded, rules, model)
+    if account_store == "readable":
+        with TestClient(app):
+            assert store.read_history(NEW, None)[0] == []
+    else:
+        def unavailable():
+            if account_store == "unreadable":
+                raise accounts.AccountsError("Accounts database could not be opened")
+            return {}
+
+        monkeypatch.setattr(accounts, "all_users", unavailable)
+        with pytest.raises((access.SettingsError, accounts.AccountsError)):
+            with TestClient(app):
+                pytest.fail("Startup must refuse to run without a readable, nonempty account list")
+        assert [row["id"] for row in store.read_history(NEW, None)[0]] == [orphan]
+    assert [row["id"] for row in store.read_history("rohan", None)[0]] == [kept]
+
+
 def test_rechecks_uncited_files_and_uses_current_source_names(client, loaded, rules, monkeypatch):
     hits, catalog = search.retrieve("rohan", QUESTION, loaded.embed_query(QUESTION), 100, True, None)
     cited = next(hit for hit in hits if hit["folder"] == "Policies")
@@ -176,6 +202,38 @@ def test_delete_clear_and_audit_are_independent(client, model):
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     assert page(client) == {"entries": [], "has_more": False}
     assert [row["id"] for row in rows()] == [third]
+
+
+@pytest.mark.parametrize("clearer", ["rohan", "meera"])
+def test_clear_history_only_skips_earlier_requests_from_the_same_user(client, monkeypatch, clearer):
+    sign_in(client, "rohan")
+    clearing = TestClient(client.app)
+    sign_in(clearing, clearer)
+    arrived, release = Event(), Event()
+    current_user = server.current_user
+
+    def pause(request):
+        if request.url.path == "/api/ask/stream" and not arrived.is_set():
+            arrived.set()
+            assert release.wait(30)
+        return current_user(request)
+
+    monkeypatch.setattr(server, "current_user", pause)
+    with ThreadPoolExecutor() as pool:
+        stream = pool.submit(post, client)
+        try:
+            assert arrived.wait(30)
+            assert rows() == []
+            assert clearing.delete(HISTORY).status_code == 200
+        finally:
+            release.set()
+        assert events(stream.result(timeout=30))[-1][0] == "final"
+
+    row, = rows()
+    assert (row["username"], row["question"], row["outcome"]) == ("rohan", QUESTION, "answered")
+    assert [entry["id"] for entry in page(client)["entries"]] == ([] if clearer == "rohan" else [row["id"]])
+    later, _ = ask(client, "Leave policy?")
+    assert page(client)["entries"][0]["id"] == later
 
 
 @pytest.mark.parametrize("clear_all", [False, True])

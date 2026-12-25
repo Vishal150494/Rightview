@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 
 afterEach(() => {
@@ -11,7 +11,7 @@ const source = { folder: 'Policies', name: 'Leave.pdf', page: 2, file_id: 1 }
 const asks = (request: ReturnType<typeof vi.fn>) => request.mock.calls.filter(call => call[0] === '/api/ask/stream')
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 
-async function start(failure?: Response) {
+async function start(failure?: Response, loadHistory = () => Response.json({ entries: [], has_more: false })) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
   const body = new ReadableStream<Uint8Array>({ start(c) { stream = c } })
   const identity = { username: 'demo', roles: [], csrf_token: crypto.randomUUID() }
@@ -19,10 +19,11 @@ async function start(failure?: Response) {
   const request = vi.fn((url: string) => Promise.resolve(
     url === '/api/me' ? Response.json(identity)
       : url === '/api/health' ? Response.json({ status: 'ok' })
-        : url === '/api/upload/folders' ? Response.json([])
+        : url === '/api/upload/folders' ? Response.json([{ folder: 'Policies', readers: [], everyone: false }])
           : url === '/api/me/access-map' ? Response.json({ admin: false, lit: [] })
-          : url === '/api/history' ? Response.json({ entries: [], has_more: false })
-            : failure ?? new Response(body)))
+          : url === '/api/history' ? loadHistory()
+            : url === '/api/files' ? Response.json([])
+              : failure ?? new Response(body, { headers: { 'X-History-Id': '2' } })))
   vi.stubGlobal('fetch', request)
   history.replaceState(null, '', '/')
   const view = render(<App />)
@@ -88,6 +89,36 @@ test('a stream survives Uploads and returning to Chat, then sign-out aborts it a
   await screen.findByRole('heading', { name: 'Ask your documents' }, { timeout: 5000 })
   expect(screen.queryByText(/Private (saved|live)/)).toBeNull()
 }, 15000)
+
+test('an answer that finished on Uploads stays hidden until history returns it', async () => {
+  const answer = 'Finished on Uploads'
+  let entries: unknown[] = []
+  let unavailable = false
+  const { emit } = await start(undefined, () => unavailable
+    ? Response.json({}, { status: 503 }) : Response.json({ entries, has_more: false }))
+  fireEvent.click(button('Send'))
+  emit('delta', { text: 'Draft' })
+  await screen.findByText('Draft')
+  fireEvent.click(screen.getByRole('link', { name: 'Uploads' }))
+  await waitFor(() => expect(location.pathname).toBe('/upload'))
+  await act(async () => emit('final', { answer, refused: false, sources: [source] }))
+
+  unavailable = true
+  fireEvent.click(screen.getByRole('link', { name: 'Chat' }))
+  expect(screen.queryByText(answer)).toBeNull()
+  await screen.findByText('Could not load chat history.')
+  expect(screen.queryByText(answer)).toBeNull()
+
+  unavailable = false
+  entries = [{ id: 2, question: 'Leave?', answer, status: 'answered', refused: false, sources: [source] }]
+  fireEvent.click(button('Retry'))
+  await screen.findByText(answer)
+})
+
+test('the chat describes how saved history is shown', async () => {
+  await start()
+  expect(screen.getByText('Each question is answered on its own. Your questions and answers are saved until you delete them. They are shown only to your account. The restricted audit log also keeps questions.')).toBeTruthy()
+})
 
 test('history retries, pages older questions, and keeps entries when deletion fails', async () => {
   const confirm = vi.fn(() => true)
@@ -258,12 +289,27 @@ test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async
   else fireEvent.click(button(action))
   expect(asks(request)[0][1].signal.aborted).toBe(true)
   if (action === 'Stop') {
-    expect(screen.getByText('Stopped before an answer.')).toBeDefined()
-    expect(screen.queryByText('Draft')).toBeNull()
+    expect(screen.getByText('Stopped (not a final answer)')).toBeDefined()
+    expect(screen.getByText('Draft')).toBeDefined()
   } else {
     expect(screen.queryByText('Leave?')).toBeNull()
     expect(screen.queryByText('Draft')).toBeNull()
   }
+})
+
+test('returning to Chat shows only the saved stopped question', async () => {
+  let entries: unknown[] = []
+  const { emit } = await start(undefined, () => Response.json({ entries, has_more: false }))
+  fireEvent.click(button('Send'))
+  emit('delta', { text: 'Draft' })
+  await screen.findByText('Draft')
+  fireEvent.click(button('Stop'))
+  expect(screen.getByText('Draft')).toBeTruthy()
+  fireEvent.click(screen.getByRole('link', { name: 'Uploads' }))
+  entries = [{ id: 2, question: 'Leave?', answer: null, status: 'stopped', refused: false, sources: [] }]
+  fireEvent.click(screen.getByRole('link', { name: 'Chat' }))
+  await screen.findByText('Stopped before an answer.')
+  expect(screen.queryByText('Draft')).toBeNull()
 })
 
 
@@ -285,16 +331,15 @@ test('count warns at 450 characters', async () => {
 
 
 test('following the conversation keeps new answers in view', async () => {
-  const scroll = vi.fn()
-  const original = HTMLElement.prototype.scrollIntoView
-  HTMLElement.prototype.scrollIntoView = scroll
+  const root = { scrollTop: 0, scrollHeight: 1000 }
+  Object.defineProperty(document, 'scrollingElement', { configurable: true, value: root })
   try {
     const { emit } = await start()
     fireEvent.click(button('Send'))
     emit('delta', { text: 'Following' })
     await screen.findByText('Following')
-    expect(scroll).toHaveBeenCalled()
+    expect(root.scrollTop).toBe(root.scrollHeight)
   } finally {
-    HTMLElement.prototype.scrollIntoView = original
+    Reflect.deleteProperty(document, 'scrollingElement')
   }
 })
