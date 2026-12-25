@@ -19,7 +19,7 @@ Rightview started with a test of this. On November 29, 2026, 8 made-up company d
 | Everyone shares one workspace | **9 of 12 questions leaked something**, such as a colleague's salary, a performance review or a supplier's price |
 | Separate workspaces | No leaks, but the employee could no longer ask about his own pay without a workspace of his own |
 
-AnythingLLM worked as designed: it gives access [per workspace](https://docs.anythingllm.com/chatting-with-documents/introduction), not per document. So a small company has to choose between leaks and a separate workspace for every employee.
+AnythingLLM worked as designed: it gives access [per workspace](https://docs.anythingllm.com/chatting-with-documents/introduction), not per document. In this test, separating workspaces stopped the leaks but Rohan needed his own workspace to ask about his pay.
 
 **Rightview removes that choice.** All documents stay in one place, and access is checked for each person and each file before the AI sees any text:
 
@@ -29,7 +29,7 @@ AnythingLLM worked as designed: it gives access [per workspace](https://docs.any
 | Rohan, employee | What is Ananya Rao's net salary for October 2026? | "I can't find that in documents you can access." |
 | Rohan, employee | What was my net pay in October? | Rs. 58,916, from his own payslip |
 
-Rightview was asked the same questions on December 15, with the same documents and AI model, and had no leaks. The [test record](docs/permission_test_2026-11-29.md) has the method, every result and the limits of the test.
+On December 15, Rightview was asked these questions and a thirteenth question, and had no leaks. The [test record](docs/permission_test_2026-11-29.md) has the method, results and limits of the test.
 
 ## What it does
 
@@ -43,6 +43,7 @@ Rightview was asked the same questions on December 15, with the same documents a
 ## Requirements
 
 - Windows 10 or 11, or Linux. The automated tests run on both.
+- [Git](https://git-scm.com/downloads), to get the code.
 - [Python 3.13](https://www.python.org/downloads/)
 - [Node.js 24](https://nodejs.org/), only to build the website from source. The release zip has it built already.
 - [Ollama](https://ollama.com/download)
@@ -97,7 +98,7 @@ notepad .env
 Fill in these two lines, save the file, and leave the others empty:
 
 - `RIGHTVIEW_SESSION_SECRET=` the secret you just printed
-- `RIGHTVIEW_DEMO_PASSWORD=` a password you choose for all demo accounts, with at least 8 letters and numbers
+- `RIGHTVIEW_DEMO_PASSWORD=` a password you choose for all demo accounts, from 8 to 72 UTF-8 bytes
 
 Git ignores `.env`. Never commit or share it.
 
@@ -163,16 +164,16 @@ One of the 17 files is in a folder without a rule, so nobody can read it. That i
 
 The AI model doesn't decide who may see what. The server does, before the model gets any text.
 
-1. **Rules come from folders.** The most specific folder rule wins. A folder without a rule is closed to everyone.
+1. **Rules come from folders.** The most specific folder rule wins. A file with no applicable folder rule or override is closed to everyone.
 2. **Search looks only in files you may read.** Text from other files never reaches the model.
-3. **Access is checked again** before and during the answer. If it changed in the meantime, the answer is withdrawn.
+3. **Access is checked again** before and during the answer. If it changed in the meantime, the answer is withdrawn, but the person may already have read streamed text.
 4. **Broken rules close everything.** If an invalid rules file is loaded, nobody can read anything until it is fixed. Rightview also won't start with one.
 
 The admin's **Leak report** runs 26 fixed questions against the demo company and lists anything a person should not have received. The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
 
 ## Settings
 
-Settings are read from `.env` when Rightview starts. An empty value means the default.
+Settings are read from `.env` when Rightview starts. Existing environment variables take precedence. An empty value means the default.
 
 | Name | Default | Meaning |
 | --- | --- | --- |
@@ -215,10 +216,10 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 **Answers**
 
 - Answers come from an AI model and can be wrong. Check the source.
-- For the total of the Kalyani Bearings purchase order in the demo, the model gives the subtotal (Rs. 1,09,600) instead of the total with GST (Rs. 1,29,328).
+- For the total of the Kalyani Bearings purchase order in the demo, check that the answer gives the total with GST (Rs. 1,29,328), not the subtotal (Rs. 1,09,600).
 - Each question is answered on its own. Follow-up questions don't see earlier ones.
-- Answers are written one at a time, so several people asking at once have to wait.
-- Scanned and password-protected PDFs can't be read.
+- Answers are written one at a time, so several people asking at once have to wait. The queue can reject a question when full or after a long wait.
+- Scanned PDFs and PDFs requiring a non-empty password can't be read.
 
 **Files and setup**
 
@@ -236,7 +237,7 @@ cd frontend
 npm.cmd test
 ```
 
-These tests don't need Ollama. The Python tests can take 10 minutes or more on a laptop. [GitHub Actions](https://claude.ai/chat/.github/workflows/tests.yml) runs them on Windows and Linux after every push that changes more than documentation, together with browser tests on Linux.
+These tests don't need Ollama. [GitHub Actions](.github/workflows/tests.yml) runs them on Windows and Linux after pushes except when all changed files match the workflow's ignored paths, together with browser tests on Linux.
 
 ## How Codex was used
 
