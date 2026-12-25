@@ -1,4 +1,10 @@
-# Rightview
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/src/assets/brand/rightview-mark-on-dark.svg">
+    <img src="frontend/src/assets/brand/rightview-mark.svg" alt="" width="36" height="36" align="top">
+  </picture>
+  Rightview
+</h1>
 
 [![Tests](https://github.com/Vishal150494/Rightview/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Vishal150494/Rightview/actions/workflows/tests.yml)
 
@@ -19,7 +25,7 @@ Rightview started with a test of this. On November 29, 2026, 8 made-up company d
 | Everyone shares one workspace | **9 of 12 questions leaked something**, such as a colleague's salary, a performance review or a supplier's price |
 | Separate workspaces | No leaks, but the employee could no longer ask about his own pay without a workspace of his own |
 
-AnythingLLM worked as designed: it gives access [per workspace](https://docs.anythingllm.com/chatting-with-documents/introduction), not per document. In this test, separating workspaces stopped the leaks but Rohan needed his own workspace to ask about his pay.
+AnythingLLM worked as designed: it gives access [per workspace](https://docs.anythingllm.com/chatting-with-documents/introduction), not per document. In this test, that left a choice: one shared workspace that leaks, or a separate workspace for each employee who asks about their own files.
 
 **Rightview removes that choice.** All documents stay in one place, and access is checked for each person and each file before the AI sees any text:
 
@@ -98,7 +104,7 @@ notepad .env
 Fill in these two lines, save the file, and leave the others empty:
 
 - `RIGHTVIEW_SESSION_SECRET=` the secret you just printed
-- `RIGHTVIEW_DEMO_PASSWORD=` a password you choose for all demo accounts, from 8 to 72 UTF-8 bytes
+- `RIGHTVIEW_DEMO_PASSWORD=` a password you choose for all demo accounts, 8 to 72 characters long. Use only English letters and numbers
 
 Git ignores `.env`. Never commit or share it.
 
@@ -216,7 +222,7 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 **Answers**
 
 - Answers come from an AI model and can be wrong. Check the source.
-- For the total of the Kalyani Bearings purchase order in the demo, check that the answer gives the total with GST (Rs. 1,29,328), not the subtotal (Rs. 1,09,600).
+- In our tests, the model gave the wrong total for the Kalyani Bearings purchase order in the demo: the subtotal (Rs. 1,09,600) instead of the total with GST (Rs. 1,29,328).
 - Each question is answered on its own. Follow-up questions don't see earlier ones.
 - Answers are written one at a time, so several people asking at once have to wait. The queue can reject a question when full or after a long wait.
 - Scanned PDFs and PDFs requiring a non-empty password can't be read.
