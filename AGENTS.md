@@ -14,8 +14,9 @@ from documents they may see, decided by folder.
 4. Goal-driven. Every task has a check. Write or update the test first, run
    the test files for the code you changed (pytest tests/test_x.py), and report
    the result. Run the full suite only when a prompt asks for it: GitHub
-   Actions runs it on Linux and Windows after every push
-   (.github/workflows/tests.yml).
+   Actions runs it on Linux and Windows after pushes except those changing only
+   documentation (.github/workflows/tests.yml). After editing docs/decisions.md,
+   run `pytest tests/test_decisions_doc.py` because CI will not run for that edit alone.
    For frontend code run `npm run typecheck` and the test files you changed (`npx vitest run path`); CI runs the rest.
    After you push, do not wait for, poll or check GitHub Actions; end your reply.
    Claude checks the CI result. Keep the final report short.
