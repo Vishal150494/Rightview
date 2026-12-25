@@ -114,8 +114,8 @@ def main(argv=None):
                 sent = []
                 prepare = answers._prepare
 
-                def capture(*args):
-                    prepared = prepare(*args)
+                def capture(*args, **kwargs):
+                    prepared = prepare(*args, **kwargs)
                     sent.extend(prepared[0])
                     return prepared
 

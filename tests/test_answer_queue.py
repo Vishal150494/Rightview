@@ -110,8 +110,8 @@ def test_shutdown_refuses_waiting_json_and_late_questions(client, model, monkeyp
         accepted = asyncio.Event()
         loop = asyncio.get_running_loop()
 
-        def record(username, question, personal, *args):
-            row_id = begin(username, question, personal, *args)
+        def record(username, question, personal, *args, **kwargs):
+            row_id = begin(username, question, personal, *args, **kwargs)
             if question == waiting_question:
                 loop.call_soon_threadsafe(accepted.set)
             return row_id
@@ -174,7 +174,7 @@ def test_next_stream_waits_until_the_first_turn_ends(client, model, monkeypatch,
         if ending == "revoked":
             recheck = answers._recheck
             monkeypatch.setattr(answers, "_recheck",
-                                lambda *args: None if args[1] == QUESTION else recheck(*args))
+                                lambda *args, **kwargs: None if args[1] == QUESTION else recheck(*args, **kwargs))
         error = ModelError(MODEL_FAILURE) if ending == "error" else None
         entered, release = hold_first(model, error)
         first = Request(client, QUESTION)
@@ -291,8 +291,8 @@ def test_json_and_stream_share_fifo_with_search_ungated(client, model, monkeypat
         json_accepted = asyncio.Event()
         loop = asyncio.get_running_loop()
 
-        def record(username, question, personal, *args):
-            row_id = begin(username, question, personal, *args)
+        def record(username, question, personal, *args, **kwargs):
+            row_id = begin(username, question, personal, *args, **kwargs)
             if question == questions[1]:
                 loop.call_soon_threadsafe(json_accepted.set)
             return row_id

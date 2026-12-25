@@ -212,9 +212,9 @@ def test_delta_pacing_and_checks(client, model, monkeypatch):
         nonlocal clock
         clock = min(clock + 0.125, 2.5)
 
-    def recheck(*args):
+    def recheck(*args, **kwargs):
         checked.append(clock)
-        return original(*args)
+        return original(*args, **kwargs)
 
     model.before_fragment = tick
     monkeypatch.setattr(server.answer_stream, "monotonic", lambda: clock)

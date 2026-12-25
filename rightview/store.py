@@ -83,6 +83,19 @@ _AUDIT_SCHEMA_V4 = _AUDIT_SCHEMA_V3.replace("'leak_check'", "'leak_check', 'fold
 _AUDIT_SCHEMA = _AUDIT_SCHEMA_V4.replace(
     "'folder'", "'folder', 'export', 'user_add', 'user_remove', 'password_reset', 'password_change'")
 
+_HISTORY_SCHEMA = """
+    CREATE TABLE history (
+        id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL,
+        asked_at TEXT NOT NULL,
+        question TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('running', 'answered', 'refused', 'stopped', 'failed')),
+        answer TEXT,
+        sent_files TEXT NOT NULL DEFAULT '[]',
+        sources TEXT NOT NULL DEFAULT '[]'
+    )
+"""
+
 _OVERRIDES_SCHEMA = """
     CREATE TABLE IF NOT EXISTS overrides (
         file_id INTEGER PRIMARY KEY,
@@ -244,7 +257,6 @@ def _upgrade_catalog(db, files, version):
         _replace_leak_runs(db)
         _replace_folders(db)
         _replace_audit(db, _AUDIT_SCHEMA_V4, ", details")
-        db.execute("PRAGMA user_version = 5")
         return
     if not _schema_matches(db, "files", _FILES_SCHEMA_V3):
         raise StoreError("Invalid Rightview catalog")
@@ -268,7 +280,12 @@ def _upgrade_catalog(db, files, version):
             or not _schema_matches(db, "folders", _FOLDERS_SCHEMA)):
         raise StoreError("Invalid Rightview catalog")
     _replace_files(db, files, old_rows)
-    db.execute("PRAGMA user_version = 5")
+
+
+def _create_history(db):
+    db.execute(_HISTORY_SCHEMA)
+    db.execute("CREATE INDEX history_by_username ON history (username, id)")
+    db.execute("PRAGMA user_version = 6")
 
 
 def _create_catalog(db):
@@ -278,7 +295,7 @@ def _create_catalog(db):
     db.execute(_AUDIT_SCHEMA)
     db.execute(_OVERRIDES_SCHEMA)
     db.execute(_LEAK_RUNS_SCHEMA)
-    db.execute("PRAGMA user_version = 5")
+    _create_history(db)
     db.commit()
 
 
@@ -298,15 +315,19 @@ def _catalog(create=False, upgrade=False):
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if create and new:
                 _create_catalog(db)
-            elif upgrade and version in (0, 2, 3, 4):
+            elif upgrade and version in (0, 2, 3, 4, 5):
                 if version == 0 and db.execute("SELECT 1 FROM sqlite_schema").fetchone() is None:
                     if len(stored_names()) > 1:
                         raise StoreError("Invalid Rightview catalog")
                     _create_catalog(db)
                 else:
                     db.execute("BEGIN IMMEDIATE")
-                    _upgrade_catalog(db, files, version)
-            elif (version != 5 or not _schema_matches(db, "audit", _AUDIT_SCHEMA)
+                    if version < 5:
+                        _upgrade_catalog(db, files, version)
+                    _create_history(db)
+            if (db.execute("PRAGMA user_version").fetchone()[0] != 6
+                  or not _schema_matches(db, "history", _HISTORY_SCHEMA)
+                  or not _schema_matches(db, "audit", _AUDIT_SCHEMA)
                   or not _schema_matches(db, "files", _FILES_SCHEMA)
                   or not _schema_matches(db, "folders", _FOLDERS_SCHEMA)
                   or not _schema_matches(db, "overrides", _OVERRIDES_SCHEMA)
@@ -626,6 +647,7 @@ def remove_account(admin, username, delete_account=None):
                        (datetime.now(UTC).isoformat(), admin, json.dumps(details)))
         if delete_account is not None:
             delete_account()
+        db.execute("DELETE FROM history WHERE username = ?", (username,))
         return bool(changed or files)
 
 
@@ -659,13 +681,18 @@ def _audit_catalog():
         raise AuditError(AUDIT_FAILURE) from None
 
 
-def begin_question(username, question, personal, action="question"):
+def begin_question(username, question, personal, action="question", *, save_history=False):
     with _audit_catalog() as db:
+        asked_at = datetime.now(UTC).isoformat()
         cursor = db.execute(
             """INSERT INTO audit (occurred_at, username, action, question, personal)
                VALUES (?, ?, ?, ?, ?)""",
-            (datetime.now(UTC).isoformat(), username, action, question, personal),
+            (asked_at, username, action, question, personal),
         )
+        if save_history:
+            db.execute("""INSERT INTO history (id, username, asked_at, question, status)
+                          VALUES (?, ?, ?, ?, 'running')""",
+                       (cursor.lastrowid, username, asked_at, question))
         return cursor.lastrowid
 
 
@@ -690,7 +717,7 @@ def _file_snapshots(files):
 
 
 def finish_question(row_id, outcome, *, sent_files, scope_file_count, excluded_chunk_count,
-                    below_floor_count, cited_files):
+                    below_floor_count, cited_files, history_answer=None, history_files=()):
     with _audit_catalog() as db:
         result = db.execute(
             """UPDATE audit SET outcome = ?, sent_files = ?, scope_file_count = ?,
@@ -701,18 +728,51 @@ def finish_question(row_id, outcome, *, sent_files, scope_file_count, excluded_c
         )
         if result.rowcount != 1:
             raise AuditError(AUDIT_FAILURE)
+        if history_answer is not None or outcome == "failed":
+            status = "refused" if outcome == "revoked" else outcome
+            sources = [{key: source[key] for key in ("file_id", "page")} for source in cited_files] \
+                if status == "answered" else []
+            db.execute("""UPDATE history SET status = ?, answer = ?, sent_files = ?, sources = ?
+                          WHERE id = ? AND status = 'running'""",
+                       (status, history_answer, json.dumps(history_files), json.dumps(sources), row_id))
 
 
 def mark_unfinished_questions_stopped():
     with _audit_catalog() as db:
         db.execute("""UPDATE audit SET outcome = 'stopped'
                       WHERE action IN ('question', 'leak_check') AND outcome IS NULL""")
+        db.execute("UPDATE history SET status = 'stopped' WHERE status = 'running'")
 
 
 def stop_question(row_id):
     with _audit_catalog() as db:
         db.execute("""UPDATE audit SET outcome = 'stopped'
                       WHERE id = ? AND action = 'question' AND outcome IS NULL""", (row_id,))
+        db.execute("UPDATE history SET status = 'stopped' WHERE id = ? AND status = 'running'", (row_id,))
+
+
+def read_history(username, before, limit=50):
+    cursor = " AND id < ?" if before is not None else ""
+    params = (username, before) if before is not None else (username,)
+    with _catalog() as (db, _):
+        rows = db.execute(
+            f"SELECT * FROM history WHERE username = ?{cursor} ORDER BY id DESC LIMIT ?", (*params, limit + 1)
+        ).fetchall()
+        return rows[:limit], len(rows) > limit
+
+
+def delete_history(username, entry_id=None):
+    with _catalog() as (db, _):
+        if entry_id is None:
+            return db.execute("DELETE FROM history WHERE username = ?", (username,)).rowcount
+        return db.execute("DELETE FROM history WHERE username = ? AND id = ?", (username, entry_id)).rowcount
+
+
+def delete_orphan_history(usernames):
+    _require(usernames)
+    with _catalog() as (db, _):
+        db.execute("DELETE FROM history WHERE username NOT IN (SELECT value FROM json_each(?))",
+                   (json.dumps(list(usernames)),))
 
 
 def latest_leak_run(kinds=("quick", "full")):

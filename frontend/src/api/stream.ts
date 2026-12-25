@@ -3,6 +3,7 @@ import { ApiError, api } from './client'
 import type { DeltaEvent, ErrorEvent, FinalPayload, QueuedEvent, StartedEvent } from './streamEvents'
 
 type Handlers = {
+  onHistoryId?: (id: number) => void
   onQueued?: (ahead: QueuedEvent['ahead']) => void
   onStarted?: () => void
   onDelta: (text: DeltaEvent['text']) => void
@@ -67,6 +68,8 @@ export async function askStream(cache: QueryClient, question: string, signal: Ab
   try {
     const response = await api(cache, '/api/ask/stream', 'POST', { question }, signal)
     reader = response.body?.getReader()
+    const id = Number(response.headers.get('X-History-Id'))
+    if (!signal.aborted && Number.isSafeInteger(id) && id > 0) handlers.onHistoryId?.(id)
     signal.addEventListener('abort', cancel)
     const decoder = new TextDecoder()
     let pending = ''

@@ -37,6 +37,7 @@ def audit_rows(root):
 
 def legacy_files(db):
     """Put the files table back in its pre-v4 shape for startup tests."""
+    db.execute("DROP TABLE IF EXISTS history")
     db.execute("DROP TABLE IF EXISTS folders")
     db.execute("ALTER TABLE files RENAME TO files_new")
     db.execute(store._FILES_SCHEMA_V3)
@@ -48,7 +49,7 @@ def legacy_files(db):
 
 def test_fresh_audit_accepts_pending_and_all_question_outcomes(root):
     with store._catalog(create=True) as (db, _):
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         insert = """INSERT INTO audit
             (occurred_at, username, action, question, personal, sent_files,
              scope_file_count, excluded_chunk_count, below_floor_count, cited_files, outcome)
@@ -57,6 +58,51 @@ def test_fresh_audit_accepts_pending_and_all_question_outcomes(root):
             db.execute(insert, (outcome,))
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(insert, ("unknown",))
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_upgrade_v5_keeps_rows_and_counters(root, monkeypatch, crash):
+    store.add("meera", "HR", "retained.pdf", b"content")
+    row_id = store.begin_question("rohan", "Existing question", False)
+    store.stop_question(row_id)
+    store.clear_audit("admin", row_id - 1)
+    store.begin_leak_run("quick", "admin", None, 0)
+    path = root / "catalog.sqlite3"
+
+    def data(db):
+        return {table: db.execute(f"SELECT * FROM {table}").fetchall()
+                for table in ("audit", "files", "folders", "overrides", "leak_runs", "sqlite_sequence")}
+
+    connect = sqlite3.connect
+    with closing(connect(path)) as db, db:
+        db.execute("DROP TABLE IF EXISTS history")
+        db.execute("PRAGMA user_version = 5")
+        before = data(db)
+
+    if crash:
+        class Crash(BaseException):
+            pass
+
+        class InterruptedConnection(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                cursor = super().execute(sql, parameters)
+                if sql == "PRAGMA user_version = 6":
+                    raise Crash
+                return cursor
+
+        with monkeypatch.context() as patch, pytest.raises(Crash):
+            patch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, **kw, factory=InterruptedConnection))
+            store.ensure_catalog()
+        with closing(connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'history'").fetchone() is None
+            assert data(db) == before
+
+    store.ensure_catalog()
+    with closing(connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("SELECT * FROM history").fetchall() == []
+        assert data(db) == before
 
 
 def test_upgrade_pre_audit_preserves_existing_catalog(root):
@@ -133,7 +179,7 @@ def test_upgrade_v3_preserves_files_and_backfills_details(root):
     assert store.access_files()[0]["override"] == ["role:HR"]
     assert audit_rows(root) == history
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
     assert store.add("meera", "HR", "new.pdf", b"new") == 31
     assert audit_rows(root)[-1]["id"] == 41
     check_leak_runs_upgraded(root)
@@ -147,6 +193,7 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
     before = snapshot(root)
     folders = store.created_folders()
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
+        db.execute("DROP TABLE history")
         db.execute("DELETE FROM audit WHERE action = 'export'")
         db.execute("ALTER TABLE audit RENAME TO audit_new")
         db.execute(store._AUDIT_SCHEMA_V4)
@@ -171,7 +218,7 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
     assert store.access_files()[0]["override"] == ["role:HR"]
     assert audit_rows(root) == history
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert [tuple(row) for row in db.execute("SELECT path, readers, everyone, adders FROM folders")] == [
             ("HR/Empty", None, None, None)]
     assert store.top_folder_rules() == []
@@ -182,13 +229,14 @@ def test_upgrade_v4_keeps_every_row_and_allows_export(root):
     check_leak_runs_upgraded(root)
 
 
-@pytest.mark.parametrize("version", [3, 4, 5])
+@pytest.mark.parametrize("version", [3, 4, 5, 6])
 def test_unexpected_files_schema_is_rejected(root, version):
     store.ensure_catalog()
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db, db:
         if version == 3:
             legacy_files(db)
-        if version < 5:
+        if version < 6:
+            db.execute("DROP TABLE IF EXISTS history")
             db.execute(f"PRAGMA user_version = {version}")
         db.execute("ALTER TABLE files ADD COLUMN unexpected TEXT")
     with pytest.raises(store.StoreError, match="Invalid Rightview catalog"):

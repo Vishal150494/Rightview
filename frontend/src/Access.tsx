@@ -312,7 +312,7 @@ export default function Access() {
     {map.data && status.data?.rules_valid && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
       <section aria-label="Folders" className="min-w-0 space-y-3">
         <h2 className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Folders</h2>
-        <div className={`${scrollBox} overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full min-w-[560px] text-left text-sm lg:min-w-0"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3 whitespace-nowrap lg:px-2.5">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
+        <div className={`${scrollBox} relative overflow-auto rounded-[14px] border bg-card shadow-card`}><table aria-label="Folders" className="w-full min-w-[560px] text-left text-sm lg:min-w-0"><thead className="sticky top-0 z-10 bg-muted text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground"><tr>{['Folder', 'Readers', 'Files', 'Overrides'].map(heading => <th key={heading} scope="col" className="px-[14px] py-3 whitespace-nowrap lg:px-2.5">{heading}</th>)}</tr></thead><tbody>{folderTree(map.data.folders).map(node =>
           <FolderBranch key={node.path} node={node} map={map.data} expanded={expanded}
             toggle={toggle} select={setSelectedId} />)}</tbody></table></div>
       </section>

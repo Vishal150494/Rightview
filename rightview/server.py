@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
+from itertools import count
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -16,7 +17,7 @@ from typing import Annotated, Literal
 from urllib.parse import unquote
 
 from anyio import get_cancelled_exc_class, to_thread
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Path as PathParameter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import StrictBool, StringConstraints
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
+_history_order = count(1)
 
 
 class SecurityHeadersMiddleware:
@@ -49,11 +51,18 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        if scope["method"] == "POST" and scope["path"] == "/api/ask/stream":
+            # Record arrival before authentication or the shared lock can delay acceptance.
+            scope["rightview.ask_order"] = next(_history_order)
+
         async def add_headers(message: Message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                if scope["path"] in ("/api/admin/audit", "/api/admin/audit/clear", "/api/admin/audit/export",
-                                     "/api/admin/leak-check", "/api/admin/leak-check/cancel"):
+                path = scope["path"].rstrip("/")
+                if path.startswith("/api/history/") or path in (
+                    "/api/history", "/api/admin/audit", "/api/admin/audit/clear", "/api/admin/audit/export",
+                    "/api/admin/leak-check", "/api/admin/leak-check/cancel",
+                ):
                     headers["Cache-Control"] = "no-store"
                 for name, value in (
                     ("X-Content-Type-Options", "nosniff"),
@@ -183,6 +192,63 @@ class Answer:
     answer: str
     refused: bool
     sources: list[Source]
+
+
+@dataclass
+class HistoryEntry:
+    id: int
+    asked_at: str
+    question: str
+    status: Literal["running", "stopped", "failed", "answered", "hidden"]
+    answer: str | None
+    refused: bool
+    sources: list[Source]
+
+
+@dataclass
+class HistoryPage:
+    username: str
+    entries: list[HistoryEntry]
+    has_more: bool
+
+
+def _history_entry(row, username, ready):
+    entry = HistoryEntry(row["id"], row["asked_at"], row["question"], row["status"], None, False, [])
+    if entry.status not in ("answered", "refused"):
+        return entry
+    entry.status = "hidden"
+    if ready is None:
+        return entry
+    if row["status"] == "refused":
+        return HistoryEntry(entry.id, entry.asked_at, entry.question, "answered", answers.REFUSAL, True, [])
+    try:
+        sent = json.loads(row["sent_files"])
+        citations = json.loads(row["sources"])
+        if not (isinstance(sent, list) and sent and isinstance(citations, list) and citations
+                and isinstance(row["answer"], str)):
+            return entry
+        files = {}
+        for item in sent:
+            file_id = item["file_id"]
+            file = ready[file_id]
+            path = f"{file['folder']}/{file['name']}"
+            override = file["override"]
+            if (override is not None and (not isinstance(override, list)
+                                          or not all(isinstance(grant, str) for grant in override))):
+                return entry
+            if file["fingerprint"] != item["fingerprint"] or not access.may_read(username, path, override):
+                return entry
+            files[file_id] = file
+        sources = []
+        for citation in citations:
+            file = files[citation["file_id"]]
+            page = citation["page"]
+            if type(page) is not int or page < 1:
+                return entry
+            sources.append(Source(file["id"], file["folder"], file["name"], page))
+    except (KeyError, TypeError, ValueError):
+        return entry
+    return HistoryEntry(entry.id, entry.asked_at, entry.question, "answered", row["answer"], False, sources)
 
 
 @dataclass
@@ -916,6 +982,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 app.state.excerpts = settings.excerpts
                 app.state.model_name = getattr(model, "model", settings.model)
                 store.ensure_catalog()
+                store.delete_orphan_history(users)
                 access.set_catalog_rules(store.top_folder_rules())
                 index.check_dimension(embedder.dimension)
                 app.state.reconcile_report = reconcile(embedder)
@@ -943,6 +1010,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
     app.state.startup = startup
     app.state.answer_queue = AnswerQueue()
     checks = app.state.leak_checks = leak_check.LeakChecks(app.state.answer_queue, embedder, model)
+    history_cleared = {}
 
     def join_answer_queue():
         queue = app.state.answer_queue
@@ -1007,14 +1075,26 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             raise HTTPException(503, store.AUDIT_FAILURE) from None
         return SearchResults(personal, [SearchHit(**hit) for hit in hits])
 
+    def begin_question(request, question, personal, *, stream=False):
+        with shared_lock:
+            # Serialize acceptance with account removal and username reuse.
+            user = current_user(request)
+            can_ask(user)
+            created = accounts.account_created(user.username)
+            if created is None:
+                raise HTTPException(401, "Login required")
+            save_history = stream and request.scope["rightview.ask_order"] > history_cleared.get(user.username, 0)
+            row_id = store.begin_question(user.username, question, personal, save_history=save_history)
+            return row_id, user.username, created
+
     @app.post("/api/ask", responses=busy_response)
-    async def ask(body: SearchQuestion, user: Identity = Depends(current_user)) -> Answer:
+    async def ask(body: SearchQuestion, request: Request, user: Identity = Depends(current_user)) -> Answer:
         can_ask(user)
         question = body.question
         personal = search.is_personal(question)
         queue, ticket = join_answer_queue()
         try:
-            row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
+            row_id, username, created = await to_thread.run_sync(begin_question, request, question, personal)
             try:
                 async for _ in queue.positions(ticket):
                     pass
@@ -1031,8 +1111,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 raise
             ticket.running_json = True
             return await to_thread.run_sync(partial(
-                answers.answer, user.username, question, embedder, model, personal,
-                excerpts=app.state.excerpts, row_id=row_id))
+                answers.answer, username, question, embedder, model, personal,
+                excerpts=app.state.excerpts, row_id=row_id, created=created))
         except EmbeddingError:
             raise HTTPException(503, "Search is unavailable") from None
         except ModelError:
@@ -1043,22 +1123,66 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             queue.leave(ticket)
 
     @app.post("/api/ask/stream", response_class=StreamingResponse,
-              responses={200: {"content": {"text/event-stream": {}}}, **busy_response})
-    async def ask_stream(body: SearchQuestion, user: Identity = Depends(current_user)):
+              responses={200: {"content": {"text/event-stream": {}}, "headers": {
+                  "X-History-Id": {"schema": {"type": "integer"}, "description": "Saved question ID"},
+              }}, **busy_response})
+    async def ask_stream(body: SearchQuestion, request: Request, user: Identity = Depends(current_user)):
         can_ask(user)
         question = body.question
         personal = search.is_personal(question)
         queue, ticket = join_answer_queue()
         row_id = None
         try:
-            row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
+            row_id, username, created = await to_thread.run_sync(partial(
+                begin_question, request, question, personal, stream=True))
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
         finally:
             if row_id is None:
                 queue.leave(ticket)
-        return answer_stream.response(queue, ticket, row_id, user.username, question, personal, embedder, model,
+        return answer_stream.response(queue, ticket, row_id, username, created, question, personal, embedder, model,
                                       excerpts=app.state.excerpts)
+
+    @app.get("/api/history")
+    def history(request: Request, before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None) -> HistoryPage:
+        with shared_lock:
+            user = current_user(request)
+            can_ask(user)
+            try:
+                rows, has_more = store.read_history(user.username, before)
+            except store.StoreError:
+                raise HTTPException(503, "History is unavailable") from None
+            ready = None
+            if app.state.rules_valid:
+                try:
+                    ready = {row["id"]: row for row in store.ready_files()} if any(
+                        row["status"] == "answered" for row in rows) else {}
+                except (store.StoreError, ValueError, TypeError):
+                    pass
+            return HistoryPage(user.username, [_history_entry(row, user.username, ready) for row in rows], has_more)
+
+    def remove_history(request, entry_id=None):
+        with shared_lock:
+            user = current_user(request)
+            can_ask(user)
+            try:
+                deleted = store.delete_history(user.username, entry_id)
+            except store.StoreError:
+                raise HTTPException(503, "History is unavailable") from None
+            if entry_id is None:
+                history_cleared[user.username] = next(_history_order)
+            elif not deleted:
+                raise HTTPException(404, "Question not found")
+        return {"status": "ok"}
+
+    @app.delete("/api/history/{entry_id}")
+    def delete_history_entry(entry_id: Annotated[int, PathParameter(ge=1, le=2**63 - 1)],
+                             request: Request) -> dict[str, str]:
+        return remove_history(request, entry_id)
+
+    @app.delete("/api/history")
+    def clear_history(request: Request) -> dict[str, str]:
+        return remove_history(request)
 
     @app.get("/api/upload/folders")
     def upload_folders(request: Request, user: Identity = Depends(require_uploader)) -> list[UploadFolder]:
