@@ -85,3 +85,9 @@ Use only these. If a task seems to need anything else, stop and ask first.
 - Assumptions you made
 - Test result (command and pass/fail count)
 - Open questions for me
+
+## Code Review Rules
+- Report first: a way for a person to see text, names or answers they may not read, and secrets in code, logs or files.
+- Check access again after anything that takes time: waiting in the queue, retrieval, generation.
+- Report README statements that the code doesn't support, and setup steps that would fail on Windows.
+- Don't report choices that docs/decisions.md explains.
