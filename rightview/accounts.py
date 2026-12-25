@@ -124,6 +124,12 @@ def get_user(username):
     return {"roles": json.loads(row[0]), "employee_folder": row[1], "full_name": row[2]}
 
 
+def account_created(username):
+    with _database() as db:
+        row = db.execute("SELECT created FROM users WHERE username=?", (username,)).fetchone()
+    return row[0] if row is not None else None
+
+
 def all_users():
     with _database() as db:
         return {

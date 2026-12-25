@@ -174,7 +174,7 @@ def test_next_stream_waits_until_the_first_turn_ends(client, model, monkeypatch,
         if ending == "revoked":
             recheck = answers._recheck
             monkeypatch.setattr(answers, "_recheck",
-                                lambda *args: None if args[1] == QUESTION else recheck(*args))
+                                lambda *args, **kwargs: None if args[1] == QUESTION else recheck(*args, **kwargs))
         error = ModelError(MODEL_FAILURE) if ending == "error" else None
         entered, release = hold_first(model, error)
         first = Request(client, QUESTION)

@@ -2,7 +2,7 @@ import logging
 import re
 
 from . import access, accounts, search, store, twins
-from .lock import shared_lock
+from .lock import locked, shared_lock
 from .models import MODEL_FAILURE, ModelError
 from .rows import applies, narrowed_to_named_row, prompt_hits, wrong_row
 
@@ -54,9 +54,16 @@ def _messages(username, folder, hits, question, *, full_name=None):
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-def _prepare(username, question, embedder, personal, named, excerpts=3):
+@locked
+def _same_account(username, created):
+    return created is None or accounts.account_created(username) == created
+
+
+def _prepare(username, question, embedder, personal, named, excerpts=3, *, created=None):
     vector = embedder.embed_query(question)
     with shared_lock:
+        if not _same_account(username, created):
+            return [], {}, None, search._retrieval_counts([], {}, RELEVANCE_FLOOR)
         user = accounts.get_user(username) if personal else None
         reserve_personal = bool(user and user["employee_folder"])
         # Look past the top excerpts for a personal slot (D69) or a second file (D85).
@@ -103,8 +110,12 @@ def _second_file(hits, sent):
     return sorted(chosen, key=lambda hit: rank[id(hit)])
 
 
-def _recheck(username, question, personal, named, sent, catalog):
+def _recheck(username, question, personal, named, sent, catalog, *, created=None):
     """Check even uncited excerpts under the caller's shared lock."""
+    if not _same_account(username, created):
+        return None
+    if not sent:
+        return {}
     current = search.allowed_files(username, question, personal, named)
     for hit in sent:
         file_id = hit["file_id"]
@@ -217,13 +228,16 @@ def _complete(model, messages):
         raise ModelError(MODEL_FAILURE) from None
 
 
-def answer(username, question, embedder, model, personal, named=None, *, excerpts=3, row_id=None, on_sent=None):
+def answer(username, question, embedder, model, personal, named=None, *, excerpts=3, row_id=None, on_sent=None,
+           created=None):
     if row_id is None:
         row_id = store.begin_question(username, question, personal)
     sent = None
     counts = dict(scope_file_count=None, excluded_chunk_count=None, below_floor_count=None)
     try:
-        sent, catalog, user, counts = _prepare(username, question, embedder, personal, named, excerpts)
+        sent, catalog, user, counts = _prepare(username, question, embedder, personal, named, excerpts, created=created)
+        if sent and not _same_account(username, created):
+            sent = []
         if on_sent is not None:
             on_sent(sent)
         result, outcome = _refusal(), "refused"
@@ -233,7 +247,7 @@ def answer(username, question, embedder, model, personal, named=None, *, excerpt
             reply = _complete(model, messages)
             if wrong_row(question, reply["answer"], sent):
                 with shared_lock:
-                    current = _recheck(username, question, personal, named, sent, catalog)
+                    current = _recheck(username, question, personal, named, sent, catalog, created=created)
                 if current is None:
                     reply = None
                 else:
@@ -246,20 +260,20 @@ def answer(username, question, embedder, model, personal, named=None, *, excerpt
             other = _version_check(question, reply, sent) if reply is not None else None
             if other:
                 with shared_lock:
-                    if _recheck(username, question, personal, named, sent, catalog) is None:
+                    if _recheck(username, question, personal, named, sent, catalog, created=created) is None:
                         other = None  # access changed: nothing more goes to the model
             if other:
                 second = _complete(model, _messages(username, user["employee_folder"], other, question,
                                                     full_name=user["full_name"]))
                 reply = _with_version(question, reply, second, sent)
         with shared_lock:
-            if sent:
-                current = _recheck(username, question, personal, named, sent, catalog) if reply is not None else None
-                if current is None:
-                    outcome = "revoked"
-                else:
-                    result = _finish(reply, sent, current)
-                    outcome = "refused" if result["refused"] else "answered"
+            current = _recheck(username, question, personal, named, sent, catalog, created=created) \
+                if not sent or reply is not None else None
+            if current is None:
+                outcome = "revoked"
+            elif sent:
+                result = _finish(reply, sent, current)
+                outcome = "refused" if result["refused"] else "answered"
             store.finish_question(row_id, outcome, sent_files=sent, cited_files=result["sources"], **counts)
             return result
     except store.AuditError:

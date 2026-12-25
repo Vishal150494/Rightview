@@ -1239,9 +1239,14 @@
           "has_more": {
             "title": "Has More",
             "type": "boolean"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
           }
         },
         "required": [
+          "username",
           "entries",
           "has_more"
         ],

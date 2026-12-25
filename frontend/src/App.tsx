@@ -89,7 +89,7 @@ function Layout({ username, roles, admin, canUpload }: { username: string, roles
         <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" /><Dialog.Popup className="fixed inset-y-0 left-0 z-50 outline-none"><Dialog.Title className="sr-only">Navigation</Dialog.Title>{rail(true)}</Dialog.Popup></Dialog.Portal>
       </Dialog.Root>}
       <main className={`mx-auto w-full min-w-0 px-4 py-4 md:px-8 md:py-7 ${location.pathname === '/' ? 'max-w-[760px]' : 'max-w-[1200px]'}`}>{passwordNotice && <p role="status" className="mb-3 rounded-lg bg-success-soft px-3 py-2 text-success">Password changed. Your other sessions were signed out.</p>}
-        {!admin && !logout.isPending && <Chat key={username} visible={location.pathname === '/'} />}
+        {!admin && !logout.isPending && <Chat key={username} username={username} visible={location.pathname === '/'} />}
         <Suspense fallback={<p role="status">Loading…</p>}><Outlet /></Suspense>
       </main>
     </div>
@@ -138,6 +138,13 @@ function SessionRoutes() {
 
 export default function App() {
   const [queryClient] = useState(() => new QueryClient())
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload()
+    }
+    window.addEventListener('pageshow', restore)
+    return () => window.removeEventListener('pageshow', restore)
+  }, [])
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter><SessionRoutes /></BrowserRouter>

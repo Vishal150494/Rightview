@@ -37,9 +37,10 @@ def test_chat_follows_the_latest_answer_above_the_composer(login, width, height)
 
     def history(route):
         if "before=" in route.request.url:
-            route.fulfill(json={"entries": [entry(1)], "has_more": False})
+            route.fulfill(json={"username": "rohan", "entries": [entry(1)], "has_more": False})
         else:
-            route.fulfill(json={"entries": [entry(number) for number in range(9, 1, -1)], "has_more": True})
+            route.fulfill(json={"username": "rohan", "entries": [entry(number) for number in range(9, 1, -1)],
+                                "has_more": True})
 
     page.route("**/api/history*", history)
     page.reload()

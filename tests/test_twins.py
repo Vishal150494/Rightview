@@ -47,7 +47,7 @@ def test_both_values_and_both_files_are_given(plans):
 
 def test_stream_final_event_gives_both(plans, monkeypatch):
     prepare = answers._prepare
-    monkeypatch.setattr(answers, "_prepare", lambda *args: prepare(*args[:-1], 50))
+    monkeypatch.setattr(answers, "_prepare", lambda *args, **kwargs: prepare(*args[:-1], 50, **kwargs))
     with TestClient(server.create_app(plans, SETTINGS, stubborn())) as client:
         sign_in(client, "meera")
         text = client.post("/api/ask/stream", json={"question": QUESTION}).text
@@ -127,7 +127,7 @@ def test_second_version_gets_the_row_check():
 
 def test_access_lost_before_the_second_call_sends_nothing_more(plans, monkeypatch):
     model = stubborn()
-    monkeypatch.setattr(answers, "_recheck", lambda *args: None)
+    monkeypatch.setattr(answers, "_recheck", lambda *args, **kwargs: None)
     result = answers.answer("meera", QUESTION, plans, model, False, excerpts=50)
     assert len(model.calls) == 1 and result["refused"]
 

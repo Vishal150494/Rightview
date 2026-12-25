@@ -207,6 +207,7 @@ class HistoryEntry:
 
 @dataclass
 class HistoryPage:
+    username: str
     entries: list[HistoryEntry]
     has_more: bool
 
@@ -1074,14 +1075,26 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             raise HTTPException(503, store.AUDIT_FAILURE) from None
         return SearchResults(personal, [SearchHit(**hit) for hit in hits])
 
+    def begin_question(request, question, personal, *, stream=False):
+        with shared_lock:
+            # Serialize acceptance with account removal and username reuse.
+            user = current_user(request)
+            can_ask(user)
+            created = accounts.account_created(user.username)
+            if created is None:
+                raise HTTPException(401, "Login required")
+            save_history = stream and request.scope["rightview.ask_order"] > history_cleared.get(user.username, 0)
+            row_id = store.begin_question(user.username, question, personal, save_history=save_history)
+            return row_id, user.username, created
+
     @app.post("/api/ask", responses=busy_response)
-    async def ask(body: SearchQuestion, user: Identity = Depends(current_user)) -> Answer:
+    async def ask(body: SearchQuestion, request: Request, user: Identity = Depends(current_user)) -> Answer:
         can_ask(user)
         question = body.question
         personal = search.is_personal(question)
         queue, ticket = join_answer_queue()
         try:
-            row_id = await to_thread.run_sync(store.begin_question, user.username, question, personal)
+            row_id, username, created = await to_thread.run_sync(begin_question, request, question, personal)
             try:
                 async for _ in queue.positions(ticket):
                     pass
@@ -1098,8 +1111,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                 raise
             ticket.running_json = True
             return await to_thread.run_sync(partial(
-                answers.answer, user.username, question, embedder, model, personal,
-                excerpts=app.state.excerpts, row_id=row_id))
+                answers.answer, username, question, embedder, model, personal,
+                excerpts=app.state.excerpts, row_id=row_id, created=created))
         except EmbeddingError:
             raise HTTPException(503, "Search is unavailable") from None
         except ModelError:
@@ -1108,14 +1121,6 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
             raise HTTPException(503, store.AUDIT_FAILURE) from None
         finally:
             queue.leave(ticket)
-
-    def begin_stream_question(request, question, personal):
-        with shared_lock:
-            # Serialize acceptance with account removal and username reuse.
-            user = current_user(request)
-            can_ask(user)
-            save_history = request.scope["rightview.ask_order"] > history_cleared.get(user.username, 0)
-            return store.begin_question(user.username, question, personal, save_history=save_history)
 
     @app.post("/api/ask/stream", response_class=StreamingResponse,
               responses={200: {"content": {"text/event-stream": {}}, "headers": {
@@ -1128,13 +1133,14 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         queue, ticket = join_answer_queue()
         row_id = None
         try:
-            row_id = await to_thread.run_sync(begin_stream_question, request, question, personal)
+            row_id, username, created = await to_thread.run_sync(partial(
+                begin_question, request, question, personal, stream=True))
         except store.AuditError:
             raise HTTPException(503, store.AUDIT_FAILURE) from None
         finally:
             if row_id is None:
                 queue.leave(ticket)
-        return answer_stream.response(queue, ticket, row_id, user.username, question, personal, embedder, model,
+        return answer_stream.response(queue, ticket, row_id, username, created, question, personal, embedder, model,
                                       excerpts=app.state.excerpts)
 
     @app.get("/api/history")
@@ -1153,7 +1159,7 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                         row["status"] == "answered" for row in rows) else {}
                 except (store.StoreError, ValueError, TypeError):
                     pass
-            return HistoryPage([_history_entry(row, user.username, ready) for row in rows], has_more)
+            return HistoryPage(user.username, [_history_entry(row, user.username, ready) for row in rows], has_more)
 
     def remove_history(request, entry_id=None):
         with shared_lock:

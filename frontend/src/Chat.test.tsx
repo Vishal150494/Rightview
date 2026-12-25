@@ -11,9 +11,11 @@ const source = { folder: 'Policies', name: 'Leave.pdf', page: 2, file_id: 1 }
 const asks = (request: ReturnType<typeof vi.fn>) => request.mock.calls.filter(call => call[0] === '/api/ask/stream')
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 
-async function start(failure?: Response, loadHistory = () => Response.json({ entries: [], has_more: false })) {
+async function start(failure?: Response, loadHistory = () => Response.json({ username: 'demo', entries: [], has_more: false })) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
-  const body = new ReadableStream<Uint8Array>({ start(c) { stream = c } })
+  let finish!: () => void
+  const finished = new Promise<void>(resolve => { finish = resolve })
+  const body = new ReadableStream<Uint8Array>({ start(c) { stream = c }, cancel() { finish() } })
   const identity = { username: 'demo', roles: [], csrf_token: crypto.randomUUID() }
   // Answer by URL: the header also asks /api/upload/folders, and its timing is not part of these tests.
   const request = vi.fn((url: string) => Promise.resolve(
@@ -33,7 +35,7 @@ async function start(failure?: Response, loadHistory = () => Response.json({ ent
   const emit = (name: string, data: unknown) => stream.enqueue(
     new TextEncoder().encode('event: ' + name + '\ndata: ' + JSON.stringify(data) + '\n\n'))
   type('Leave?')
-  return { input, type, emit, request, identity, view }
+  return { input, type, emit, request, identity, view, finished }
 }
 
 test('a stream survives Uploads and returning to Chat, then sign-out aborts it and clears the chat', async () => {
@@ -51,7 +53,7 @@ test('a stream survives Uploads and returning to Chat, then sign-out aborts it a
     if (url === '/api/health' || url === '/api/logout') return Response.json({ status: 'ok' })
     if (url === '/api/me/access-map') return Response.json({ admin: false, lit: [] })
     if (url === '/api/files') return Response.json([])
-    if (url === '/api/history') return Response.json({ has_more: false, entries: username === 'meera'
+    if (url === '/api/history') return Response.json({ username, has_more: false, entries: username === 'meera'
       ? [{ id: 1, asked_at: '2026-12-25', question: savedQuestion, status: 'answered',
           answer: 'Private saved answer', refused: false, sources: [source] },
         ...(signal ? [{ id: 2, asked_at: '2026-12-25', question, status: 'running',
@@ -94,14 +96,17 @@ test('an answer that finished on Uploads stays hidden until history returns it',
   const answer = 'Finished on Uploads'
   let entries: unknown[] = []
   let unavailable = false
-  const { emit } = await start(undefined, () => unavailable
-    ? Response.json({}, { status: 503 }) : Response.json({ entries, has_more: false }))
+  const { emit, finished } = await start(undefined, () => unavailable
+    ? Response.json({}, { status: 503 }) : Response.json({ username: 'demo', entries, has_more: false }))
   fireEvent.click(button('Send'))
   emit('delta', { text: 'Draft' })
   await screen.findByText('Draft')
   fireEvent.click(screen.getByRole('link', { name: 'Uploads' }))
-  await waitFor(() => expect(location.pathname).toBe('/upload'))
-  await act(async () => emit('final', { answer, refused: false, sources: [source] }))
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Ask your documents' })).toBeNull())
+  await act(async () => {
+    emit('final', { answer, refused: false, sources: [source] })
+    await finished
+  })
 
   unavailable = true
   fireEvent.click(screen.getByRole('link', { name: 'Chat' }))
@@ -113,6 +118,36 @@ test('an answer that finished on Uploads stays hidden until history returns it',
   entries = [{ id: 2, question: 'Leave?', answer, status: 'answered', refused: false, sources: [source] }]
   fireEvent.click(button('Retry'))
   await screen.findByText(answer)
+})
+
+test('an earlier history response for another account clears the chat and refreshes the identity', async () => {
+  let username = 'meera'
+  let refresh!: (response: Response) => void
+  const refreshed = new Promise<Response>(resolve => { refresh = resolve })
+  const request = vi.fn(async (url: string) => {
+    if (url === '/api/me') return username === 'meera'
+      ? Response.json({ username, roles: [], csrf_token: crypto.randomUUID() }) : refreshed
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([])
+    if (url === '/api/me/access-map') return Response.json({ admin: false, lit: [] })
+    if (url.startsWith('/api/history')) return Response.json({ username, has_more: username === 'meera', entries: [{
+      id: username === 'meera' ? 2 : 1, question: `${username}'s question`, answer: null, status: 'stopped',
+      refused: false, sources: [],
+    }] })
+    throw new Error(`Unexpected request ${url}`)
+  })
+  vi.stubGlobal('fetch', request)
+  history.replaceState(null, '', '/')
+  render(<App />)
+  await screen.findByText("meera's question")
+  expect(screen.getByText('meera')).toBeTruthy()
+  username = 'rohan'
+  await act(async () => fireEvent.click(button('Show earlier questions')))
+  expect(screen.queryByText("rohan's question")).toBeNull()
+  await waitFor(() => expect(screen.queryByText("meera's question")).toBeNull())
+  refresh(Response.json({ username, roles: [], csrf_token: crypto.randomUUID() }))
+  await screen.findByText('rohan')
+  await screen.findByText("rohan's question")
 })
 
 test('the chat describes how saved history is shown', async () => {
@@ -130,20 +165,21 @@ test('history retries, pages older questions, and keeps entries when deletion fa
   let unavailable = true
   let deleted = false
   let cleared = false
-  let allowDelete = false
+  let deleteStatus = 503
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === '/api/me') return Response.json(identity)
     if (url === '/api/health') return Response.json({ status: 'ok' })
     if (url === '/api/upload/folders') return Response.json([])
     if (url === '/api/me/access-map') return Response.json({ admin: false, lit: [] })
     if (url === '/api/history?before=2') {
-      return Response.json({ entries: [entry(1, 'Older question', 'stopped')], has_more: false })
+      return Response.json({ username: identity.username, entries: [entry(1, 'Older question', 'stopped')], has_more: false })
     }
     if (options.method === 'DELETE') {
       expect(new Headers(options.headers).get('X-CSRF-Token') === identity.csrf_token).toBe(true)
       if (url === '/api/history/2') {
-        if (!allowDelete) return Response.json({ detail: 'History is unavailable' }, { status: 503 })
+        if (deleteStatus === 503) return Response.json({ detail: 'History is unavailable' }, { status: 503 })
         deleted = true
+        return Response.json({ detail: 'Question not found' }, { status: 404 })
       } else {
         expect(url).toBe('/api/history')
         cleared = true
@@ -152,7 +188,7 @@ test('history retries, pages older questions, and keeps entries when deletion fa
     }
     if (url === '/api/history') {
       if (unavailable) return Response.json({}, { status: 503 })
-      return Response.json({ entries: deleted || cleared ? [] : [entry(2, 'Newest question', 'hidden')],
+      return Response.json({ username: identity.username, entries: deleted || cleared ? [] : [entry(2, 'Newest question', 'hidden')],
         has_more: !cleared })
     }
     throw new Error(`Unexpected request ${url}`)
@@ -178,9 +214,10 @@ test('history retries, pages older questions, and keeps entries when deletion fa
   fireEvent.click(button('Delete question: Newest question'))
   await screen.findByText('History is unavailable')
   expect(screen.getByText('Newest question')).toBeTruthy()
-  allowDelete = true
+  deleteStatus = 404
   fireEvent.click(button('Delete question: Newest question'))
   await waitFor(() => expect(screen.queryByText('Newest question')).toBeNull())
+  expect(screen.queryByText('Question not found')).toBeNull()
   fireEvent.click(button('Clear history'))
   expect(confirm).toHaveBeenCalledWith("Delete all your questions and answers? This can't be undone. The audit log keeps the questions.")
   await waitFor(() => expect(screen.queryByText('Older question')).toBeNull())
@@ -299,7 +336,7 @@ test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async
 
 test('returning to Chat shows only the saved stopped question', async () => {
   let entries: unknown[] = []
-  const { emit } = await start(undefined, () => Response.json({ entries, has_more: false }))
+  const { emit } = await start(undefined, () => Response.json({ username: 'demo', entries, has_more: false }))
   fireEvent.click(button('Send'))
   emit('delta', { text: 'Draft' })
   await screen.findByText('Draft')

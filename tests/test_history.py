@@ -1,13 +1,14 @@
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from threading import Event
 
 import pytest
 from anyio import to_thread
 from fastapi.testclient import TestClient
 
-from rightview import access, accounts, pipeline, search, server, store
+from rightview import access, accounts, answers, pipeline, search, server, store
 from rightview.models import ModelError
 from rightview.server import create_app
 from test_access import SETTINGS
@@ -67,7 +68,7 @@ def test_private_history_survives_logout(client):
 
     other = TestClient(client.app)
     sign_in(other, "meera")
-    assert page(other) == {"entries": [], "has_more": False}
+    assert page(other) == {"username": "meera", "entries": [], "has_more": False}
     foreign = other.delete(f"{HISTORY}/{entry_id}")
     missing = other.delete(f"{HISTORY}/{entry_id + 1}")
     assert foreign.status_code == missing.status_code == 404
@@ -80,6 +81,78 @@ def test_private_history_survives_logout(client):
         assert response.headers["cache-control"] == "no-store"
     assert ANSWER not in other.get("/api/admin/audit").text
     assert saved(client) == expected
+
+
+@pytest.mark.parametrize("path", ["/api/ask", "/api/ask/stream"])
+@pytest.mark.parametrize("replace_at", ["before retrieval", "before model", "before final", None])
+def test_question_stays_with_the_original_account(client, loaded, model, monkeypatch, path, replace_at):
+    admin = TestClient(client.app)
+    sign_in(admin, "admin")
+    secret = password()
+    assert add(admin, secret=secret).status_code == 201
+    sign_in_as(client, NEW, secret)
+    private_text = "Private payslip fixture for the replacement account"
+    pipeline.add("meera", "HR/Payslips/Rohan", "Private fixture.pdf", text_pdf([private_text]), loaded)
+    question = "Private payslip fixture"
+
+    def replace_account():
+        assert admin.delete(f"/api/admin/users/{NEW}").status_code == 200
+        assert add(admin, secret=secret, roles=["Employee", "HR"]).status_code == 201
+
+    if replace_at == "before retrieval":
+        embed_query = loaded.embed_query
+
+        def replace_during_embedding(text):
+            replace_account()
+            return embed_query(text)
+
+        monkeypatch.setattr(loaded, "embed_query", replace_during_embedding)
+    elif replace_at == "before model":
+        prepare = answers._prepare
+
+        def replace_after_retrieval(*args, **kwargs):
+            prepared = prepare(*args, **kwargs)
+            assert prepared[0]
+            replace_account()
+            return prepared
+
+        monkeypatch.setattr(answers, "_prepare", replace_after_retrieval)
+    elif replace_at == "before final":
+        if path.endswith("/stream"):
+            original = model.stream
+
+            async def replace_after_stream(messages):
+                async with aclosing(original(messages)) as fragments:
+                    async for fragment in fragments:
+                        yield fragment
+                await to_thread.run_sync(replace_account)
+
+            model.stream = replace_after_stream
+        else:
+            def replace_during_reply(messages):
+                replace_account()
+                return REPLY
+
+            model.reply = replace_during_reply
+
+    response = client.post(path, json={"question": question})
+    assert response.status_code == 200
+    frames = events(response) if path.endswith("/stream") else []
+    result = frames[-1][1] if frames else response.json()
+    if replace_at is None:
+        assert result["answer"] == ANSWER and not result["refused"]
+        assert len(model.calls) == 1
+        return
+
+    assert private_text not in response.text
+    assert all(private_text not in message["content"] for call in model.calls for message in call)
+    assert len(model.calls) == (1 if replace_at == "before final" else 0)
+    assert result == REFUSAL
+    if replace_at != "before final" and frames:
+        assert frames == [("final", REFUSAL)]
+    assert client.get(HISTORY).status_code == 401
+    sign_in_as(client, NEW, secret)
+    assert page(client)["entries"] == []
 
 
 def test_history_survives_restart(loaded, model, rules):
@@ -200,7 +273,7 @@ def test_delete_clear_and_audit_are_independent(client, model):
     third, _ = ask(client, "Travel policy?")
     response = client.delete(HISTORY)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
-    assert page(client) == {"entries": [], "has_more": False}
+    assert page(client) == {"username": "rohan", "entries": [], "has_more": False}
     assert [row["id"] for row in rows()] == [third]
 
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { api, ApiError } from './api/client'
+import { api, ApiError, sessionKey } from './api/client'
 import type { components } from './api/schema'
 import { CONNECTION_LOST, askStream } from './api/stream'
 import type { FinalPayload } from './api/streamEvents'
@@ -55,7 +55,7 @@ function Answer({ turn }: { turn: Turn }) {
   )
 }
 
-export default function Chat({ visible }: { visible: boolean }) {
+export default function Chat({ username, visible }: { username: string, visible: boolean }) {
   const cache = useQueryClient()
   const [live, setLive] = useState<Turn[]>([])
   const [saved, setSaved] = useState<components['schemas']['HistoryPage']>()
@@ -94,9 +94,13 @@ export default function Chat({ visible }: { visible: boolean }) {
     try {
       const result = await api(cache, '/api/history', 'GET', cursor === undefined ? undefined : { before: cursor }, controller.signal)
       if (!controller.signal.aborted) {
+        if (result.username !== username) {
+          void cache.resetQueries({ queryKey: sessionKey, exact: true })
+          return
+        }
         before.current = result.entries.at(-1)?.id ?? cursor
         setSaved(previous => cursor === undefined ? result : {
-          entries: [...(previous?.entries ?? []), ...result.entries], has_more: result.has_more,
+          ...result, entries: [...(previous?.entries ?? []), ...result.entries],
         })
       }
     } catch {
@@ -107,7 +111,7 @@ export default function Chat({ visible }: { visible: boolean }) {
         setLoading(false)
       }
     }
-  }, [cache])
+  }, [cache, username])
 
   useEffect(() => {
     if (visible && showSaved) void loadHistory()
@@ -199,12 +203,15 @@ export default function Chat({ visible }: { visible: boolean }) {
     try {
       if (id === undefined) await api(cache, '/api/history', 'DELETE', undefined, controller.signal)
       else await api(cache, '/api/history/{entry_id}', 'DELETE', { entry_id: id }, undefined, controller.signal)
+        .catch(error => {
+          if (!(error instanceof ApiError) || error.status !== 404) throw error
+        })
       if (controller.signal.aborted) return
       reading.current?.abort()
       reading.current = null
       setLoading(false)
       if (id === undefined) {
-        setSaved({ entries: [], has_more: false })
+        setSaved({ username, entries: [], has_more: false })
         setLive([])
         setLoadError(undefined)
       } else {

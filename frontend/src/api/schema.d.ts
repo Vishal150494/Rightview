@@ -985,6 +985,8 @@ export interface components {
             entries: components["schemas"]["HistoryEntry"][];
             /** Has More */
             has_more: boolean;
+            /** Username */
+            username: string;
         };
         /** Identity */
         Identity: {
