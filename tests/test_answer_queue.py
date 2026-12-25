@@ -110,8 +110,8 @@ def test_shutdown_refuses_waiting_json_and_late_questions(client, model, monkeyp
         accepted = asyncio.Event()
         loop = asyncio.get_running_loop()
 
-        def record(username, question, personal, *args):
-            row_id = begin(username, question, personal, *args)
+        def record(username, question, personal, *args, **kwargs):
+            row_id = begin(username, question, personal, *args, **kwargs)
             if question == waiting_question:
                 loop.call_soon_threadsafe(accepted.set)
             return row_id
@@ -291,8 +291,8 @@ def test_json_and_stream_share_fifo_with_search_ungated(client, model, monkeypat
         json_accepted = asyncio.Event()
         loop = asyncio.get_running_loop()
 
-        def record(username, question, personal, *args):
-            row_id = begin(username, question, personal, *args)
+        def record(username, question, personal, *args, **kwargs):
+            row_id = begin(username, question, personal, *args, **kwargs)
             if question == questions[1]:
                 loop.call_soon_threadsafe(json_accepted.set)
             return row_id

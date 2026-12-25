@@ -26,7 +26,7 @@ def _event(name, payload):
 
 
 @locked
-def _finalize(queue, row_id, sent, counts, reply, recheck):
+def _finalize(queue, row_id, sent, catalog, counts, reply, recheck):
     result, outcome = answers._refusal(), "refused"
     if sent:
         current = recheck() if reply is not None else None
@@ -37,7 +37,10 @@ def _finalize(queue, row_id, sent, counts, reply, recheck):
             outcome = "refused" if result["refused"] else "answered"
     if queue.closed:
         raise QueueStopped
-    store.finish_question(row_id, outcome, sent_files=sent, cited_files=result["sources"], **counts)
+    history_files = [{"file_id": file_id, "fingerprint": catalog[file_id]["fingerprint"]}
+                     for file_id in dict.fromkeys(hit["file_id"] for hit in sent)] if outcome == "answered" else []
+    store.finish_question(row_id, outcome, sent_files=sent, cited_files=result["sources"],
+                          history_answer=result["answer"], history_files=history_files, **counts)
     return result
 
 
@@ -118,7 +121,7 @@ async def _events(queue, ticket, row_id, username, question, personal, embedder,
                     username, user["employee_folder"], other, question,
                     full_name=user["full_name"]), current_time() + GENERATION_TIMEOUT)
                 reply = answers._with_version(question, reply, second, sent)
-        result = await to_thread.run_sync(_finalize, queue, row_id, sent, counts, reply, recheck)
+        result = await to_thread.run_sync(_finalize, queue, row_id, sent, catalog, counts, reply, recheck)
     except QueueStopped:
         return
     except store.AuditError:
@@ -211,5 +214,6 @@ class _AnswerResponse(StreamingResponse):
 def response(queue, ticket, row_id, username, question, personal, embedder, model, *, excerpts=3):
     body = _events(queue, ticket, row_id, username, question, personal, embedder, model, excerpts)
     return _AnswerResponse(queue, body, media_type="text/event-stream",
-                           headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+                           headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
+                                    "X-History-Id": str(row_id)},
                            background=BackgroundTask(_cleanup, body, queue, ticket, row_id))

@@ -10,7 +10,8 @@ function start(me: Response, path = '/') {
   history.replaceState(null, '', path)
   const request = vi.fn().mockResolvedValueOnce(me)
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => url === '/api/upload/folders' ? Promise.resolve(Response.json([]))
-    : url === '/api/me/access-map' ? Promise.resolve(Response.json({ admin: false, lit: [] })) : request(url, init))
+    : url === '/api/me/access-map' ? Promise.resolve(Response.json({ admin: false, lit: [] }))
+    : url === '/api/history' ? Promise.resolve(Response.json({ entries: [], has_more: false })) : request(url, init))
   render(<App />)
   return request
 }

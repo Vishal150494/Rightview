@@ -88,7 +88,10 @@ function Layout({ username, roles, admin, canUpload }: { username: string, roles
         <div className="flex h-14 items-center gap-2 border-b px-2"><Dialog.Trigger aria-label="Open menu" aria-expanded={open} className="grid size-11 place-items-center"><Menu {...iconProps} /></Dialog.Trigger><img src={mark} alt="" className="size-8" /><span className="font-semibold">{title}</span><div id="upload-mobile-actions" className="ml-auto" /></div>
         <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" /><Dialog.Popup className="fixed inset-y-0 left-0 z-50 outline-none"><Dialog.Title className="sr-only">Navigation</Dialog.Title>{rail(true)}</Dialog.Popup></Dialog.Portal>
       </Dialog.Root>}
-      <main className={`mx-auto w-full min-w-0 px-4 py-4 md:px-8 md:py-7 ${location.pathname === '/' ? 'max-w-[760px]' : 'max-w-[1200px]'}`}>{passwordNotice && <p role="status" className="mb-3 rounded-lg bg-success-soft px-3 py-2 text-success">Password changed. Your other sessions were signed out.</p>}<Suspense fallback={<p role="status">Loading…</p>}><Outlet /></Suspense></main>
+      <main className={`mx-auto w-full min-w-0 px-4 py-4 md:px-8 md:py-7 ${location.pathname === '/' ? 'max-w-[760px]' : 'max-w-[1200px]'}`}>{passwordNotice && <p role="status" className="mb-3 rounded-lg bg-success-soft px-3 py-2 text-success">Password changed. Your other sessions were signed out.</p>}
+        {!admin && !logout.isPending && <Chat key={username} visible={location.pathname === '/'} />}
+        <Suspense fallback={<p role="status">Loading…</p>}><Outlet /></Suspense>
+      </main>
     </div>
     <ChangePassword open={passwordOpen} onOpenChange={setPasswordOpen} onChanged={() => setPasswordNotice(true)} />
   </div>
@@ -121,7 +124,7 @@ function SessionRoutes() {
     <Routes>
       <Route path="/login" element={identity ? <Navigate to={home} replace /> : <Login />} />
       <Route element={identity ? <Layout username={identity.username} roles={identity.roles} admin={admin} canUpload={!!folders.data?.length} /> : <Navigate to="/login" replace />}>
-        <Route index element={admin ? <Navigate to="/admin" replace /> : <Chat />} />
+        <Route index element={admin ? <Navigate to="/admin" replace /> : null} />
         <Route path="upload" element={admin ? <Navigate to="/admin" replace /> : folders.isPending ? <UploadLoading /> : folders.isError && !folders.data ? <UploadLoadError retry={() => { void folders.refetch() }} /> : folders.data?.length ? <Upload folders={folders.data} stale={folders.isError} /> : notFound} />
         {admin && <Route path="admin" element={<Access />} />}
         {admin && <Route path="admin/users" element={<Users />} />}

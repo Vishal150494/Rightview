@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ApiError } from './api/client'
+import { api, ApiError } from './api/client'
+import type { components } from './api/schema'
 import { CONNECTION_LOST, askStream } from './api/stream'
 import type { FinalPayload } from './api/streamEvents'
 import { Alert, AlertDescription } from './components/ui/alert'
@@ -10,9 +11,10 @@ import { ArrowUp, FileText, Lock, MessageSquare, Plus, ShieldCheck, TriangleAler
 import { AccessMap } from './AccessMap'
 
 type Turn = {
+  id?: number
   question: string
   text: string
-  status: 'running' | 'stopped' | 'answered' | 'error'
+  status: components['schemas']['HistoryEntry']['status'] | 'error'
   progress?: string
   sources?: FinalPayload['sources']
 }
@@ -21,11 +23,19 @@ function Answer({ turn }: { turn: Turn }) {
   if (turn.status === 'error') {
     return <div data-status={turn.status}><Alert variant="destructive"><TriangleAlert size={20} strokeWidth={1.75} /><AlertDescription>{turn.text}</AlertDescription></Alert></div>
   }
-  const provisional = turn.status !== 'answered'
+  if (turn.status === 'hidden' || turn.status === 'failed' || turn.status === 'stopped') {
+    const text = {
+      hidden: 'This answer is hidden. You no longer have access to a file it used, or the file has changed or been removed.',
+      stopped: 'Stopped before an answer.',
+      failed: "Rightview couldn't answer this one.",
+    }[turn.status]
+    return <p data-status={turn.status} className="text-muted-foreground">{text}</p>
+  }
+  const provisional = turn.status === 'running'
   return (
     <div data-status={turn.status} className={provisional ? 'text-muted-foreground' : turn.sources?.length ? 'rounded-[14px] border bg-card px-[18px] py-4 text-foreground shadow-card' : 'rounded-[14px] border border-dashed border-input bg-muted p-4 text-foreground'}>
-      {provisional && <p className={turn.status === 'stopped' ? 'mb-2 text-xs font-semibold uppercase text-warning-foreground' : 'mb-2 text-xs font-medium'}>{turn.status === 'running' && <span className="mr-2 inline-flex gap-1">{[0, 1, 2].map(i => <span key={i} className="size-[7px] rounded-full bg-accent motion-safe:animate-pulse" />)}</span>}
-        {turn.status === 'running' ? turn.progress : 'Stopped (not a final answer)'}
+      {provisional && <p className="mb-2 text-xs font-medium">{turn.progress && <span className="mr-2 inline-flex gap-1">{[0, 1, 2].map(i => <span key={i} className="size-[7px] rounded-full bg-accent motion-safe:animate-pulse" />)}</span>}
+        {turn.progress ?? 'Still being answered.'}
       </p>}
       {turn.status === 'answered' && !turn.sources?.length && <Lock size={20} strokeWidth={1.75} />}<p className="whitespace-pre-wrap text-base leading-[26px]">{turn.text}</p>{turn.status === 'answered' && !turn.sources?.length && <p className="mt-2 text-[13px] text-subtle-foreground">Nothing from files outside your access was read.</p>}
       {!!turn.sources?.length && (
@@ -44,44 +54,146 @@ function Answer({ turn }: { turn: Turn }) {
   )
 }
 
-export default function Chat() {
+export default function Chat({ visible }: { visible: boolean }) {
   const cache = useQueryClient()
-  const [turns, setTurns] = useState<Turn[]>([])
+  const [live, setLive] = useState<Turn[]>([])
+  const [saved, setSaved] = useState<components['schemas']['HistoryPage']>()
+  const [showSaved, setShowSaved] = useState(true)
+  const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<{ before?: number }>()
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [draft, setDraft] = useState('')
   const active = useRef<AbortController | null>(null)
+  const reading = useRef<AbortController | null>(null)
+  const deletingRequest = useRef<AbortController | null>(null)
+  const before = useRef<number | undefined>(undefined)
   const input = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLOListElement>(null)
   const follow = useRef(true)
-  const running = turns.at(-1)?.status === 'running'
-  const canSend = !running && !!draft.trim() && draft.length <= 500
+  const running = live.at(-1)?.status === 'running'
+  const canSend = !running && !deleting && !!draft.trim() && draft.length <= 500
+  const savedEntries = showSaved ? saved?.entries ?? [] : []
+  const turns: Turn[] = [
+    ...savedEntries.filter(entry => !live.some(turn => turn.id === entry.id && entry.status === 'running'))
+      .map(entry => ({ id: entry.id, question: entry.question, text: entry.answer ?? '',
+        status: entry.status, sources: entry.sources })),
+    ...live.filter(turn => !savedEntries.some(entry => entry.id === turn.id && entry.status !== 'running')),
+  ].sort((a, b) => (a.id ?? Infinity) - (b.id ?? Infinity))
+
+  const loadHistory = useCallback(async (cursor?: number) => {
+    reading.current?.abort()
+    const controller = new AbortController()
+    reading.current = controller
+    setLoading(true)
+    setLoadError(undefined)
+    try {
+      const result = await api(cache, '/api/history', 'GET', cursor === undefined ? undefined : { before: cursor }, controller.signal)
+      if (!controller.signal.aborted) {
+        before.current = result.entries.at(-1)?.id ?? cursor
+        setSaved(previous => cursor === undefined ? result : {
+          entries: [...(previous?.entries ?? []), ...result.entries], has_more: result.has_more,
+        })
+      }
+    } catch {
+      if (!controller.signal.aborted) setLoadError({ before: cursor })
+    } finally {
+      if (reading.current === controller) {
+        reading.current = null
+        setLoading(false)
+      }
+    }
+  }, [cache])
 
   useEffect(() => {
+    if (visible && showSaved) void loadHistory()
+    return () => {
+      reading.current?.abort()
+      reading.current = null
+    }
+  }, [visible, showSaved, loadHistory])
+
+  useLayoutEffect(() => {
+    if (!visible) {
+      setSaved(undefined)
+      setLive(previous => previous.filter(turn => turn.status === 'running'))
+      follow.current = true
+    }
+  }, [visible])
+
+  useEffect(() => {
+    const abort = () => {
+      active.current?.abort()
+      reading.current?.abort()
+      deletingRequest.current?.abort()
+    }
+    window.addEventListener('pagehide', abort)
+    return () => { window.removeEventListener('pagehide', abort); abort() }
+  }, [])
+  useEffect(() => {
+    if (!visible) return
     const onScroll = () => {
       const root = document.scrollingElement
       if (root) follow.current = root.scrollHeight - root.scrollTop - root.clientHeight < 64
     }
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => { window.removeEventListener('scroll', onScroll); active.current?.abort() }
-  }, [])
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [visible])
   useLayoutEffect(() => {
-    if (follow.current) history.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' })
-  }, [turns])
+    if (visible && follow.current) history.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' })
+  }, [visible, live, saved])
 
   function updateLast(change: (turn: Turn) => Turn) {
-    setTurns(previous => [...previous.slice(0, -1), change(previous.at(-1)!)])
+    setLive(previous => [...previous.slice(0, -1), change(previous.at(-1)!)])
   }
 
   function cancel(clear: boolean) {
     active.current?.abort()
     active.current = null
     if (clear) {
-      setTurns([])
+      setShowSaved(false)
+      setSaved(undefined)
+      setLoading(false)
+      setLoadError(undefined)
+      setDeleteError('')
+      setLive([])
       setDraft('')
       follow.current = true
-    } else {
-      updateLast(turn => ({ ...turn, status: 'stopped' }))
+    } else if (running) {
+      updateLast(turn => ({ ...turn, text: '', status: 'stopped' }))
     }
     input.current?.focus({ preventScroll: true })
+  }
+
+  async function remove(id?: number) {
+    if (deletingRequest.current) return
+    if (id === undefined && !window.confirm("Delete all your questions and answers? This can't be undone. The audit log keeps the questions.")) return
+    if (id === undefined && active.current) cancel(false)
+    const controller = new AbortController()
+    deletingRequest.current = controller
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      if (id === undefined) await api(cache, '/api/history', 'DELETE', undefined, controller.signal)
+      else await api(cache, '/api/history/{entry_id}', 'DELETE', { entry_id: id }, undefined, controller.signal)
+      if (controller.signal.aborted) return
+      reading.current?.abort()
+      reading.current = null
+      setLoading(false)
+      if (id === undefined) {
+        setSaved({ entries: [], has_more: false })
+        setLive([])
+        setLoadError(undefined)
+      } else {
+        setSaved(previous => previous && { ...previous, entries: previous.entries.filter(entry => entry.id !== id) })
+        setLive(previous => previous.filter(turn => turn.id !== id))
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setDeleteError(error instanceof ApiError ? error.detail : 'Could not delete history.')
+    } finally {
+      deletingRequest.current = null
+      if (!controller.signal.aborted) setDeleting(false)
+    }
   }
 
   async function send() {
@@ -90,22 +202,23 @@ export default function Chat() {
     active.current = controller
     const question = draft.trim()
     setDraft('')
-    setTurns(previous => [...previous, { question, text: '', status: 'running', progress: 'Sending…' }])
+    setLive(previous => [...previous, { question, text: '', status: 'running', progress: 'Sending…' }])
 
     function fail(detail: string) {
-      updateLast(() => ({ question, text: detail, status: 'error' }))
+      updateLast(turn => ({ ...turn, text: detail, status: 'error' }))
     }
 
     try {
       await askStream(cache, question, controller.signal, {
+        onHistoryId: id => updateLast(turn => ({ ...turn, id })),
         onQueued: ahead => updateLast(turn => ({
           ...turn,
           progress: `Waiting for ${ahead} earlier ${ahead === 1 ? 'question' : 'questions'}…`,
         })),
         onStarted: () => updateLast(turn => ({ ...turn, progress: 'Reading your documents…' })),
         onDelta: text => updateLast(turn => ({ ...turn, text: turn.text + text, progress: 'Checking access…' })),
-        onFinal: result => updateLast(() => ({
-          question, status: 'answered', text: result.answer,
+        onFinal: result => updateLast(turn => ({
+          ...turn, status: 'answered', text: result.answer,
           sources: result.refused ? [] : result.sources,
         })),
         onError: fail,
@@ -115,37 +228,61 @@ export default function Chat() {
     } finally {
       if (active.current === controller) {
         active.current = null
-        setTurns(previous => previous.at(-1)?.status === 'running'
-          ? [...previous.slice(0, -1), { ...previous.at(-1)!, status: 'stopped' }]
+        setLive(previous => previous.at(-1)?.status === 'running'
+          ? [...previous.slice(0, -1), { ...previous.at(-1)!, text: '', status: 'stopped' }]
           : previous)
         input.current?.focus({ preventScroll: true })
       }
     }
   }
 
+  if (!visible) return null
+
   return (
     <section className="mx-auto max-w-[760px] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[28px] leading-9 font-semibold">Ask your documents</h1><span className="rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground"><ShieldCheck className="mr-1 inline" size={16} strokeWidth={1.75} />Access checked on every answer</span>
-        <Button variant="outline" onClick={() => cancel(true)}><Plus size={20} strokeWidth={1.75} />New chat</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => cancel(true)}><Plus size={20} strokeWidth={1.75} />New chat</Button>
+          <Button variant="outline" disabled={deleting} onClick={() => void remove()}>Clear history</Button>
+        </div>
       </div>
+      {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
+      {showSaved && loading && <p role="status" className="text-sm text-muted-foreground">Loading chat history…</p>}
+      {showSaved && loadError && <div className="flex items-center gap-2 text-sm">
+        <p role="alert">Could not load chat history.</p>
+        <Button variant="outline" size="sm" onClick={() => void loadHistory(loadError.before)}>Retry</Button>
+      </div>}
+      {(!showSaved || saved?.has_more) && <Button variant="outline" disabled={loading}
+        onClick={() => {
+          if (!showSaved) {
+            follow.current = true
+            setShowSaved(true)
+          } else {
+            follow.current = false
+            void loadHistory(before.current)
+          }
+        }}>Show earlier questions</Button>}
       {!turns.length && <div className="mx-auto space-y-4 text-center">
         <AccessMap className="mx-auto w-full max-w-[560px]" />
         <div className="flex justify-center gap-4 text-sm"><span className="inline-flex items-center gap-2"><span className="size-3 rounded-sm bg-primary" />Lit: you can read</span><span className="inline-flex items-center gap-2"><span className="size-3 rounded-sm border border-dashed border-input" />Dark: locked for you</span></div>
         <p className="text-[40px] leading-[48px] font-semibold">Ask about any document you can see</p>
       <p className="text-sm leading-6 text-muted-foreground">
-        Each question is answered on its own. New chat clears this page.
-        The restricted audit log keeps questions. Answers aren't saved.
+        Each question is answered on its own. Your questions and answers are saved until you delete them.
+        Nobody else can open them in Rightview, including the admin. The restricted audit log also keeps questions.
       </p><p className="text-xs font-semibold uppercase tracking-[0.06em] text-subtle-foreground">Try asking</p>
       {['How many earned leave days do I get per year?', 'What was my net pay in November?', 'What is the daily meal limit when travelling?'].map(question => <button key={question} type="button" onClick={() => { setDraft(question); input.current?.focus() }} className="mx-auto flex min-h-11 w-full max-w-[520px] items-center gap-3 rounded-[14px] border bg-card px-4 text-left shadow-card"><MessageSquare size={20} strokeWidth={1.75} className="text-primary" />{question}</button>)}
       </div>}
       <ol ref={history} className="space-y-6 [overflow-wrap:anywhere] empty:hidden">
         {turns.map((turn, index) => (
-          <li key={index} className="space-y-3">
+          <li key={turn.id ?? `live-${index}`} className="space-y-3">
             <h2 className="ml-auto w-fit max-w-[80%] whitespace-pre-wrap rounded-[14px_14px_4px_14px] bg-brand-navy px-4 py-2 text-base leading-[26px] text-white dark:bg-[#1C2E4A]">
               {turn.question}
             </h2>
             <div aria-live="polite"><Answer turn={turn} /></div>
+            {turn.id !== undefined && turn.status !== 'running' && <Button size="sm" variant="ghost"
+              disabled={deleting} aria-label={`Delete question: ${turn.question}`}
+              onClick={() => void remove(turn.id)}>Delete</Button>}
           </li>
         ))}
       </ol>

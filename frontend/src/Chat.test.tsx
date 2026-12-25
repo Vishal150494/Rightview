@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 
 afterEach(() => {
@@ -21,6 +21,7 @@ async function start(failure?: Response) {
       : url === '/api/health' ? Response.json({ status: 'ok' })
         : url === '/api/upload/folders' ? Response.json([])
           : url === '/api/me/access-map' ? Response.json({ admin: false, lit: [] })
+          : url === '/api/history' ? Response.json({ entries: [], has_more: false })
             : failure ?? new Response(body)))
   vi.stubGlobal('fetch', request)
   history.replaceState(null, '', '/')
@@ -33,6 +34,126 @@ async function start(failure?: Response) {
   type('Leave?')
   return { input, type, emit, request, identity, view }
 }
+
+test('a stream survives Uploads and returning to Chat, then sign-out aborts it and clears the chat', async () => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start(c) { stream = c } })
+  let username = 'meera'
+  let signal: AbortSignal | undefined
+  const question = 'Private live question'
+  const savedQuestion = 'Private saved question'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/me' || url === '/api/login') {
+      return Response.json({ username, roles: [], csrf_token: crypto.randomUUID() })
+    }
+    if (url === '/api/upload/folders') return Response.json(username === 'meera' ? [{ folder: 'Policies' }] : [])
+    if (url === '/api/health' || url === '/api/logout') return Response.json({ status: 'ok' })
+    if (url === '/api/me/access-map') return Response.json({ admin: false, lit: [] })
+    if (url === '/api/files') return Response.json([])
+    if (url === '/api/history') return Response.json({ has_more: false, entries: username === 'meera'
+      ? [{ id: 1, asked_at: '2026-12-25', question: savedQuestion, status: 'answered',
+          answer: 'Private saved answer', refused: false, sources: [source] },
+        ...(signal ? [{ id: 2, asked_at: '2026-12-25', question, status: 'running',
+          answer: null, refused: false, sources: [] }] : [])] : [] })
+    if (url === '/api/ask/stream') {
+      signal = options.signal ?? undefined
+      return new Response(body, { headers: { 'X-History-Id': '2' } })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  history.replaceState(null, '', '/')
+  render(<App />)
+  await screen.findByText(savedQuestion, {}, { timeout: 5000 })
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: question } })
+  fireEvent.click(button('Send'))
+  const emit = (text: string) => stream.enqueue(new TextEncoder().encode(
+    'event: delta\ndata: ' + JSON.stringify({ text }) + '\n\n'))
+  emit('Private live answer')
+  await screen.findByText('Private live answer')
+  fireEvent.click(screen.getByRole('link', { name: 'Uploads' }))
+  await waitFor(() => expect(location.pathname).toBe('/upload'))
+  expect(signal?.aborted).toBe(false)
+  emit(' still running')
+  fireEvent.click(screen.getByRole('link', { name: 'Chat' }))
+  await screen.findByText('Private live answer still running', {}, { timeout: 5000 })
+  await screen.findByText(savedQuestion, {}, { timeout: 5000 })
+  expect(screen.getAllByText(question)).toHaveLength(1)
+  fireEvent.click(button('Log out'))
+  await screen.findByLabelText('Username')
+  expect(signal?.aborted).toBe(true)
+  username = 'rohan'
+  fireEvent.change(screen.getByLabelText('Username'), { target: { value: username } })
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
+  fireEvent.click(button('Log in'))
+  await screen.findByRole('heading', { name: 'Ask your documents' }, { timeout: 5000 })
+  expect(screen.queryByText(/Private (saved|live)/)).toBeNull()
+}, 15000)
+
+test('history retries, pages older questions, and keeps entries when deletion fails', async () => {
+  const confirm = vi.fn(() => true)
+  vi.stubGlobal('confirm', confirm)
+  const identity = { username: 'demo', roles: [], csrf_token: crypto.randomUUID() }
+  const entry = (id: number, question: string, status: string) => ({
+    id, question, status, asked_at: '2026-12-25', answer: null, refused: false, sources: [],
+  })
+  let unavailable = true
+  let deleted = false
+  let cleared = false
+  let allowDelete = false
+  const request = vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/me') return Response.json(identity)
+    if (url === '/api/health') return Response.json({ status: 'ok' })
+    if (url === '/api/upload/folders') return Response.json([])
+    if (url === '/api/me/access-map') return Response.json({ admin: false, lit: [] })
+    if (url === '/api/history?before=2') {
+      return Response.json({ entries: [entry(1, 'Older question', 'stopped')], has_more: false })
+    }
+    if (options.method === 'DELETE') {
+      expect(new Headers(options.headers).get('X-CSRF-Token') === identity.csrf_token).toBe(true)
+      if (url === '/api/history/2') {
+        if (!allowDelete) return Response.json({ detail: 'History is unavailable' }, { status: 503 })
+        deleted = true
+      } else {
+        expect(url).toBe('/api/history')
+        cleared = true
+      }
+      return Response.json({ status: 'ok' })
+    }
+    if (url === '/api/history') {
+      if (unavailable) return Response.json({}, { status: 503 })
+      return Response.json({ entries: deleted || cleared ? [] : [entry(2, 'Newest question', 'hidden')],
+        has_more: !cleared })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  })
+  vi.stubGlobal('fetch', request)
+  history.replaceState(null, '', '/')
+  render(<App />)
+  await screen.findByText('Could not load chat history.')
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A new question' } })
+  expect(button('Send').disabled).toBe(false)
+  unavailable = false
+  fireEvent.click(button('Retry'))
+  await screen.findByText('This answer is hidden. You no longer have access to a file it used, or the file has changed or been removed.')
+  fireEvent.click(button('New chat'))
+  expect(screen.queryByText('Newest question')).toBeNull()
+  expect(request.mock.calls.some(([, options]) => options.method === 'DELETE')).toBe(false)
+  fireEvent.click(button('Show earlier questions'))
+  await screen.findByText('Newest question')
+  fireEvent.click(button('Show earlier questions'))
+  await screen.findByText('Stopped before an answer.')
+  expect(screen.getAllByRole('heading', { level: 2 }).map(item => item.textContent))
+    .toEqual(['Older question', 'Newest question'])
+  fireEvent.click(button('Delete question: Newest question'))
+  await screen.findByText('History is unavailable')
+  expect(screen.getByText('Newest question')).toBeTruthy()
+  allowDelete = true
+  fireEvent.click(button('Delete question: Newest question'))
+  await waitFor(() => expect(screen.queryByText('Newest question')).toBeNull())
+  fireEvent.click(button('Clear history'))
+  expect(confirm).toHaveBeenCalledWith("Delete all your questions and answers? This can't be undone. The audit log keeps the questions.")
+  await waitFor(() => expect(screen.queryByText('Older question')).toBeNull())
+})
 
 test('Enter sends only the question with CSRF and final replaces the draft as plain text', async () => {
   const { input, type, emit, request, identity } = await start()
@@ -125,7 +246,7 @@ test('Stop while waiting aborts the request and marks the answer stopped', async
   await screen.findByText('Waiting for 1 earlier question…')
   fireEvent.click(button('Stop'))
   expect(asks(request)[0][1].signal.aborted).toBe(true)
-  expect(screen.getByText('Stopped (not a final answer)')).toBeDefined()
+  expect(screen.getByText('Stopped before an answer.')).toBeDefined()
 })
 
 test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async action => {
@@ -137,8 +258,8 @@ test.each(['Stop', 'New chat', 'unmount'])('%s aborts the active request', async
   else fireEvent.click(button(action))
   expect(asks(request)[0][1].signal.aborted).toBe(true)
   if (action === 'Stop') {
-    expect(screen.getByText('Stopped (not a final answer)')).toBeDefined()
-    expect(screen.getByText('Draft')).toBeDefined()
+    expect(screen.getByText('Stopped before an answer.')).toBeDefined()
+    expect(screen.queryByText('Draft')).toBeNull()
   } else {
     expect(screen.queryByText('Leave?')).toBeNull()
     expect(screen.queryByText('Draft')).toBeNull()

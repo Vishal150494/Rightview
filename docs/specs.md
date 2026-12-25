@@ -79,7 +79,7 @@ Goal: show afterwards who asked what, and which files the answer came from.
 - A successful /api/search records action question and outcome searched. Its sent files are the files returned to the caller and its cited list is empty.
 - From Sprint 5, log admin actions as those operations become available, including rule changes, override changes, user creation or changes and file removals.
 - For each add, replace, delete or move, record who, when, folder, file name, file ID and fingerprint in the catalog transaction. For moves keep both folders. Demo loads count. Startup repairs do not.
-- Keep questions only in the restricted audit log. Never store answer text, excerpts, prompts or error messages there. Stop the request if an audit write fails.
+- Keep questions in the restricted audit log. Streamed questions also appear in the asker's private chat history (D93). Never store answer text, excerpts, prompts or error messages in the audit log. Stop the request if an audit write fails.
 - Entries stay until the admin clears them.
 
 Done when: after a test run, each of the 13 questions has one log entry naming its files.
@@ -89,6 +89,8 @@ Done when: after a test run, each of the 13 questions has one log entry naming i
 Goal: a polished, responsive web app (React + TypeScript, D22) on top of the API, usable on a laptop or a phone.
 
 - Chat: log in, ask, watch the answer stream in word by word, see its cited files when it ends, start a new chat. Each user has their own login. People with add rights also get the upload page (S3).
+- Show each person's saved chat history oldest first, with earlier questions available on demand. A running answer continues when switching to Uploads. Stop, New chat, clearing history, signing out or closing the tab stops the stream. New chat opens the empty chat and leaves history available. Delete one entry or clear all after confirmation (D93).
+- Saved answers require current read access to every file sent to the model and the same file fingerprints. History stays on the Rightview computer until its owner deletes it or the account is removed. Admins can see questions in the restricted audit log. Private chat history and answers are available only to the asker.
 - The app is reachable from other devices on the same network, so a second user can log in from a phone.
 - Admin: the access map (folder tree, who sees and who may add, overrides marked), users, unreadable files, the audit log, and a remove button for any file. It shows file names, never file contents.
 - Folder rules are edited in the settings file for the MVP. The admin screen shows them and handles overrides.

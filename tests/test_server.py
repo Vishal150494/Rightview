@@ -47,6 +47,7 @@ def test_startup_and_routes(demo, root):
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
         paths = {"/api/health", "/api/login", "/api/logout", "/api/me", "/api/search", "/api/ask", "/api/ask/stream"}
+        paths.update({"/api/history", "/api/history/{entry_id}"})
         paths.update({"/api/upload/folders", "/api/upload/audience", "/api/folders", "/api/files", "/api/files/search",
                       "/api/files/{file_id}/replace", "/api/files/{file_id}", "/api/files/{file_id}/move",
                       "/api/upload/people", "/api/upload/folder-access", "/api/folders/{folder}"})
