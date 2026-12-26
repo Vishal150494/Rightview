@@ -512,7 +512,7 @@ def test_access_page_lists_empty_folders_created_in_the_app(upload_client):
 
 
 @pytest.mark.parametrize("case, varies", [
-    ("private subfolder", True), ("hidden subfolder", False), ("unmapped", False),
+    ("private subfolder", True), ("hidden subfolder", False), ("inherited subfolder", False),
     ("adds readers", True), ("removes readers", True), ("hidden file", False),
 ])
 def test_folder_reader_variation_respects_visibility(upload_client, case, varies):
@@ -522,7 +522,7 @@ def test_folder_reader_variation_respects_visibility(upload_client, case, varies
     extra = {
         "private subfolder": f"{base}/Inner/Child:\n  read: [role:HR]\n",
         "hidden subfolder": f"{base}/Inner/Child:\n  read: [user:rohan]\n  add: []\n",
-        "unmapped": "Archive/Unmapped: {}\n",
+        "inherited subfolder": f"{base}/Inner: {{}}\nArchive/Unmapped: {{}}\n",
     }
     rules.write_text(rules.read_text(encoding="utf-8") + f"\n{base}:\n  read: [{audience}]\n" + extra.get(case, ""),
                      encoding="utf-8")
@@ -538,6 +538,8 @@ def test_folder_reader_variation_respects_visibility(upload_client, case, varies
     sign_in(client, "meera")
     folders = {row["folder"]: row for row in client.get("/api/upload/folders").json()}
     assert "Archive/Unmapped" not in folders
+    if case == "inherited subfolder":
+        assert f"{base}/Inner" in folders
     assert folders[base]["readers_vary"] is varies
     if case in {"private subfolder", "hidden subfolder"}:
         response = client.post("/api/folders", json={"folder": f"{base}/Inner"})
