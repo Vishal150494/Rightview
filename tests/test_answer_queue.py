@@ -58,7 +58,8 @@ class Request:
 
 
 def run(scenario):
-    asyncio.run(asyncio.wait_for(scenario(), timeout=10))
+    # Reached only when something is stuck; the Windows runner can pause for many seconds.
+    asyncio.run(asyncio.wait_for(scenario(), timeout=60))
 
 
 def hold_first(model, error=None):

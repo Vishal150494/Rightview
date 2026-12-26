@@ -44,7 +44,7 @@ function blocks(folders: MapFolder[], units: number): Block[] {
   return list
 }
 
-/** The access map picture for a list of folders. Employees' lists come from the server and hold only readable folders. */
+/** Employees' maps show folders holding files they can read. */
 export function AccessMapPicture({ folders, admin = false, loading = false, className = '' }: { folders: MapFolder[], admin?: boolean, loading?: boolean, className?: string }) {
   const svg = useRef<SVGSVGElement>(null)
   const [width, setWidth] = useState(0)
@@ -58,7 +58,7 @@ export function AccessMapPicture({ folders, admin = false, loading = false, clas
   const units = fontUnits(width)
   const lit = blocks(folders, units)
   const names = folders.map(folder => folder.folder)
-  const label = loading ? 'Loading the folders you can read' : `${admin ? 'Top-level folders' : 'Folders you can read'}: ${names.length ? names.join(', ') : 'none'}`
+  const label = loading ? 'Loading access map' : `${admin ? 'Top-level folders' : 'Folders with files you can read'}: ${names.length ? names.join(', ') : 'none'}`
   const drawn: (Block & { dark: boolean })[] = [
     ...DARK.map(spot => ({ ...spot, name: '', label: '', count: null, dark: true })),
     ...lit.map(block => ({ ...block, dark: false })),
@@ -84,7 +84,7 @@ export function AccessMapPicture({ folders, admin = false, loading = false, clas
         paintOrder="stroke" strokeWidth="4" strokeLinejoin="round" className="fill-foreground stroke-card" data-label>{block.label}</text>)}
     </svg>
     <figcaption className="sr-only">
-      <ul>{folders.map(folder => <li key={folder.folder}>{folder.folder}: {folder.files} {folder.files === 1 ? 'file' : 'files'}{admin && folder.readers ? `, readable by ${folder.readers.join(', ') || 'nobody'}` : ''}</li>)}</ul>
+      <ul>{folders.map(folder => <li key={folder.folder}>{folder.folder}: {folder.files} {folder.files === 1 ? 'file' : 'files'}{admin && folder.readers ? `. Files placed directly here can be read by ${folder.readers.join(', ') || 'nobody'}.` : ''}</li>)}</ul>
     </figcaption>
   </figure>
 }

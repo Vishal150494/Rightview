@@ -2163,6 +2163,10 @@
             "title": "Readers",
             "type": "array"
           },
+          "readers_vary": {
+            "title": "Readers Vary",
+            "type": "boolean"
+          },
           "total_files": {
             "title": "Total Files",
             "type": "integer"
@@ -2172,6 +2176,7 @@
           "folder",
           "everyone",
           "readers",
+          "readers_vary",
           "personal_owner",
           "file_count",
           "total_files",

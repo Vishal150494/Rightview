@@ -73,7 +73,7 @@ def test_uploader_creates_a_top_level_folder_for_chosen_readers(login, tmp_path,
     expect(dialog.get_by_role("group", name="Who can add files").get_by_role("checkbox", name="finance_user")).to_be_visible()
     dialog.get_by_role("button", name="Create folder").click()
     expect(meera.get_by_role("heading", name=f"Files in {name}", exact=True)).to_be_visible()
-    expect(meera.get_by_text("Readable by meera, rohan")).to_be_visible()
+    expect(meera.get_by_text("Files placed directly here can be read by meera, rohan")).to_be_visible()
     expect(meera.get_by_role("button", name="Edit access")).to_be_visible()
 
     sentence = f"Teal harbour code {secrets.token_hex(4)} is only for project readers."
@@ -95,7 +95,7 @@ def test_uploader_creates_a_top_level_folder_for_chosen_readers(login, tmp_path,
     fits_on_screen(meera, edit)
     edit.get_by_role("button", name="Save access").click()
     expect(edit).to_have_count(0)
-    expect(meera.get_by_text("Readable by meera", exact=True)).to_be_visible()
+    expect(meera.get_by_text("Files placed directly here can be read by meera", exact=True)).to_be_visible()
     assert f"{name}.pdf" not in search_names(rohan, sentence)
 
     admin = login("admin")

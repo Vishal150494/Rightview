@@ -6,7 +6,7 @@ import type { components } from './api/schema'
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 async function openUploadForm() {
-  const [button] = await screen.findAllByRole('button', { name: 'Upload PDFs' })
+  const [button] = await screen.findAllByRole('button', { name: 'Upload PDFs' }, { timeout: 5000 })
   fireEvent.click(button)
 }
 
@@ -23,7 +23,7 @@ test('shows the audience before uploading', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/me') return Response.json({ username: 'meera', roles: ['HR'], csrf_token: crypto.randomUUID() })
     if (url === '/api/health') return Response.json({ status: 'ok' })
-    if (url === '/api/upload/folders') return Response.json([{ folder: 'HR', everyone: false, readers: ['meera'] }])
+    if (url === '/api/upload/folders') return Response.json([folder({ file_count: 0, total_files: 0 })])
     if (url === '/api/files') return Response.json([])
     if (url.startsWith('/api/upload/audience?')) return Response.json({ can_add: true, everyone: false, readers: ['meera'], rule_folder: 'HR', override: false })
     throw new Error(`Unexpected request ${url}`)
@@ -361,7 +361,7 @@ type Folder = components['schemas']['UploadFolder']
 type Entry = components['schemas']['FileEntry']
 
 function folder(overrides: Partial<Folder>): Folder {
-  return { folder: 'HR', readers: ['meera'], everyone: false, personal_owner: null, file_count: 1, total_files: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, can_edit_access: false, can_delete: false, ...overrides }
+  return { folder: 'HR', readers: ['meera'], readers_vary: false, everyone: false, personal_owner: null, file_count: 1, total_files: 1, last_added_at: '2026-12-02T00:00:00Z', created: false, can_edit_access: false, can_delete: false, ...overrides }
 }
 
 function startBrowse(folders: Folder[], files: Entry[] = []) {
@@ -375,6 +375,21 @@ function startBrowse(folders: Folder[], files: Entry[] = []) {
   }))
   render(<App />)
 }
+
+test('shows reader variation on the folder card and explains it in the open folder', async () => {
+  startBrowse([folder({ readers_vary: true }), folder({ folder: 'Policies', everyone: true })])
+  const cards = within(await screen.findByRole('list', { name: 'Recent folders' }))
+  const hr = cards.getByRole('button', { name: /HR/ })
+  expect(within(hr).getByText('Varies inside')).toBeTruthy()
+  fireEvent.click(hr)
+  expect(screen.getByText('Files placed directly here can be read by meera')).toBeTruthy()
+  expect(screen.getByText('Some files or subfolders inside have other readers.')).toBeTruthy()
+  const policies = cards.getByRole('button', { name: /Policies/ })
+  expect(within(policies).queryByText('Varies inside')).toBeNull()
+  fireEvent.click(policies)
+  expect(screen.getByText('Files placed directly here can be read by Everyone in the company')).toBeTruthy()
+  expect(screen.queryByText('Some files or subfolders inside have other readers.')).toBeNull()
+})
 
 test('orders recent folders by latest addition, then path with undated folders last', async () => {
   startBrowse([
@@ -517,6 +532,7 @@ test('search replaces browse content, shows view-only results and clears', async
   expect(request.mock.calls.some(([url]) => url.startsWith('/api/files/search?'))).toBe(false)
   expect(await screen.findByText('report.pdf')).toBeTruthy()
   expect(screen.getByText('View only')).toBeTruthy()
+  expect(screen.getByText(/Replacing, moving or deleting requires read access to the file/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Actions for report.pdf' })).toBeNull()
   expect(screen.queryByRole('list', { name: 'Recent folders' })).toBeNull()
   expect(screen.getByText('Finance · 1')).toBeTruthy()

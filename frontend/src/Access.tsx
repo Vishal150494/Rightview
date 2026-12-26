@@ -175,10 +175,25 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
   const open = expanded.includes(node.path)
   const [editing, setEditing] = useState(false)
   const cache = useQueryClient()
-  const createdBy = node.folder?.created_by
+  const folder = node.folder
+  const createdBy = folder?.created_by
   const files = map.files.filter(file => file.folder === node.path)
-  const descendants = map.files.filter(file => file.folder === node.path || file.folder.startsWith(`${node.path}/`))
+  const below = `${node.path}/`
+  const descendants = map.files.filter(file => file.folder === node.path || file.folder.startsWith(below))
+  const subfolders = map.folders.filter(item => item.folder.startsWith(below))
   const hasOverride = descendants.some(file => file.override !== null)
+  const readers = folder?.readers ?? []
+  const audiences = [...descendants, ...subfolders].map(item => item.readers)
+  const otherReaders = [...new Set(audiences.flat().filter(name => !readers.includes(name)))].sort()
+  const hasClosed = audiences.some(inside => readers.some(name => !inside.includes(name)))
+  const hasOtherAdders = subfolders.some(item => item.adders.some(name => !folder?.adders.includes(name)))
+  const readFrom = folder?.read_from
+  const addFrom = folder?.add_from
+  let ruleSource = ''
+  if ((readFrom && readFrom !== node.path) || (addFrom && addFrom !== node.path)) {
+    ruleSource = readFrom === addFrom ? ` Rule from ${readFrom}.`
+      : `${readFrom && readFrom !== node.path ? ` Read rule from ${readFrom}.` : ''}${addFrom && addFrom !== node.path ? ` Add rule from ${addFrom}.` : ''}`
+  }
 
   const pill = 'inline-flex h-6 items-center rounded-full px-2 text-xs font-medium'
   const cell = 'px-[14px] py-3 align-top lg:px-2.5'
@@ -191,17 +206,25 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
           <span className="sr-only">{descendants.length} {descendants.length === 1 ? 'file' : 'files'}{hasOverride && ' Override'}</span>
         </button>
       </td>
-      <td className={cell}><div className="flex flex-wrap gap-1">{node.folder?.read_grants.length ? node.folder.read_grants.map(grant => <span key={grant} className={`${pill} ${grant === 'everyone' ? 'bg-warning-soft text-warning-foreground' : 'bg-secondary text-secondary-foreground'}`}>{plain(grant)}</span>) : <span className={`${pill} bg-muted text-muted-foreground`}>Nobody</span>}{createdBy && <span className={`${pill} bg-muted text-foreground`}>Created by {createdBy}</span>}</div></td>
+      <td className={cell}><div className="flex flex-wrap gap-1">{folder?.read_grants.length ? folder.read_grants.map(grant => <span key={grant} className={`${pill} ${grant === 'everyone' ? 'bg-warning-soft text-warning-foreground' : 'bg-secondary text-secondary-foreground'}`}>{plain(grant)}</span>) : <span className={`${pill} bg-muted text-muted-foreground`}>Nobody</span>}
+        {(otherReaders.length > 0 || hasClosed) && <span className={`${pill} bg-warning-soft text-warning-foreground`}>Varies inside</span>}
+        {createdBy && <span className={`${pill} bg-muted text-foreground`}>Created by {createdBy}</span>}</div></td>
       <td className={`${cell} whitespace-nowrap`}>{descendants.length} {descendants.length === 1 ? 'file' : 'files'}</td>
       <td className={cell}>{hasOverride ? <span className={`${pill} bg-warning-soft text-warning-foreground`}>Override</span> : <span className={`${pill} bg-muted text-muted-foreground`}>None</span>}</td>
     </tr>
     {open && <>
-      {node.folder && (node.folder.read_from === node.path || node.folder.add_from === node.path) && <tr className="border-t"><td colSpan={4} className={`${cell} text-xs text-muted-foreground`}>Can read: {grants(node.folder.read_grants)}. Can add: {grants(node.folder.add_grants)}.
-        {createdBy && <> Created in the app by {createdBy}. <Button variant="outline" className="ml-1" onClick={() => setEditing(true)}>Edit access</Button>
+      <tr className="border-t"><td colSpan={4} className={`${cell} space-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere]`}>
+        <p>{folder && (readFrom || addFrom)
+          ? `Files placed directly in this folder: ${grants(folder.read_grants)} can read. ${grants(folder.add_grants)} can add.${ruleSource}`
+          : 'No folder rule: nobody can read or add files here.'}</p>
+        {otherReaders.length > 0 && <p>Some files or subfolders inside can also be read by: {otherReaders.join(', ')}.</p>}
+        {hasClosed && <p>Some files or subfolders inside are closed to some of these readers.</p>}
+        {hasOtherAdders && <p>Other people can add files in some subfolders.</p>}
+        {createdBy && <>Created in the app by {createdBy}. <Button variant="outline" className="ml-1" onClick={() => setEditing(true)}>Edit access</Button>
           <EditFolderAccess folder={node.path} open={editing} onOpenChange={setEditing}
             onSaved={() => Promise.all([cache.invalidateQueries({ queryKey: ['admin', 'map'] }), cache.invalidateQueries({ queryKey: ['admin', 'status'] })])} />
           <DeleteFolder folder={node.path} empty={!descendants.length && !node.children.length}
-            onDeleted={() => cache.invalidateQueries({ queryKey: ['admin', 'map'] })} /></>}</td></tr>}
+            onDeleted={() => cache.invalidateQueries({ queryKey: ['admin', 'map'] })} /></>}</td></tr>
       {files.map(file => <tr key={file.file_id} className="border-t"><td colSpan={4} className={cell}>
         <button type="button" aria-label={file.name} onClick={() => select(file.file_id)} className="flex min-h-11 items-center gap-2 text-left hover:text-primary focus-visible:outline-2" style={{ paddingLeft: `${node.path.split('/').length * 16}px` }}>
           <span className="font-mono [overflow-wrap:anywhere]">{file.name}</span>
@@ -277,7 +300,7 @@ export default function Access() {
   }
 
   return <section className="min-w-0 space-y-6">
-    <div className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-[28px] leading-9 font-semibold">Access</h1><p className="text-[15px] text-muted-foreground">Who can read each folder, from the folder rules file and folders created in Rightview. Admins never see what files say.</p></div><div className="flex items-center gap-3">{status.data && <span className={`inline-flex h-6 items-center rounded-full px-3 text-xs font-medium ${status.data.problems.length ? 'bg-destructive-soft text-destructive' : 'bg-success-soft text-success'}`}>{status.data.problems.length ? `${status.data.problems.length} problems` : 'No problems'}</span>}{status.data?.rules_valid !== false && reloadControl}</div></div>
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-[28px] leading-9 font-semibold">Access</h1><p className="text-[15px] text-muted-foreground">Who can read files placed directly in each folder. Admins never see what files say.</p></div><div className="flex items-center gap-3">{status.data && <span className={`inline-flex h-6 items-center rounded-full px-3 text-xs font-medium ${status.data.problems.length ? 'bg-destructive-soft text-destructive' : 'bg-success-soft text-success'}`}>{status.data.problems.length ? `${status.data.problems.length} problems` : 'No problems'}</span>}{status.data?.rules_valid !== false && reloadControl}</div></div>
     {map.data && <div className="flex flex-wrap items-center gap-6 rounded-[14px] border bg-card p-5 shadow-card"><div className="w-full max-w-[380px]"><AccessMap /></div><div><h2 className="text-xl font-semibold">Access map</h2><p className="text-muted-foreground">{map.data.folders.length} folders, {map.data.files.length} files, {map.data.files.filter(file => file.override !== null).length} file-level overrides</p></div></div>}
     {reloadError && <Alert variant="destructive"><AlertDescription>{reloadError}</AlertDescription></Alert>}
     {report && (report.ok ? <section className="space-y-2 text-sm [overflow-wrap:anywhere]">
@@ -294,8 +317,8 @@ export default function Access() {
         const summary = [[gainedRead, 'gained read'], [lostRead, 'lost read'], [gainedAdd, 'gained add'], [lostAdd, 'lost add']] as const
         return <details key={path} className="group min-w-0 rounded-[14px] border bg-card p-2 shadow-card [overflow-wrap:anywhere]">
           <summary className="flex min-h-11 cursor-pointer items-center"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-2 h-4 w-4 shrink-0 group-open:rotate-90"><path d="m9 18 6-6-6-6"/></svg>{path}: {summary.filter(([names]) => names.length).map(([names, action]) => `${names.length} ${action} access`).join(', ') || 'Files affected'}</summary>
-          {!!gainedRead.length && <p>Can now read: {gainedRead.join(', ')}</p>}
-          {!!lostRead.length && <p>Can no longer read: {lostRead.join(', ')}</p>}
+          {!!gainedRead.length && <p>Can now read files placed directly here: {gainedRead.join(', ')}</p>}
+          {!!lostRead.length && <p>Can no longer read files placed directly here: {lostRead.join(', ')}</p>}
           {!!gainedAdd.length && <p>Can now add: {gainedAdd.join(', ')}</p>}
           {!!lostAdd.length && <p>Can no longer add: {lostAdd.join(', ')}</p>}
           <p>Files affected ({files.length}): {files.map(file => file.name).join(', ') || 'None'}</p>

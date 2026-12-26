@@ -332,6 +332,7 @@ class UploadFolder:
     folder: str
     everyone: bool
     readers: list[str]
+    readers_vary: bool
     personal_owner: str | None
     file_count: int
     total_files: int
@@ -622,7 +623,7 @@ def _access_map():
     names = [item["username"] for item in users]
     files = store.access_files()
     folders = set()
-    for path in access.rule_folders() + [row["folder"] for row in files]:
+    for path in access.rule_folders() + [row["folder"] for row in files] + list(store.created_folders()):
         parts = path.split("/")
         folders.update("/".join(parts[:n]) for n in range(1, len(parts) + 1))
     entries = []
@@ -733,7 +734,7 @@ def _addable_folders(username, files, created_folders):
     return sorted(folder for folder in candidates if access.may_add(username, folder))
 
 
-def _upload_folder(username, folder, files, created_at):
+def _upload_folder(username, folder, files, created_at, addable_folders=()):
     audience = _folder_audience(username, folder)
     # Counts and dates only include files the asker may read (D80), so an add-only folder
     # does not reveal how many files others put there.
@@ -743,7 +744,12 @@ def _upload_folder(username, folder, files, created_at):
     direct = [row for row in readable if row["folder"] == folder]
     last_added_at = max((row["added_at"] for row in readable if row["added_at"] is not None),
                         default=created_at)
-    return UploadFolder(folder, audience.everyone, audience.readers, access.personal_owner(folder + "/x"),
+    # Only readable files and listed upload destinations may affect the flag (D94).
+    usernames = [user["username"] for user in access.users_snapshot()]
+    readers_vary = any(access.rule_for(child, "read")[2] != audience.readers
+                       for child in addable_folders if child.startswith(folder + "/")) or any(
+        _access_file(row, usernames).readers != audience.readers for row in readable)
+    return UploadFolder(folder, audience.everyone, audience.readers, readers_vary, access.personal_owner(folder + "/x"),
                         len(direct), len(readable), last_added_at, created_at is not None,
                         access.created_by(folder) == username,
                         created_at is not None and (access.created_by(folder) == username or
@@ -1189,8 +1195,8 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
         with _file_operation(request):
             files = store.access_files()
             created = store.created_folders()
-            return [_upload_folder(user.username, folder, files, created.get(folder))
-                    for folder in _addable_folders(user.username, files, created)]
+            folders = _addable_folders(user.username, files, created)
+            return [_upload_folder(user.username, folder, files, created.get(folder), folders) for folder in folders]
 
     @app.post("/api/folders", status_code=201, responses={409: {"model": ConflictDetail}})
     def create_folder(body: CreateFolderBody, request: Request,
@@ -1203,8 +1209,10 @@ def create_app(embedder, rules_path, model=None, *, static_dir=None):
                     raise HTTPException(422, "Only a top-level folder can have its own readers.")
                 if not access.may_add(user.username, folder):
                     raise HTTPException(403, "Adding folders here is not allowed")
+                files = store.access_files()
+                folders = _addable_folders(user.username, files, store.created_folders())
                 created_at = store.create_folder(user.username, folder)
-                return _upload_folder(user.username, folder, [], created_at)
+                return _upload_folder(user.username, folder, files, created_at, folders)
             validate_top_name(folder)
             if folder != folder.strip():
                 raise HTTPException(422, "Folder names cannot start or end with a space.")

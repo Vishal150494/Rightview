@@ -39,7 +39,7 @@ On December 15, Rightview was asked the 12 questions from the test and one more,
 
 ## What it does
 
-- **Answers with sources.** Each answer names the file and page it came from.
+- **Answers with sources.** Answers supported by the documents name the source file and page.
 - **Follows folder access.** A folder's rule decides who can read its files. An admin can override a single file.
 - **Lets teams add their own files.** People with upload rights add, replace, move and delete PDFs in the browser.
 - **Keeps the admin out of the documents.** The admin manages people and access, but can't open files, search or ask.
@@ -77,21 +77,26 @@ ollama pull qwen2.5:7b
 ollama pull nomic-embed-text
 ```
 
-**3. Install the Python packages.**
+**3. Install the Python packages.** This creates a virtual environment, a private folder called `.venv` for the packages, and activates it.
 
 ```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 py -3.13 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt -c constraints.txt
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt -c constraints.txt
 ```
 
-If `py` can't find Python 3.13, run `python --version`. If that shows 3.13, use `python -m venv .venv` for the first command.
+- The first command lets this PowerShell window run local scripts, which `Activate.ps1` and `npm` need. It ends when you close the window.
+- If `py` can't find Python 3.13, run `python --version`. If that shows 3.13, use `python -m venv .venv` for the second command.
+- When it is active, the prompt starts with `(.venv)`. In a new window, go to the project folder and run the first and third commands again.
+- If your company blocks scripts, skip the first and third commands. Then write `.venv\Scripts\python` instead of `python`, and `npm.cmd` instead of `npm`.
 
 **4. Build the website.**
 
 ```powershell
 cd frontend
-npm.cmd ci
-npm.cmd run build
+npm ci
+npm run build
 cd ..
 ```
 
@@ -99,7 +104,7 @@ cd ..
 
 ```powershell
 Copy-Item .env.example .env
-.venv\Scripts\python -c "import secrets; print(secrets.token_hex(32))"
+python -c "import secrets; print(secrets.token_hex(32))"
 notepad .env
 ```
 
@@ -113,7 +118,7 @@ Git ignores `.env`. Never commit or share it.
 **6. Load the demo company.** It has 17 made-up documents.
 
 ```powershell
-.venv\Scripts\python -m scripts.setup_demo
+python -m scripts.setup_demo
 ```
 
 It should end with:
@@ -132,14 +137,14 @@ finance_user 9
 **7. Start Rightview.**
 
 ```powershell
-.venv\Scripts\python -m rightview
+python -m rightview
 ```
 
 Wait for `Rightview ready: 17 ready, 0 problems`, then open <http://127.0.0.1:8000>. Press Ctrl+C in PowerShell to stop it.
 
 ### Linux
 
-Use `python3.13 -m venv .venv` in step 3, `npm` instead of `npm.cmd`, and `cp` and any text editor in step 5. Everywhere else, write `.venv/bin/python` instead of `.venv\Scripts\python`.
+In step 3, skip `Set-ExecutionPolicy`, create the environment with `python3.13 -m venv .venv` and activate it with `source .venv/bin/activate`. In step 5, use `cp` instead of `Copy-Item` and any text editor instead of `notepad`. All other commands are the same.
 
 ## Try it
 
@@ -172,12 +177,23 @@ One of the 17 files is in a folder without a rule, so nobody can read it. That i
 
 The AI model doesn't decide who may see what. The server does, before the model gets any text.
 
-1. **Rules come from folders.** The most specific folder rule wins. A file with no applicable folder rule or override is closed to everyone.
-2. **Search looks only in files you may read.** Text from other files never reaches the model.
-3. **Access is checked again** before and during the answer. If it changed in the meantime, the answer is withdrawn, but the person may already have read streamed text.
-4. **Broken rules close everything.** If an invalid rules file is loaded, nobody can read anything until it is fixed. Rightview also won't start with one.
+1. **Rules come from folders.** A folder can have one rule for reading and one for adding files. The most specific rule wins, so Rohan can read his own payslip folder but nothing else in HR. A file without any rule is closed to everyone.
+2. **One file can have its own access.** The admin can replace the folder's read rule for a single file.
+3. **Search looks only in files you may read.** Text from other files never reaches the model. New access applies to the next question, without indexing the files again.
+4. **"My" means you.** A question about "my pay" searches shared documents and your own personal folder. It also searches another person's personal folder if the question contains that folder's name, such as "Ananya", and you may read it. HR doesn't get someone else's payslip by asking for "my" pay.
+5. **Access is checked again** before and during the answer, and each time a saved answer is loaded. If it changed, the answer is withdrawn or hidden, but the person may already have read part of it. A question belongs to the account that asked it. A new account with the same username gets nothing from it.
+6. **A refusal reveals nothing.** When Rightview cannot answer from accessible documents, the refusal does not distinguish a closed document from one that does not exist.
+7. **Admins read nothing.** An admin account can't open files, search, ask or add files. No rule can change that.
+8. **Changing files needs both rights.** To replace, move or delete a file, you must be able to read it and add to its folder. Moving a file also needs add rights at the destination. Putting a file where everyone can read it needs an extra confirmation.
+9. **Broken rules close everything.** If an invalid rules file is loaded, nobody can read anything until it is fixed. Rightview also won't start with one.
+10. **Accepted questions and file changes are logged.** If the audit log can't be written, the request stops.
 
-The admin's **Leak report** runs 26 fixed questions against the demo company. It flags forbidden files, and known names and figures from them. It can miss a leak that is worded differently, so it is a test, not a proof. The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
+The admin can test this on the **Leak report** page:
+
+- The **leak check** uses 26 fixed questions about the demo company. It flags forbidden files, and known names and figures from them. The quick check looks only at what search finds. The full check also asks the answer model. It can miss a leak that is worded differently, so it is a test, not a proof.
+- The **access self-test** works with your own files. It searches as every non-admin account and flags any file that the account may not read. It doesn't use the answer model.
+
+The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
 
 ## Settings
 
@@ -204,6 +220,7 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 | What you see | What to do |
 | --- | --- |
 | `Set RIGHTVIEW_SESSION_SECRET to at least 32 characters` | Fill in the secret in `.env` (step 5) and start from the project folder |
+| `No module named …` | Activate the virtual environment (step 3) |
 | `No user accounts` | Load the demo (step 6) |
 | `Could not obtain valid local embeddings` while loading the demo | Start Ollama, check that `ollama list` shows `nomic-embed-text`, then repeat step 6 |
 | The page shows `Frontend not built` | Build the website (step 4), then reload the page |
@@ -216,7 +233,9 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 
 - Documents and chat history are stored unencrypted. Let only the Windows or Linux account that runs Rightview open the data folder.
 - An admin can't open documents, but could reset a person's password and sign in as them. The reset is in the audit log.
-- Anyone who can edit the rules file, or create accounts, can give themselves access. Someone other than the admin should review the audit log.
+- Anyone who can edit the rules file, or create accounts, can give themselves access.
+- The audit log records accepted questions as submitted, and admins can read them.
+- Only admins can read, export or clear the audit log. Clearing it leaves an entry with the admin's name and the number of deleted entries.
 - The network connection is plain HTTP, without encryption.
 - Five wrong passwords lock a username for 60 seconds, so anyone on the network can briefly lock someone out.
 - Keep Ollama's debug logging off. It can record questions and document text.
@@ -226,23 +245,32 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 - Answers come from an AI model and can be wrong. Check the source.
 - In our tests, the model gave the wrong total for the Kalyani Bearings purchase order in the demo: the subtotal (Rs. 1,09,600) instead of the total with GST (Rs. 1,29,328).
 - Each question is answered on its own. Follow-up questions don't see earlier ones.
-- Answers are written one at a time, so several people asking at once have to wait. The queue can reject a question when full or after a long wait.
-- Scanned PDFs and PDFs requiring a non-empty password can't be read.
+- Answers are written one at a time. Four more questions can wait, for up to five minutes each. Rightview says it is busy when the queue is full or a wait expires.
+- Only PDFs with real text work. Scanned PDFs and PDFs that need a password can't be read.
+- Rightview is made and tested for English. A question can have up to 500 characters.
+- The model sees only a few short excerpts, three by default. Long lists, totals over many files and summaries of a whole document can be incomplete.
+- If two files disagree, the answer may give only one value, especially when their names differ.
+- Text inside a document can mislead the model. Rightview still sends only excerpts from files the person may read.
 
 **Files and setup**
 
-- Other work waits while an uploaded file is being indexed.
+- One installation is for one company.
+- There is no built-in backup. Stop Rightview and copy the data folder.
+
+- File operations and access checks can wait while an uploaded file is being indexed.
 - A delete can remove a file that someone replaced while the confirmation was open.
 - Who can read a folder from the rules file is changed by editing that file, not in the app. Then the admin reloads the rules on the Access page.
 - There is no setup for a first admin outside the demo. The demo script creates the first accounts.
-- Older versions can't open a data folder that this version has used. Keep a backup before you update.
+- After a catalog upgrade, older versions may be unable to open the data folder. Keep a backup before you update.
 
 ## Tests
 
+Activate the virtual environment first (step 3).
+
 ```powershell
-.venv\Scripts\python -m pytest -q -n auto
+python -m pytest -q -n auto
 cd frontend
-npm.cmd test
+npm test
 ```
 
 These tests don't need Ollama. [GitHub Actions](.github/workflows/tests.yml) runs them on Windows and Linux, with browser tests on Linux, after every push that changes code or tests.

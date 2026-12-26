@@ -42,7 +42,7 @@ export default function Login() {
       <section className="flex flex-col justify-center gap-6 bg-brand-navy px-6 py-8 text-white md:px-14 md:py-12">
         <div className="flex items-center gap-3 text-[22px] font-semibold"><img src={mark} alt="" className="size-10" />Rightview</div>
         <h1 className="text-[40px] leading-[48px] font-semibold">See only what's yours to see.</h1>
-        <p className="text-[17px] leading-[27px] text-[#C6D0DD]">Every folder you can read is lit. Everything else stays dark, for you and for the model.</p>
+        <p className="text-[17px] leading-[27px] text-[#C6D0DD]">Every folder with files you can read is lit. Everything else stays dark, for you and for the model.</p>
         <img src={accessMap} alt="" className="w-full max-w-[560px] [@media(max-width:767px)_and_(max-height:639px)]:hidden" />
       </section>
       <section className="grid place-items-center p-6"><div className="w-full max-w-[400px] space-y-5">

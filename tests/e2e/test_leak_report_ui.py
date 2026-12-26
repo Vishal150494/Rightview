@@ -73,7 +73,7 @@ def test_empty_chat_map_shows_only_readable_folders(login, theme, width, height)
     names = lit_names(rohan)
     assert "HR" in names and "Policies" in names
     assert not {"Finance", "Archive"} & set(names)
-    label = "Folders you can read: " + ", ".join(names)
+    label = "Folders with files you can read: " + ", ".join(names)
     chart = rohan.get_by_role("img", name=label)
     expect(chart).to_be_visible()
     labels = chart.locator("text[data-label]").all_text_contents()
