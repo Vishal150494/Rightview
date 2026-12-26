@@ -32,6 +32,7 @@ Never open the repository's `.env` or data folder, and never print a password or
    - First run `git diff --stat origin/main -- . ":(exclude).agents"`. If it prints anything or fails, or if `origin/main` no longer matches the pinned commit, mark the tests as not run. Never switch branches.
    - Run the full suite with `python -m pytest -q -n auto` using the project virtual environment. On Windows run `.\.venv\Scripts\python.exe -m pytest -q -n auto` from the repository root.
    - If `frontend/` changed in the range, run `npm test` in `frontend` with Node 24. If Windows breaks the npm launcher on `&` in the checkout path and the test script is `vitest run`, run `node .\node_modules\vitest\vitest.mjs run` there.
+   - Run the suites one after the other, never at the same time. If a frontend test fails on a time limit, run that file once more on its own and report both results.
    - Record the result and counts for each suite that ran. Mark tests the sandbox blocked as “not run”. Count neither a pass nor a Rightview problem for them.
 
 4. If `README.md` changed since the starting commit, run `$check-readme` for the pinned version and add its findings. If it cannot check that version, report the check as not run.
