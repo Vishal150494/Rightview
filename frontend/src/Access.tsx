@@ -192,7 +192,7 @@ function FolderBranch({ node, map, expanded, toggle, select }: {
   let ruleSource = ''
   if ((readFrom && readFrom !== node.path) || (addFrom && addFrom !== node.path)) {
     ruleSource = readFrom === addFrom ? ` Rule from ${readFrom}.`
-      : `${readFrom ? ` Read rule from ${readFrom}.` : ''}${addFrom ? ` Add rule from ${addFrom}.` : ''}`
+      : `${readFrom && readFrom !== node.path ? ` Read rule from ${readFrom}.` : ''}${addFrom && addFrom !== node.path ? ` Add rule from ${addFrom}.` : ''}`
   }
 
   const pill = 'inline-flex h-6 items-center rounded-full px-2 text-xs font-medium'

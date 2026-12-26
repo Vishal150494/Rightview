@@ -184,10 +184,12 @@ test('reload report groups sorted folders and file-only changes with wrapped tex
 test('every open folder describes its direct rule and names inherited sources', async () => {
   const data = fixtures()
   const rule = { ...data.map.folders[1], folder: 'Finance', read_from: 'Finance', add_from: 'Finance', read_grants: ['role:Finance'], add_grants: ['role:Finance'] }
-  data.map.folders.push(rule, { ...rule, folder: 'Finance/Contracts' },
+  data.map.folders.push(rule, { ...rule, folder: 'Finance/Own', read_from: 'Finance/Own' }, { ...rule, folder: 'Finance/Contracts' },
     { ...rule, folder: 'Finance/Contracts/Current', add_from: 'Finance/Contracts' })
   start('/admin', admin, data)
   fireEvent.click(await screen.findByRole('button', { name: 'Folder Finance' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Folder Own' }))
+  expect(screen.getByText('Files placed directly in this folder: Finance can read. Finance can add. Add rule from Finance.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Folder Contracts' }))
   fireEvent.click(screen.getByRole('button', { name: 'Folder Current' }))
   expect(screen.getByText('Files placed directly in this folder: Finance can read. Finance can add.')).toBeTruthy()
