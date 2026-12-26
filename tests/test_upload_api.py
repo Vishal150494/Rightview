@@ -426,7 +426,8 @@ def test_create_folder(upload_client):
     audit = store.read_audit(action="folder")[0]
     assert [(row["username"], row["folder"], row["file_id"]) for row in audit] == [("meera", folder, None)]
     expected = {"folder": folder, "everyone": False, "readers": ["meera"], "personal_owner": "Kiran",
-                "file_count": 0, "total_files": 0, "last_added_at": audit[0]["occurred_at"], "created": True,
+                "file_count": 0, "total_files": 0, "readers_vary": False,
+                "last_added_at": audit[0]["occurred_at"], "created": True,
                 "can_edit_access": False, "can_delete": True}
     assert response.json() == expected
     assert expected in client.get("/api/upload/folders").json()
@@ -488,6 +489,49 @@ def test_folder_totals_count_only_readable_files_in_the_subtree(upload_client):
     hidden = next(row["added_at"] for row in store.access_files() if row["file_id"] == slip["file_id"])
     assert by_path["HR/Payslips"]["last_added_at"] < hidden
     assert by_path[PAYSLIPS]["last_added_at"] < hidden
+
+
+def test_folder_reader_variation_in_demo(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    folders = {row["folder"]: row["readers_vary"] for row in client.get("/api/upload/folders").json()}
+    assert {path for path, varies in folders.items() if varies} == {"HR", "HR/Payslips"}
+    assert folders["HR/Reviews"] is False
+    assert folders[PAYSLIPS] is False
+
+
+@pytest.mark.parametrize("case, varies", [
+    ("private subfolder", True), ("hidden subfolder", False), ("unmapped", False),
+    ("adds readers", True), ("removes readers", True), ("hidden file", False),
+])
+def test_folder_reader_variation_respects_visibility(upload_client, case, varies):
+    client, rules = upload_client
+    base = "HR/Scope"
+    audience = "role:HR" if case == "adds readers" else "everyone"
+    extra = {
+        "private subfolder": f"{base}/Inner/Child:\n  read: [role:HR]\n",
+        "hidden subfolder": f"{base}/Inner/Child:\n  read: [user:rohan]\n  add: []\n",
+        "unmapped": "Archive/Unmapped: {}\n",
+    }
+    rules.write_text(rules.read_text(encoding="utf-8") + f"\n{base}:\n  read: [{audience}]\n" + extra.get(case, ""),
+                     encoding="utf-8")
+    sign_in(client, "admin")
+    assert client.post("/api/admin/rules/reload").json()["ok"]
+    if case in {"adds readers", "removes readers", "hidden file"}:
+        sign_in(client, "meera")
+        file = add(client, folder=base, confirm="true")
+        sign_in(client, "admin")
+        grants = {"adds readers": ["user:meera", "user:rohan"], "removes readers": ["user:meera"],
+                  "hidden file": ["user:rohan"]}[case]
+        assert client.put(f"/api/admin/files/{file['file_id']}/override", json={"grants": grants}).status_code == 200
+    sign_in(client, "meera")
+    folders = {row["folder"]: row for row in client.get("/api/upload/folders").json()}
+    assert "Archive/Unmapped" not in folders
+    assert folders[base]["readers_vary"] is varies
+    if case in {"private subfolder", "hidden subfolder"}:
+        response = client.post("/api/folders", json={"folder": f"{base}/Inner"})
+        assert response.status_code == 201
+        assert response.json()["readers_vary"] is varies
 
 
 def test_audience_usernames_list_the_accounts_that_can_read(upload_client):

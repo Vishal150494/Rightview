@@ -1280,6 +1280,8 @@ export interface components {
             personal_owner: string | null;
             /** Readers */
             readers: string[];
+            /** Readers Vary */
+            readers_vary: boolean;
             /** Total Files */
             total_files: number;
         };
