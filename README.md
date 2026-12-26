@@ -39,7 +39,7 @@ On December 15, Rightview was asked the 12 questions from the test and one more,
 
 ## What it does
 
-- **Answers with sources.** Each answer names the file and page it came from.
+- **Answers with sources.** Answers supported by the documents name the source file and page.
 - **Follows folder access.** A folder's rule decides who can read its files. An admin can override a single file.
 - **Lets teams add their own files.** People with upload rights add, replace, move and delete PDFs in the browser.
 - **Keeps the admin out of the documents.** The admin manages people and access, but can't open files, search or ask.
@@ -190,7 +190,7 @@ The AI model doesn't decide who may see what. The server does, before the model 
 
 The admin can test this on the **Leak report** page:
 
-- The **leak check** asks 26 fixed questions about the demo company. It flags forbidden files, and known names and figures from them. It can miss a leak that is worded differently, so it is a test, not a proof.
+- The **leak check** uses 26 fixed questions about the demo company. The quick check tests retrieval. The full check also asks the answer model and flags forbidden files and known names and figures from them. It can miss a leak that is worded differently, so it is a test, not a proof.
 - The **access self-test** works with your own files. It searches as every non-admin account and flags any file that the account may not read. It doesn't use the answer model.
 
 The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
@@ -243,7 +243,7 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 **Answers**
 
 - Answers come from an AI model and can be wrong. Check the source.
-- In our tests, the model gave the wrong total for the Kalyani Bearings purchase order in the demo: the subtotal (Rs. 1,09,600) instead of the total with GST (Rs. 1,29,328).
+- For the Kalyani Bearings purchase order in the demo, check that the total includes GST. The subtotal is Rs. 1,09,600 and the total is Rs. 1,29,328.
 - Each question is answered on its own. Follow-up questions don't see earlier ones.
 - Answers are written one at a time. Four more questions can wait, for up to five minutes each. Rightview says it is busy when the queue is full or a wait expires.
 - Only PDFs with real text work. Scanned PDFs and PDFs that need a password can't be read.
@@ -257,11 +257,11 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 - One installation is for one company.
 - There is no built-in backup. Stop Rightview and copy the data folder.
 
-- Other work waits while an uploaded file is being indexed.
+- File operations and access checks can wait while an uploaded file is being indexed.
 - A delete can remove a file that someone replaced while the confirmation was open.
 - Who can read a folder from the rules file is changed by editing that file, not in the app. Then the admin reloads the rules on the Access page.
 - There is no setup for a first admin outside the demo. The demo script creates the first accounts.
-- Older versions can't open a data folder that this version has used. Keep a backup before you update.
+- After a catalog upgrade, older versions may be unable to open the data folder. Keep a backup before you update.
 
 ## Tests
 
