@@ -623,7 +623,7 @@ def _access_map():
     names = [item["username"] for item in users]
     files = store.access_files()
     folders = set()
-    for path in access.rule_folders() + [row["folder"] for row in files]:
+    for path in access.rule_folders() + [row["folder"] for row in files] + list(store.created_folders()):
         parts = path.split("/")
         folders.update("/".join(parts[:n]) for n in range(1, len(parts) + 1))
     entries = []

@@ -500,6 +500,17 @@ def test_folder_reader_variation_in_demo(upload_client):
     assert folders[PAYSLIPS] is False
 
 
+def test_access_page_lists_empty_folders_created_in_the_app(upload_client):
+    client, _ = upload_client
+    sign_in(client, "meera")
+    assert client.post("/api/folders", json={"folder": "HR/New/Empty"}).status_code == 201
+    sign_in(client, "admin")
+    folders = {row["folder"]: row for row in client.get("/api/admin/access-map").json()["folders"]}
+    for folder in ("HR/New", "HR/New/Empty"):
+        assert folders[folder]["readers"] == folders[folder]["adders"] == ["meera"]
+        assert folders[folder]["read_from"] == folders[folder]["add_from"] == "HR"
+
+
 @pytest.mark.parametrize("case, varies", [
     ("private subfolder", True), ("hidden subfolder", False), ("unmapped", False),
     ("adds readers", True), ("removes readers", True), ("hidden file", False),
