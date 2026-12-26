@@ -75,6 +75,7 @@ test('the empty chat shows the map from /api/me/access-map', async () => {
   render(<App />)
   const map = await screen.findByRole('img', { name: 'Folders with files you can read: HR, Policies' })
   expect(screen.getByText('Lit: has files you can read')).toBeTruthy()
+  expect(screen.queryByText(/locked for you/)).toBeNull()
   expect(labels(map)).toEqual(['HR', 'Policies'])
   expect(request.mock.calls.filter(([url]) => url === '/api/me/access-map')).toHaveLength(1)
 })

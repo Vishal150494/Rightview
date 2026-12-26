@@ -293,7 +293,7 @@ export default function Chat({ username, visible }: { username: string, visible:
         }}>Show earlier questions</Button>}
       {!turns.length && <div className="mx-auto space-y-4 text-center">
         <AccessMap className="mx-auto w-full max-w-[560px]" />
-        <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-sm"><span className="inline-flex items-center gap-2"><span className="size-3 rounded-sm bg-primary" />Lit: has files you can read</span><span className="inline-flex items-center gap-2"><span className="size-3 rounded-sm border border-dashed border-input" />Dark: locked for you</span></div>
+        <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-sm"><span className="inline-flex items-center gap-2"><span className="size-3 rounded-sm bg-primary" />Lit: has files you can read</span></div>
         <p className="text-[40px] leading-[48px] font-semibold">Ask about any document you can see</p>
       <p className="text-sm leading-6 text-muted-foreground">
         Each question is answered on its own. Your questions and answers are saved until you delete them.
