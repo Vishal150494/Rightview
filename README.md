@@ -180,7 +180,7 @@ The AI model doesn't decide who may see what. The server does, before the model 
 1. **Rules come from folders.** A folder can have one rule for reading and one for adding files. The most specific rule wins, so Rohan can read his own payslip folder but nothing else in HR. A file without any rule is closed to everyone.
 2. **One file can have its own access.** The admin can replace the folder's read rule for a single file.
 3. **Search looks only in files you may read.** Text from other files never reaches the model. New access applies to the next question, without indexing the files again.
-4. **"My" means you.** A question about "my pay" searches shared documents, your own personal folder and those of people you name, if you may read them. HR doesn't get someone else's payslip by asking for "my" pay.
+4. **"My" means you.** A question about "my pay" searches shared documents and your own personal folder. It also searches another person's personal folder if the question contains that folder's name, such as "Ananya", and you may read it. HR doesn't get someone else's payslip by asking for "my" pay.
 5. **Access is checked again** before and during the answer, and each time a saved answer is loaded. If it changed, the answer is withdrawn or hidden, but the person may already have read part of it. A question belongs to the account that asked it. A new account with the same username gets nothing from it.
 6. **A refusal reveals nothing.** When Rightview cannot answer from accessible documents, the refusal does not distinguish a closed document from one that does not exist.
 7. **Admins read nothing.** An admin account can't open files, search, ask or add files. No rule can change that.
