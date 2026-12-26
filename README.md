@@ -236,6 +236,8 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 - Anyone who can edit the rules file, or create accounts, can give themselves access.
 - The audit log records accepted questions as submitted, and admins can read them.
 - Only admins can read, export or clear the audit log. Clearing it leaves an entry with the admin's name and the number of deleted entries.
+- Names must be unique. Someone who can add files can therefore learn that a file or folder name is already taken, even if they can't see that file or folder. They don't learn what is in it or who can read it.
+- If a folder can't be deleted because it holds a file you can't see, the refusal shows that something is in there.
 - The network connection is plain HTTP, without encryption.
 - Five wrong passwords lock a username for 60 seconds, so anyone on the network can briefly lock someone out.
 - Keep Ollama's debug logging off. It can record questions and document text.
@@ -243,7 +245,7 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 **Answers**
 
 - Answers come from an AI model and can be wrong. Check the source.
-- In our tests, the model gave the wrong total for the Kalyani Bearings purchase order in the demo: the subtotal (Rs. 1,09,600) instead of the total with GST (Rs. 1,29,328).
+- In our manual test runs, which are not recorded in this repository, the model gave the wrong total for the Kalyani Bearings purchase order in the demo: the subtotal (Rs. 1,09,600) instead of the total with GST (Rs. 1,29,328).
 - Each question is answered on its own. Follow-up questions don't see earlier ones.
 - Answers are written one at a time. Four more questions can wait, for up to five minutes each. Rightview says it is busy when the queue is full or a wait expires.
 - Only PDFs with real text work. Scanned PDFs and PDFs that need a password can't be read.
@@ -286,6 +288,7 @@ Some examples:
 | Build | Added the private chat history, which checks access again each time an old answer is opened | [419aa72](https://github.com/Vishal150494/Rightview/commit/419aa72) |
 | Audit | Checked the whole repository without changing it, using the Ponytail plugin, then fixed seven of the problems it found and added tests | [83d2526](https://github.com/Vishal150494/Rightview/commit/83d2526) |
 | Review | Found with `/review` that a waiting question from a removed account could use the files of a new account with the same username, then fixed it and added a test | [288a158](https://github.com/Vishal150494/Rightview/commit/288a158) |
+| Automate | Wrote a skill that checks new changes on `main` for access leaks. Its first run found no leak, but two limits that were missing from this README | [check-access](.agents/skills/check-access/SKILL.md) |
 | Document | Checked this README with two subagents: one compared it with the code, the other followed the setup as a first-time user. A skill repeats the check | [check-readme](.agents/skills/check-readme/SKILL.md) |
 | Release | Wrote the script that builds the release zip, and its tests | [build_release.py](scripts/build_release.py) |
 
