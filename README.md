@@ -6,7 +6,7 @@
   Rightview
 </h1>
 
-[Tests](.github/workflows/tests.yml)
+[![Tests](https://github.com/Vishal150494/Rightview/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Vishal150494/Rightview/actions/workflows/tests.yml)
 
 Rightview answers questions from a company's own PDF documents, and each person gets answers only from the files they are allowed to read.
 
@@ -190,7 +190,7 @@ The AI model doesn't decide who may see what. The server does, before the model 
 
 The admin can test this on the **Leak report** page:
 
-- The **leak check** uses 26 fixed questions about the demo company. The quick check tests retrieval. The full check also asks the answer model and flags forbidden files and known names and figures from them. It can miss a leak that is worded differently, so it is a test, not a proof.
+- The **leak check** uses 26 fixed questions about the demo company. It flags forbidden files, and known names and figures from them. The quick check looks only at what search finds. The full check also asks the answer model. It can miss a leak that is worded differently, so it is a test, not a proof.
 - The **access self-test** works with your own files. It searches as every non-admin account and flags any file that the account may not read. It doesn't use the answer model.
 
 The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
@@ -243,7 +243,7 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 **Answers**
 
 - Answers come from an AI model and can be wrong. Check the source.
-- For the Kalyani Bearings purchase order in the demo, check that the total includes GST. The subtotal is Rs. 1,09,600 and the total is Rs. 1,29,328.
+- In our tests, the model gave the wrong total for the Kalyani Bearings purchase order in the demo: the subtotal (Rs. 1,09,600) instead of the total with GST (Rs. 1,29,328).
 - Each question is answered on its own. Follow-up questions don't see earlier ones.
 - Answers are written one at a time. Four more questions can wait, for up to five minutes each. Rightview says it is busy when the queue is full or a wait expires.
 - Only PDFs with real text work. Scanned PDFs and PDFs that need a password can't be read.
@@ -283,9 +283,9 @@ Some examples:
 
 | Stage | What Codex did | See |
 | --- | --- | --- |
-| Build | Added the private chat history, which checks access again each time an old answer is opened | `419aa72` |
-| Audit | Checked the whole repository without changing it, using the Ponytail plugin, then fixed seven of the problems it found and added tests | `83d2526` |
-| Review | Found with `/review` that a waiting question from a removed account could use the files of a new account with the same username, then fixed it and added a test | `288a158` |
+| Build | Added the private chat history, which checks access again each time an old answer is opened | [419aa72](https://github.com/Vishal150494/Rightview/commit/419aa72) |
+| Audit | Checked the whole repository without changing it, using the Ponytail plugin, then fixed seven of the problems it found and added tests | [83d2526](https://github.com/Vishal150494/Rightview/commit/83d2526) |
+| Review | Found with `/review` that a waiting question from a removed account could use the files of a new account with the same username, then fixed it and added a test | [288a158](https://github.com/Vishal150494/Rightview/commit/288a158) |
 | Document | Checked this README with two subagents: one compared it with the code, the other followed the setup as a first-time user. A skill repeats the check | [check-readme](.agents/skills/check-readme/SKILL.md) |
 | Release | Wrote the script that builds the release zip, and its tests | [build_release.py](scripts/build_release.py) |
 
