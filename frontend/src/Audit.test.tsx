@@ -71,6 +71,7 @@ test('renders audit action details', async () => {
     { action: 'audit_clear', details: { deleted: 3, up_to_id: 7 } },
     { action: 'remove', details: { override: ['everyone'] } },
     { action: 'delete', details: { override: [] } },
+    { action: 'folder', details: { readers: ['meera'], adders: ['meera'], everyone: false } },
     { action: 'move', details: { custom: 'value' }, folder: 'HR', name: 'a.pdf', new_folder: 'Finance' },
   ].map((row, index) => ({ ...entry, ...row, id: 20 - index, question: null }))
   vi.stubGlobal('fetch', async (url: string) => {
@@ -80,7 +81,7 @@ test('renders audit action details', async () => {
     return Response.json({ entries: rows, next_before: null })
   })
   render(<App />)
-  for (const text of ['folder rule → HR', 'removed HR', 'ok, 2 folders and 3 files changed', 'failed', 'deleted 3 entries up to #7', 'override was Everyone', 'override was Nobody', 'HR/a.pdf → Finance', '{"custom":"value"}']) {
+  for (const text of ['folder rule → HR', 'removed HR', 'ok, 2 folders and 3 files changed', 'failed', 'deleted 3 entries up to #7', 'override was Everyone', 'override was Nobody', 'created: files placed directly here can be read by meera. Can add: meera', 'HR/a.pdf → Finance', '{"custom":"value"}']) {
     expect((await screen.findAllByText(text)).length).toBeGreaterThan(0)
   }
 })

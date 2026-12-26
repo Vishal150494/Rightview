@@ -12,8 +12,13 @@ from tests.e2e.helpers import no_sideways_scroll
 def test_access_scroll_does_not_extend_past_app(login):
     admin = login("admin", 1280, 800)
     folders = admin.get_by_role("table", name="Folders")
+    expect(folders.get_by_text("Varies inside", exact=True)).to_have_count(1)
     folders.get_by_role("button", name="Folder HR").click()
+    expect(folders.get_by_text("Varies inside", exact=True)).to_have_count(2)
+    expect(folders.get_by_text("Some files or subfolders inside can also be read by: ananya, rohan.").first).to_be_visible()
     folders.get_by_role("button", name="Folder Payslips").click()
+    expect(folders.get_by_text("Files placed directly in this folder: HR can read. HR can add. Rule from HR.")).to_be_visible()
+    expect(folders.get_by_text("Varies inside", exact=True)).to_have_count(2)
     box = folders.locator("xpath=..")
     assert box.evaluate("e => e.scrollHeight > e.clientHeight")
     admin.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")

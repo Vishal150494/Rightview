@@ -47,7 +47,7 @@ function details(entry: Entry) {
   if (entry.action === 'export') return `${d.start} to ${d.end}, ${d.rows} rows`
   if (['user_add', 'user_remove', 'password_reset', 'password_change'].includes(entry.action)) return String(d.username)
   if (entry.action === 'folder' && d.deleted) return 'folder deleted'
-  if (entry.action === 'folder' && 'readers' in d) return `${'before' in d ? 'access changed' : 'created'}: read ${d.everyone ? 'Everyone' : list(d.readers)}; add ${list(d.adders)}`
+  if (entry.action === 'folder' && 'readers' in d) return `${'before' in d ? 'access changed' : 'created'}: files placed directly here can be read by ${d.everyone ? 'Everyone' : list(d.readers)}. Can add: ${list(d.adders)}`
   if ((entry.action === 'remove' || entry.action === 'delete') && 'override' in d) return `override was ${list(d.override)}`
   return JSON.stringify(d)
 }

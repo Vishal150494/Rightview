@@ -13,7 +13,7 @@ function labels(svg: Element) {
 
 test('draws one labelled block per readable folder and four unlabelled decorative blocks', () => {
   render(<AccessMapPicture folders={[folder('HR', 2), folder('Policies', 5)]} />)
-  const map = screen.getByRole('img', { name: 'Folders you can read: HR, Policies' })
+  const map = screen.getByRole('img', { name: 'Folders with files you can read: HR, Policies' })
   expect(labels(map)).toEqual(['HR', 'Policies'])
   expect(map.querySelectorAll('[data-block="lit"]')).toHaveLength(2)
   const locked = map.querySelectorAll('[data-block="locked"]')
@@ -27,7 +27,7 @@ test('draws one labelled block per readable folder and four unlabelled decorativ
 
 test('the decorative blocks do not depend on the data', () => {
   const { unmount } = render(<AccessMapPicture folders={[]} />)
-  const empty = screen.getByRole('img', { name: 'Folders you can read: none' })
+  const empty = screen.getByRole('img', { name: 'Folders with files you can read: none' })
   const shapes = Array.from(empty.querySelectorAll('[data-block="locked"] polygon')).map(p => p.getAttribute('points'))
   unmount()
   render(<AccessMapPicture folders={Array.from({ length: 12 }, (_, n) => folder(`F${n}`, n))} />)
@@ -39,7 +39,7 @@ test('more than eight folders show seven and a +N more block; long names are sho
   const folders = [folder('Engineering Handbooks', 3), ...Array.from({ length: 9 }, (_, n) => folder(`Team ${n}`, 1))]
   render(<AccessMapPicture folders={folders} />)
   const map = screen.getByRole('img')
-  expect(map.getAttribute('aria-label')).toBe(`Folders you can read: ${folders.map(f => f.folder).join(', ')}`)
+  expect(map.getAttribute('aria-label')).toBe(`Folders with files you can read: ${folders.map(f => f.folder).join(', ')}`)
   expect(labels(map)).toEqual(['Engineerin…', 'Team 0', 'Team 1', 'Team 2', 'Team 3', 'Team 4', 'Team 5', '+3 more'])
   expect(map.querySelectorAll('[data-block="lit"]')).toHaveLength(8)
   expect(map.querySelector('[data-block="lit"] title')!.textContent).toBe('Engineering Handbooks: 3 files')
@@ -58,7 +58,8 @@ test('the admin variant names every top-level folder and its readers for screen 
   render(<AccessMapPicture admin folders={[folder('Archive', 1, []), folder('Finance', 4, ['finance_user'])]} />)
   expect(screen.getByRole('img', { name: 'Top-level folders: Archive, Finance' })).toBeTruthy()
   expect(within(screen.getByRole('list')).getAllByRole('listitem').map(item => item.textContent)).toEqual([
-    'Archive: 1 file, readable by nobody', 'Finance: 4 files, readable by finance_user'])
+    'Archive: 1 file. Files placed directly here can be read by nobody.',
+    'Finance: 4 files. Files placed directly here can be read by finance_user.'])
 })
 
 test('the empty chat shows the map from /api/me/access-map', async () => {
@@ -72,7 +73,8 @@ test('the empty chat shows the map from /api/me/access-map', async () => {
   })
   vi.stubGlobal('fetch', request)
   render(<App />)
-  const map = await screen.findByRole('img', { name: 'Folders you can read: HR, Policies' })
+  const map = await screen.findByRole('img', { name: 'Folders with files you can read: HR, Policies' })
+  expect(screen.getByText('Lit: has files you can read')).toBeTruthy()
   expect(labels(map)).toEqual(['HR', 'Policies'])
   expect(request.mock.calls.filter(([url]) => url === '/api/me/access-map')).toHaveLength(1)
 })

@@ -94,7 +94,7 @@ test('admin login opens the access area', async () => {
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: crypto.randomUUID() } })
   fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
   await screen.findByRole('heading', { name: 'Access map' })
-  expect(screen.getByText('Who can read each folder, from the folder rules file and folders created in Rightview. Admins never see what files say.')).toBeTruthy()
+  expect(screen.getByText('Who can read files placed directly in each folder. Admins never see what files say.')).toBeTruthy()
   expect(location.pathname).toBe('/admin')
   expect(screen.queryByText('Ask your documents')).toBeNull()
 })
@@ -144,8 +144,8 @@ test('reload confirms, sends CSRF, and reports reader changes', async () => {
   expect(await screen.findByText('Rules reloaded.')).toBeTruthy()
   expect(screen.getByText('Policies: 1 gained read access, 1 lost read access')).toBeTruthy()
   fireEvent.click(screen.getByText('Policies: 1 gained read access, 1 lost read access'))
-  expect(screen.getByText('Can now read: meera')).toBeTruthy()
-  expect(screen.getByText('Can no longer read: rohan')).toBeTruthy()
+  expect(screen.getByText('Can now read files placed directly here: meera')).toBeTruthy()
+  expect(screen.getByText('Can no longer read files placed directly here: rohan')).toBeTruthy()
   expect(screen.getByText('Files affected (1): handbook.pdf')).toBeTruthy()
   expect(new Headers(calls(request, '/api/admin/rules/reload')[0][1].headers).get('X-CSRF-Token')).toBe(admin.csrf_token)
 })
@@ -181,15 +181,43 @@ test('reload report groups sorted folders and file-only changes with wrapped tex
   expect(screen.getByText('Files affected (1): a-very-long-file-name.pdf')).toBeTruthy()
 })
 
-test('inherited folder rules appear once in the tree', async () => {
+test('every open folder describes its direct rule and names inherited sources', async () => {
   const data = fixtures()
   const rule = { ...data.map.folders[1], folder: 'Finance', read_from: 'Finance', add_from: 'Finance', read_grants: ['role:Finance'], add_grants: ['role:Finance'] }
-  data.map.folders.push(rule, { ...rule, folder: 'Finance/Contracts' }, { ...rule, folder: 'Finance/Invoices' })
+  data.map.folders.push(rule, { ...rule, folder: 'Finance/Contracts' },
+    { ...rule, folder: 'Finance/Contracts/Current', add_from: 'Finance/Contracts' })
   start('/admin', admin, data)
   fireEvent.click(await screen.findByRole('button', { name: 'Folder Finance' }))
   fireEvent.click(screen.getByRole('button', { name: 'Folder Contracts' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Folder Invoices' }))
-  expect(screen.getAllByText('Can read: Finance. Can add: Finance.')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Folder Current' }))
+  expect(screen.getByText('Files placed directly in this folder: Finance can read. Finance can add.')).toBeTruthy()
+  expect(screen.getByText('Files placed directly in this folder: Finance can read. Finance can add. Rule from Finance.')).toBeTruthy()
+  expect(screen.getByText('Files placed directly in this folder: Finance can read. Finance can add. Read rule from Finance. Add rule from Finance/Contracts.')).toBeTruthy()
+  expect(screen.queryByText('Varies inside')).toBeNull()
+})
+
+test.each([
+  ['broader subfolder', 'HR', ['meera', 'rohan', 'ananya'], true, false, true],
+  ['private subfolder', 'Policies', ['meera'], false, true, true],
+  ['file override adding readers', 'HR', ['meera', 'ananya', 'rohan'], true, false, false],
+  ['file override removing readers', 'Policies', ['meera'], false, true, false],
+] as const)('flags a %s even with the folder closed', async (_, path, readers, broader, narrower, subfolder) => {
+  const data = fixtures()
+  const parent = data.map.folders.find(folder => folder.folder === path)!
+  if (subfolder) {
+    data.map.folders.push({ ...parent, folder: `${path}/Private`, readers: [...readers], adders: ['rohan'] })
+  } else {
+    data.map.files.push({ ...data.map.files[0], file_id: 4, folder: path, name: 'override.pdf',
+      readers: [...readers], override: readers.map(name => `user:${name}`) })
+  }
+  start('/admin', admin, data)
+  const button = await screen.findByRole('button', { name: `Folder ${path}` })
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  expect(within(button.closest('tr')!).getByText('Varies inside')).toBeTruthy()
+  fireEvent.click(button)
+  expect(!!screen.queryByText('Some files or subfolders inside can also be read by: ananya, rohan.')).toBe(broader)
+  expect(!!screen.queryByText('Some files or subfolders inside are closed to some of these readers.')).toBe(narrower)
+  expect(!!screen.queryByText('Other people can add files in some subfolders.')).toBe(subfolder)
 })
 
 test('reload shows a 503 server message', async () => {
@@ -223,7 +251,7 @@ test('nested tree expands folders and top-level file readers take exactly two cl
   expect(screen.queryByRole('button', { name: 'handbook.pdf' })).toBeNull()
   fireEvent.click(policies)
   expect(policies.getAttribute('aria-expanded')).toBe('true')
-  expect(screen.getByText('Can read: Everyone. Can add: HR.')).toBeTruthy()
+  expect(screen.getByText('Files placed directly in this folder: Everyone can read. HR can add.')).toBeTruthy()
   const handbook = screen.getByRole('button', { name: 'handbook.pdf' })
   expect(handbook.textContent).not.toContain('Override')
   expect(handbook.textContent).not.toContain('ready')
@@ -235,7 +263,7 @@ test('nested tree expands folders and top-level file readers take exactly two cl
   expect(screen.getByRole('button', { name: /slip.pdf/ })).toBeTruthy()
   expect(screen.getAllByText('Override').length).toBeGreaterThan(0)
   fireEvent.click(screen.getByRole('button', { name: /Unmapped/ }))
-  expect(screen.queryByText('No rule: nobody can read or add')).toBeNull()
+  expect(screen.getByText('No folder rule: nobody can read or add files here.')).toBeTruthy()
   expect(within(screen.getByRole('region', { name: 'Folders' }))
     .getByRole('button', { name: '<img src=x onerror=alert(1)>.pdf' }).textContent).toContain('missing')
 })
@@ -497,6 +525,8 @@ test('admin resets a password and removes a user after confirming', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Actions for rohan' }))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove user' }))
   const remove = within(await screen.findByRole('dialog', { name: 'Remove rohan?' }))
+  expect(remove.getByText(/last holder of a custom role/)).toBeTruthy()
+  expect(remove.getByText(/removed from file overrides that name them/)).toBeTruthy()
   expect(calls(request, '/api/admin/users/rohan')).toHaveLength(0)
   fireEvent.click(remove.getByRole('button', { name: 'Remove rohan' }))
   expect(await screen.findByText('Removed rohan.')).toBeTruthy()

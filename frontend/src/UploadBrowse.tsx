@@ -253,9 +253,12 @@ function FolderRail({ folders, selected, select }: {
             <img src={image} alt="" className="h-16 w-full object-contain" />
             <span className="text-sm font-semibold [overflow-wrap:anywhere]">{parts.slice(-2).join(' · ')}</span>
             <span className="text-xs text-subtle-foreground">{meta}</span>
-            <span className={pill + (folder.everyone ? ' bg-warning-soft text-warning-foreground' : ' bg-secondary text-secondary-foreground')}>
-              <Icon className="size-3 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 [overflow-wrap:anywhere]">{readers}</span>
+            <span className="flex flex-wrap gap-1">
+              <span className={pill + (folder.everyone ? ' bg-warning-soft text-warning-foreground' : ' bg-secondary text-secondary-foreground')}>
+                <Icon className="size-3 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{readers}</span>
+              </span>
+              {folder.readers_vary && <span className={pill + ' bg-warning-soft text-warning-foreground'}>Varies inside</span>}
             </span>
           </button>
         </li>
@@ -454,7 +457,7 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
     <header className="space-y-3">
       <div>
         <h1 className="text-2xl font-semibold">Uploads</h1>
-        <p className="text-sm text-subtle-foreground">Folders you can add to. Your admin decides who can read each folder.</p>
+        <p className="text-sm text-subtle-foreground">Reader labels apply to files placed directly in each folder.</p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="relative min-w-0 flex-1">
@@ -484,7 +487,7 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
               </div>
               {results.length ? <div className={card + ' p-4'}><FileList files={results} view={view} open={openAction} search /></div>
                 : <div className={card + ' space-y-2 p-4'}><h2 className="font-semibold">No matches</h2><p>No files you can read match “{query}”.</p></div>}
-              <p className="text-sm text-subtle-foreground">View only: you can read these in chat, but only people who can add to that folder can replace, move or delete them. Search covers names, folders and who added a file, never file contents.</p>
+              <p className="text-sm text-subtle-foreground">Replacing, moving or deleting requires read access to the file and permission to add to its folder. Moving also requires permission to add to the destination. Search covers names, folders and who added a file, never file contents.</p>
             </>}
         </div> : <>
         {narrow && <FolderPanel narrow>{tree}</FolderPanel>}
@@ -508,7 +511,8 @@ export function UploadBrowse({ folders, folder, allFiles, loading, readers, sele
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 [overflow-wrap:anywhere]">
               <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">Files in <span className="font-mono">{folder.folder}</span></h2>
-              <p className="text-sm text-subtle-foreground">Readable by {readers}</p>
+              <p className="text-sm text-subtle-foreground">Files placed directly here can be read by {readers}</p>
+              {folder.readers_vary && <p className="text-sm text-subtle-foreground">Some files or subfolders inside have other readers.</p>}
             </div>
             <div className="flex flex-wrap items-start gap-2">
               {folder.can_edit_access && <Button variant="outline" onClick={() => setEditAccess(true)}><Users aria-hidden="true" /> Edit access</Button>}

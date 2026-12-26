@@ -26,6 +26,7 @@ afterEach(() => {
 test('password visibility toggles and resets after login', async () => {
   start(denied()).mockResolvedValueOnce(denied())
   const password = await screen.findByLabelText('Password') as HTMLInputElement
+  expect(screen.getByText(/^Every folder with files you can read is lit\./)).toBeTruthy()
   const show = screen.getByRole('button', { name: 'Show password' })
   expect(password.type).toBe('password')
   expect(show.querySelector('svg')).not.toBeNull()
