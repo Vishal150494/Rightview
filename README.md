@@ -68,7 +68,7 @@ git clone https://github.com/Vishal150494/Rightview.git
 cd Rightview
 ```
 
-If you downloaded a release zip instead, unpack it, open PowerShell in the unpacked folder and skip step 4.
+If you downloaded a [release zip](https://github.com/Vishal150494/Rightview/releases/latest) instead, unpack it, open PowerShell in the unpacked folder and skip step 4.
 
 **2. Download the AI models.** Ollama must be running.
 
@@ -87,7 +87,7 @@ python -m pip install -r requirements.txt -c constraints.txt
 ```
 
 - The first command lets this PowerShell window run local scripts, which `Activate.ps1` and `npm` need. It ends when you close the window.
-- If `py` can't find Python 3.13, run `python --version`. If that shows 3.13, use `python -m venv .venv` for the second command.
+- If `py` can't find Python 3.13, run `python --version`. If that shows 3.13, use `python -m venv .venv` for the second command. If it shows another version, install Python 3.13.
 - When it is active, the prompt starts with `(.venv)`. In a new window, go to the project folder and run the first and third commands again.
 - If your company blocks scripts, skip the first and third commands. Then write `.venv\Scripts\python` instead of `python`, and `npm.cmd` instead of `npm`.
 
@@ -195,6 +195,21 @@ The admin can test this on the **Leak report** page:
 
 The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
 
+## How it is built
+
+Rightview runs as one program on one computer. The website uses React and TypeScript, the server uses Python and FastAPI, and the AI models run in Ollama.
+
+It uses two databases, SQLite and LanceDB. Neither needs a database server. Everything is in the data folder:
+
+| Part | Location | What it holds |
+| --- | --- | --- |
+| SQLite | `catalog.sqlite3` | File names, folders created in the app, access exceptions, chat history and the audit log |
+| SQLite | `accounts.sqlite3` | Accounts with hashed passwords, and sign-in sessions |
+| LanceDB | `index/` | The document text in short pieces, prepared for search by meaning. It has no fields for file names or access rules |
+| Files | `files/` | The PDFs, stored under neutral names |
+
+For each question, Rightview first works out which files you may read. LanceDB then searches only those.
+
 ## Settings
 
 Settings are read from `.env` when Rightview starts. Existing environment variables take precedence. An empty value means the default.
@@ -236,7 +251,7 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 - Anyone who can edit the rules file, or create accounts, can give themselves access.
 - The audit log records accepted questions as submitted, and admins can read them.
 - Only admins can read, export or clear the audit log. Clearing it leaves an entry with the admin's name and the number of deleted entries.
-- Names must be unique. Someone who can add files can therefore learn that a file or folder name is already taken, even if they can't see that file or folder. They don't learn what is in it or who can read it.
+- File names are unique within each folder, and folder paths are unique. Someone who can add files can therefore learn that a file name or folder path is already taken, even if they can't see that file or folder. They don't learn what is in it or who can read it.
 - If a folder can't be deleted because it holds a file you can't see, the refusal shows that something is in there.
 - The network connection is plain HTTP, without encryption.
 - Five wrong passwords lock a username for 60 seconds, so anyone on the network can briefly lock someone out.
@@ -258,7 +273,6 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 
 - One installation is for one company.
 - There is no built-in backup. Stop Rightview and copy the data folder.
-
 - File operations and access checks can wait while an uploaded file is being indexed.
 - A delete can remove a file that someone replaced while the confirmation was open.
 - Who can read a folder from the rules file is changed by editing that file, not in the app. Then the admin reloads the rules on the Access page.
@@ -280,6 +294,8 @@ These tests don't need Ollama. [GitHub Actions](.github/workflows/tests.yml) run
 ## How Codex was used
 
 Rightview was made for the Build with Codex challenge. Codex worked from [AGENTS.md](AGENTS.md), which sets the stack, the security rules and how each change is tested. Decisions are recorded in [docs/decisions.md](docs/decisions.md) so that later tasks follow them.
+
+The [Codex evidence pack](docs/codex-evidence/Rightview_Codex_Evidence_Pack.pdf) records the work done with Codex, with a timeline, usage figures and the full exported chats.
 
 Some examples:
 
