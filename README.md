@@ -68,7 +68,7 @@ git clone https://github.com/Vishal150494/Rightview.git
 cd Rightview
 ```
 
-If you downloaded a release zip instead, unpack it, open PowerShell in the unpacked folder and skip step 4.
+If you downloaded a [release zip](https://github.com/Vishal150494/Rightview/releases/latest) instead, unpack it, open PowerShell in the unpacked folder and skip step 4.
 
 **2. Download the AI models.** Ollama must be running.
 
@@ -195,6 +195,21 @@ The admin can test this on the **Leak report** page:
 
 The reasons behind these choices are in [docs/decisions.md](docs/decisions.md), and the full behaviour is in [docs/specs.md](docs/specs.md).
 
+## How it is built
+
+Rightview runs as one program on one computer. The website uses React and TypeScript, the server uses Python and FastAPI, and the AI models run in Ollama.
+
+It uses two databases, SQLite and LanceDB. Neither needs a database server. Everything is in the data folder:
+
+| Part | Location | What it holds |
+| --- | --- | --- |
+| SQLite | `catalog.sqlite3` | File names, folders created in the app, access exceptions, chat history and the audit log |
+| SQLite | `accounts.sqlite3` | Accounts with hashed passwords, and sign-in sessions |
+| LanceDB | `index/` | The document text in short pieces, prepared for search by meaning. It has no fields for file names or access rules |
+| Files | `files/` | The PDFs, stored under neutral names |
+
+For each question, Rightview first works out which files you may read. LanceDB then searches only those.
+
 ## Settings
 
 Settings are read from `.env` when Rightview starts. Existing environment variables take precedence. An empty value means the default.
@@ -258,7 +273,6 @@ Folder rules are in [config/folder_rules.yaml](config/folder_rules.yaml).
 
 - One installation is for one company.
 - There is no built-in backup. Stop Rightview and copy the data folder.
-
 - File operations and access checks can wait while an uploaded file is being indexed.
 - A delete can remove a file that someone replaced while the confirmation was open.
 - Who can read a folder from the rules file is changed by editing that file, not in the app. Then the admin reloads the rules on the Access page.
