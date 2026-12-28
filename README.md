@@ -299,7 +299,7 @@ Rightview was made for the Build with Codex challenge. Codex worked from [AGENTS
 
 The [Codex evidence pack](docs/codex-evidence/Rightview_Codex_Evidence_Pack.pdf) records the work done with Codex, with a timeline, usage figures and the full exported chats.
 
-Codex built most of the app. I used Claude to plan the work and check results. Claude also wrote part of the code in [PR #17](https://github.com/Vishal150494/Rightview/pull/17), mainly user management, audit export, main folders and bulk delete. Codex applied and tested it. Claude's other commits are mostly small test and CI fixes.
+Codex built most of the app. I used Claude to plan the work, help with the design and check results. Claude also wrote part of the code in [PR #17](https://github.com/Vishal150494/Rightview/pull/17), mainly user management, audit export, main folders, bulk delete and some answer rules. Codex applied and tested it. Claude's other commits are mostly small test and CI fixes.
 
 Some examples:
 
