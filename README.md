@@ -12,6 +12,8 @@ Rightview answers questions from a company's own PDF documents, and each person 
 
 It is for small companies that keep policies, payslips, contracts and invoices in folders. It runs on one computer in the office with a local AI model. Questions and documents are never sent to a cloud service.
 
+Made for the Build with Codex challenge: [evidence pack](docs/codex-evidence/Rightview_Codex_Evidence_Pack.pdf) and [how Codex was used](#how-codex-was-used).
+
 ![An employee asks about the travel meal limit and gets the answer with its source](docs/images/chat.png)
 
 ## The problem
@@ -296,6 +298,8 @@ These tests don't need Ollama. [GitHub Actions](.github/workflows/tests.yml) run
 Rightview was made for the Build with Codex challenge. Codex worked from [AGENTS.md](AGENTS.md), which sets the stack, the security rules and how each change is tested. Decisions are recorded in [docs/decisions.md](docs/decisions.md) so that later tasks follow them.
 
 The [Codex evidence pack](docs/codex-evidence/Rightview_Codex_Evidence_Pack.pdf) records the work done with Codex, with a timeline, usage figures and the full exported chats.
+
+Codex built most of the app. I used Claude to plan the work and check results. Claude also wrote part of the code in [PR #17](https://github.com/Vishal150494/Rightview/pull/17), mainly user management, audit export, main folders and bulk delete. Codex applied and tested it. Claude's other commits are mostly small test and CI fixes.
 
 Some examples:
 
