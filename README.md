@@ -212,6 +212,18 @@ It uses two databases, SQLite and LanceDB. Neither needs a database server. Ever
 
 For each question, Rightview first works out which files you may read. LanceDB then searches only those.
 
+```mermaid
+flowchart TD
+    Browser["React browser UI"] <-->|"JSON, PDF uploads, streamed answers"| API["FastAPI · one local server process"]
+    API -->|"Read folder rules"| Rules["Folder rules YAML"]
+    API -->|"Sessions, file grants, history and audit"| SQLite["SQLite"]
+    API -->|"Store and read PDFs"| Files["Private file store"]
+    API -->|"Index chunks and search permitted file IDs"| Index["LanceDB"]
+    API -->|"Embed queries and chunks, generate answers"| Model["Local Ollama"]
+```
+
+The [architecture explorer](docs/architecture.html) has sequence diagrams for all 43 API operations, plus startup and shutdown. GitHub shows this file as code, so download it there and open it in a browser. It works offline. Choose a diagram from the **Diagram** list.
+
 ## Settings
 
 Settings are read from `.env` when Rightview starts. Existing environment variables take precedence. An empty value means the default.
