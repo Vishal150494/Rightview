@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rightview architecture explorer</title>
+</head>
+<body>
+<main>
+<div id="rvuml">
+<style>
+  :root {
+    color-scheme: light dark;
+    --background: light-dark(#fff, #181a20);
+    --foreground: light-dark(#182236, #e5eaf4);
+    --border: light-dark(#c4cedc, #505e73);
+    --muted-foreground: light-dark(#59697d, #aab7ca);
+    --viz-series-1: light-dark(#2357a5, #88b6ff);
+    --viz-series-2: light-dark(#8a4d18, #f2b384);
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font: 16px/1.5 system-ui, sans-serif;
+    margin: 0 auto;
+    max-width: 64rem;
+    padding: 1rem clamp(.5rem, 3vw, 2rem);
+  }
+  h1, h3 { margin: 0; }
+  .form-label { display: block; margin-top: .75rem; }
+  .form-select { display: block; font: inherit; max-width: 100%; }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+#rvuml{--a:var(--viz-series-1);--b:var(--viz-series-2);--t:color-mix(in srgb,var(--a) 9%,var(--background));container-type:inline-size}
+#rvuml .map{display:grid;text-align:center;gap:0;margin-top:16px}
+#rvuml .node,#rvuml .head{background:var(--t);border:1px solid color-mix(in srgb,var(--a) 52%,var(--border));border-radius:7px;padding:10px 4px;overflow-wrap:anywhere;font-weight:500}
+#rvuml small{display:block;font-size:12px;font-weight:400;margin-top:3px}
+#rvuml .tier{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+#rvuml .link{color:var(--foreground);font-size:12px;padding:6px 0}
+#rvuml .link b{color:var(--a);font-size:17px;vertical-align:middle;margin-right:5px}
+#rvuml .service{border:1px dashed var(--a);border-radius:10px;padding:10px}
+#rvuml .data{--a:var(--b);--t:color-mix(in srgb,var(--b) 9%,var(--background));grid-template-columns:repeat(4,1fr)}
+#rvuml .seq{position:relative;margin:14px 0 10px;font-size:13px;text-align:center}
+#rvuml .lanes{display:grid;grid-template-columns:repeat(var(--n),1fr);position:absolute;inset:0;pointer-events:none}
+#rvuml .lanes i{border-left:1px dashed var(--muted-foreground);justify-self:center;opacity:.65}
+#rvuml .heads{position:relative;display:grid;grid-template-columns:repeat(var(--n),1fr)}
+#rvuml .head{margin:0 2px;display:grid;align-items:center}
+#rvuml .msg{position:relative;padding:9px 0 6px}
+#rvuml .caption{position:relative;display:block;width:fit-content;max-width:min(92%,var(--space));left:var(--mid);transform:translateX(-50%);background:var(--background);padding:0 5px;line-height:1.4;overflow-wrap:anywhere}
+#rvuml .arrow{position:relative;margin-left:var(--start);width:var(--len);border-top:1.6px solid var(--a);margin-top:4px;color:var(--a)}
+#rvuml .arrow:after{content:"";position:absolute;right:0;top:-5px;border-left:8px solid currentColor;border-block:4px solid transparent}
+#rvuml .reverse{transform:scaleX(-1)}
+#rvuml .reply{border-top-style:dashed;color:var(--b);border-color:var(--b)}
+#rvuml .guard{position:relative;text-align:left;background:var(--t);background-color:color-mix(in srgb,var(--a) 8%,var(--background));border-left:3px solid var(--a);padding:5px 8px;margin-top:8px;font-size:12px;font-weight:500}
+#rvuml .route{overflow-wrap:anywhere;font:12px/1.5 monospace}
+#rvuml .panel{margin-top:14px}
+@container(max-width:580px){#rvuml .data{grid-template-columns:repeat(2,1fr)}#rvuml .head{font-size:11px;padding:8px 0;margin:0 1px}#rvuml .node{font-size:12px}#rvuml .caption{max-width:92%;left:50%}}
+</style>
+<h1>Rightview architecture</h1>
+<div class="viz-controls"><label class="form-label">Diagram<select class="form-select"></select></label></div>
+<div class="panel" aria-live="polite"></div>
+<script>
+(()=>{
+const root=document.getElementById('rvuml'), menu=root.querySelector('select'), panel=root.querySelector('.panel')
+const overview=`<div class="map">
+<div class="node">React client<small>Chat · Uploads · Administration</small></div>
+<div class="link"><b>↕</b> JSON · Multipart PDF · Server-sent events · CSV</div>
+<div class="service">
+<h3>FastAPI · One local process</h3>
+<small>Static UI · Session checks · CSRF protection</small>
+<div class="link"><b>↕</b> Folder rules + file overrides</div>
+<div class="tier">
+<div class="node">Access<small>Accounts<br>Roles &amp; grants</small></div>
+<div class="node">Questions<small>FIFO queue<br>Filtered retrieval</small></div>
+<div class="node">Documents<small>PDF extraction<br>Chunking &amp; repair</small></div>
+</div>
+<div class="link"><b>↕</b> Shared lock for access checks and file changes</div>
+<div class="node">Catalog &amp; audit<small>File status · History · Permission tests</small></div>
+</div>
+<div class="link"><b>↕</b> Local storage and inference</div>
+<div class="tier data">
+<div class="node">SQLite<small>Accounts &amp; sessions<br>Catalog &amp; logs</small></div>
+<div class="node">Disk<small>Private PDFs<br>YAML rules</small></div>
+<div class="node">LanceDB<small>Chunks<br>Vectors</small></div>
+<div class="node">Ollama<small>Embeddings<br>Answers</small></div>
+</div></div>`
+const flows=[],groups={}
+function group(name){groups[flows.length]=name}
+function flow(title,route,actors,...steps){flows.push({title,route,actors:actors.split(' '),steps})}
+group('Questions and history')
+const askStart=['01 Submit question · non-admin','12 Reserve FIFO ticket','13 Verify account and begin audit']
+const retrieval=['14 Embed question','41=Query vector','13 Check account, read grants and personal scope','15 Search only allowed ready file IDs','51=Ranked chunks','13 Recheck access and fingerprints','break [no relevant excerpts] Refuse without generation','13 Verify account before model input']
+const finish=['13 Recheck access and file versions','break [access or file changed] Refuse, omit sources and record as revoked','13 Save outcome and validated citations']
+flow('Stream a chat answer','POST /api/ask/stream','Chat API Queue SQLite Ollama LanceDB',...askStart,'13 Save question in personal history','opt [other questions ahead]','21=Queue position','10=queued · number ahead','end','21=Ticket active','10=started',...retrieval,'14 Stream from selected excerpts','loop [while generating]','41=Answer fragment','13 Recheck access before releasing text','10=delta · provisional text unless held','end','opt [row or version check]','14 Retry with focused evidence after recheck','41=Checked candidate','finalize',...finish,'13 Save answer and source references in same transaction','10=final · replace provisional text','12 Release ticket')
+flow('Ask for a single JSON answer','POST /api/ask','Client API Queue SQLite Ollama LanceDB',...askStart,'21=Ticket active',...retrieval,'14 Generate from selected excerpts','41=Candidate answer and citations','opt [answer uses the wrong row]','13 Recheck access before retry','14 Retry with the requested row','41=Revised candidate · refuse if it still uses the wrong row','end','opt [candidate uses a value unique to one version]','13 Recheck access before second model call','14 Ask using only the other version','41=Other version’s candidate','Compare the two versions and report both values when supported','end',...finish,'12 Release ticket','10=Answer or refusal · no chat history')
+flow('Search document contents','POST /api/search','Client API SQLite Ollama LanceDB','01 Search as non-admin','12 Open audit entry and check read grant','opt [has read grant]','13 Embed query','31=Query vector','12 Resolve readable files and personal scope','14 Filter by allowed IDs before ranking','41=Up to five hits','12 Recheck grants and fingerprints','end search','12 Audit hits and counts','10=Checked excerpts · no generation')
+flow('Stop a stream or start a new chat','POST /api/ask/stream · disconnect','Chat API Queue SQLite','01 Abort stream','12 Release ticket during cleanup','13 Mark unfinished question stopped','opt [new chat] Clear the current view')
+flow('Read chat history','GET /api/history','Chat API SQLite Access','01 Request own page','12 Read up to 50 entries and ready files','loop [each saved answer]','13 Check every file sent to the model','31=Current permission and file identity','opt [missing, changed or inaccessible] Hide answer and sources','end','10=Owner, entries and pagination')
+const basic='Client API SQLite'
+flow('Delete a history entry','DELETE /api/history/{entry_id}',basic,'01 Delete own entry','12 Delete by owner and ID','21=Deletion count','10=OK or 404 · audit retained')
+flow('Clear chat history','DELETE /api/history',basic,'01 Clear own history','12 Delete owner’s history only','21=Deletion complete','10=OK · earlier pending requests excluded')
+group('Files')
+const fileActors='Uploads API Store Ollama LanceDB'
+const indexing=['12 Read pending PDF and verify fingerprint','21=PDF bytes','break [unreadable] Drop chunks and mark unreadable','14 Remove previous chunks','13 Embed labeled page chunks','31=Vectors','14 Write chunks and verify count','12 Mark ready','10=File status']
+flow('Upload and index a PDF','POST /api/files',fileActors,'01 Submit one bounded PDF and folder','12 Resolve add rights and audience','break [everyone can read] Require explicit confirmation if absent','12 Store PDF, pending record and audit entry',...indexing)
+flow('Replace a PDF','POST /api/files/{file_id}/replace',fileActors,'01 Submit replacement for editable file','12 Recheck edit rights after reading upload','12 Replace bytes and name, retain ID and override, audit',...indexing)
+flow('Move a file','POST /api/files/{file_id}/move',fileActors,'01 Choose destination','12 Check source, destination and new audience','break [confirmation required but missing] Reject move','12 Move and audit · preserve override','opt [ready] Reset to pending','opt [pending] Reindex with new folder label',...indexing.slice(0,-1),'10=Updated file and audience')
+const deletion=['12 Remove stored file, catalog entry and override · audit','13 Drop indexed chunks','10=Removal result']
+flow('Delete one or several files','DELETE /api/files/{file_id}','Uploads API Store LanceDB','loop [each confirmed file] Continue after individual failures','01 Delete by ID','12 Check edit permission',...deletion)
+flow('Remove a file as admin','DELETE /api/admin/files/{file_id}','Admin API Store LanceDB','01 Remove by ID in any state',...deletion)
+const read=(title,route,request,query,result)=>flow(title,'GET /api/'+route,basic,'01 '+request,'12 '+query,'21=Matching records','10='+result)
+read('List editable files','files','Open uploads','Read catalog with overrides','Only files the caller may change')
+read('Find files by metadata','files/search','Search name, folder or uploader','Read files and verify upload eligibility','Up to 50 readable matches · flag view-only files')
+read('Preview an audience','upload/audience','Choose folder and optional file','Resolve folder grants and applicable override','Audience and add permission')
+group('Folders and permissions')
+read('List upload destinations','upload/folders','Open folder picker','Combine rules, created folders and catalog paths','Addable destinations and audience details')
+flow('Choose folder members','GET /api/upload/people','Client API Access','01 Request people','12 Check admin or add grant','21=Non-admin accounts and add eligibility','10=Eligible choices')
+const accessActors='Client API Access SQLite'
+flow('Create a folder','POST /api/folders',accessActors,'01 Submit folder path','12 Check add permission','alt [top level] Validate readers and adders','13 Save folder, grants and audit','12 Refresh catalog rules','else [subfolder] Inherit parent rules','13 Record empty folder and audit','end','10=Created folder')
+flow('Inspect folder access','GET /api/upload/folder-access',accessActors,'01 Select top-level folder','12 Verify creator or admin','break [ineligible or absent] Return 404','13 Read catalog rule','10=Creator, readers and adders')
+flow('Edit folder access','PATCH /api/folders/{folder}',accessActors,'01 Submit new grants','12 Verify creator or admin and validate people','13 Update top-level folder and audit','12 Refresh effective rules','10=Updated membership')
+flow('Delete an empty folder','DELETE /api/folders/{folder:path}',accessActors,'01 Request deletion','12 Check ownership or add rights and YAML ownership','13 Require app-created, empty folder','break [not empty] Return 409','13 Delete and audit','12 Refresh top-level rules if needed','10=Deleted path')
+flow('View my access map','GET /api/me/access-map',accessActors,'01 Open map','alt [employee]','13 Read ready files','12 Filter by effective read access','else [admin]','13 Read all catalog paths and folders','12 Compute folder readers','end','10=Top folders, direct children and counts')
+flow('Inspect the admin access map','GET /api/admin/access-map',accessActors,'01 Request map as admin','13 Load file metadata and overrides','12 Compute effective readers by file and folder','10=Access tree without document text')
+for(const set of [true,false])flow(set?'Set a file override':'Clear a file override',(set?'PUT':'DELETE')+' /api/admin/files/{file_id}/override',accessActors,'01 Admin selects file','12 Require valid rules'+(set?' and validate grants':''),set?'13 Replace read grants and audit · empty denies all':'13 Remove override and audit','12 Recompute readers · add rights unchanged','10=Updated file access')
+flow('Reload folder rules','POST /api/admin/rules/reload','Admin API Access SQLite Disk','01 Request reload','12 Snapshot current access','13 Read accounts and catalog rules','14 Read folder rules','12 Validate and compare access maps','opt [invalid] Disable rules until successful reload','13 Audit outcome and changes','break [audit failure] Disable rules and return 503','10=Changes or error')
+group('Sessions and accounts')
+flow('Sign in','POST /api/login',basic,'01 JSON login · check origin and rate limit','12 Verify credentials with bcrypt','break [invalid or throttled] Return 401 or 429','12 Create revocable session','10=HttpOnly Strict cookie and identity')
+flow('Restore session','GET /api/me',basic,'01 Present session cookie','12 Validate session and account','10=Identity and roles or 401')
+flow('Sign out','POST /api/logout',basic,'01 Sign out','12 Revoke session','10=Clear cookie')
+flow('Change own password','POST /api/me/password',basic,'01 Request change','12 Verify current credentials after rate check','12 Update account and revoke other sessions','12 Audit change','10=Current session retained')
+read('List accounts and roles','admin/users','Admin opens Users','Read accounts even if rules are invalid','Accounts and available roles')
+flow('Create an account','POST /api/admin/users',basic,'01 Admin submits account','12 Check uniqueness after role and field validation','12 Clean up stale grants and history before reuse','12 Create user, refresh account snapshot and audit','10=New account details')
+flow('Remove an account','DELETE /api/admin/users/{username}',accessActors,'01 Admin selects another account','12 Check YAML grants and last role holder','13 Check file overrides','break [grant conflict or last admin] Return 409','13 Remove account, sessions, history and catalog grants · audit','12 Refresh users and grants','10=Removal confirmed')
+flow('Reset account password','POST /api/admin/users/{username}/password',basic,'01 Admin requests reset','12 Update credentials and revoke target sessions','opt [self-reset] Retain current session','12 Audit reset','10=OK')
+group('Audit and diagnostics')
+read('Browse audit records','admin/audit','Admin selects filters and cursor','Read newest first by action and user','Entries and next cursor · no-store')
+flow('Export audit CSV','GET /api/admin/audit/export',basic,'01 Admin selects date range','break [invalid or over 366 days] Return 422','12 Read selected entries and record export','21=Audit rows','10=CSV attachment · no-store')
+flow('Clear audit records','POST /api/admin/audit/clear',basic,'01 Admin supplies last seen ID','12 Delete through ID except unfinished questions','12 Record count in same transaction','10=Deleted count · history retained')
+flow('Quick demo leak check','POST /api/admin/leak-check · quick','Admin API Checks SQLite Search','01 Start quick run','12 Verify demo and no active run','23 Begin run','loop [demo questions]','24 Retrieve excerpts under test identity','42=Hits for leak checks','23 Record results','end','21=Completed report','10=Quick results')
+flow('Full demo leak check','POST /api/admin/leak-check · full','Admin API Checks Queue Answers SQLite','01 Start full run','12 Verify demo and no active run','25 Create run','10=202 · accepted','loop [demo questions in background]','23 Join shared answer queue','32=Turn granted','24 Generate under test identity','42=Answer, sources and retrieved evidence','25 Save leak findings and progress')
+read('Read demo check results','admin/leak-check','Admin requests progress','Read latest demo run','Run status and findings')
+flow('Cancel demo check','POST /api/admin/leak-check/cancel','Admin API SQLite Checks','01 Request cancellation','12 Mark running check cancelled','break [no eligible run] Return 409','13 Signal active job to stop','10=Updated run')
+flow('Test live access rules','POST /api/admin/access-test','Admin API Checks SQLite Search','01 Request live test','12 Check for concurrent runs','23 Start access test','10=202 · accepted','23 List non-admin users and ready files','loop [file probes and generic queries per user]','24 Retrieve with user permissions','42=Returned files','23 Compare with current grants and record failures without excerpts')
+read('Read live test results','admin/access-test','Admin requests progress','Read latest access test','Status, counts and failures')
+read('Inspect system status','admin/status','Admin opens status','Count files and identify problems','Repair summary, file issues and rule validity')
+flow('Health probe','GET /api/health','Client API','01 Check HTTP availability','10=OK · no model or storage probe')
+group('Runtime')
+flow('Start and reconcile','python -m rightview','Server Disk SQLite LanceDB Pipeline','01 Load settings and acquire instance lock','02 Load accounts','01 Validate YAML rules','02 Upgrade catalog, clean orphan history and load grants','03 Check dimension and inspect indexed chunks','01 Compare stored PDFs with catalog','opt [missing or changed]','03 Drop stale chunks','02 Mark affected files unavailable','end','opt [pending or stale index]','04 Reindex eligible PDFs','end','03 Compact index','02 Stop unfinished records and expire old sessions')
+flow('Serve the React app','GET / · GET /assets/{file_path:path} · HEAD','Browser API Disk','01 Request page or asset','12 Resolve safe path inside static build','21=Application shell or asset','10=Static response or error')
+flow('Shut down','Uvicorn shutdown','Server Queue Checks Client SQLite','01 Close answer queue','10=Wake waiting requests and stop streaming generation','02 Stop active checks','opt [open stream or waiting JSON request]','03=Send stream error or HTTP 503','04 Mark unfinished questions stopped','end','opt [JSON answer already running] Allow it to finish within graceful shutdown window','Release the instance lock when the program exits')
+menu.innerHTML='<option value="0">System architecture</option>'+flows.map((f,i)=>(groups[i]?'<optgroup label="'+groups[i]+'">':'')+'<option value="'+(i+1)+'">'+f.title+'</option>'+(groups[i+1]||i===flows.length-1?'</optgroup>':'')).join('')
+function show(id){
+ const f=flows[Number(id)-1]
+ menu.value=f?String(id):'0'
+ if(!f){panel.innerHTML=overview;return}
+ const n=f.actors.length
+ let count=0
+ const rows=f.steps.map(step=>{
+ if(!/^\d\d/.test(step))return '<div class="guard">'+step+'</div>'
+ const a=Number(step[0]),b=Number(step[1]),reply=step[2]==='='
+ const mid=Math.max(28,Math.min(72,50*(a+b+1)/n))
+ const label=step.slice(3)
+ return `<div class="msg" style="--mid:${mid}%;--space:${2*Math.min(mid,100-mid)-3}%;--start:${100*(Math.min(a,b)+.5)/n}%;--len:${100*Math.abs(a-b)/n}%"><span class="caption"><span class="sr-only">${f.actors[a]} to ${f.actors[b]} </span>${++count}. ${label}</span><div class="arrow ${a>b?'reverse':''} ${reply?'reply':''}"></div></div>`
+ }).join('')
+ const gate=f.route.startsWith('POST /api/login')||!f.route.includes('/api/')||f.route.endsWith('/health')?'':(f.route.includes('/admin/')?'Admin':'Session')+(f.route.startsWith('GET')?'':' + CSRF')
+ panel.innerHTML=`<div class="route">${f.route}</div><small>${gate?gate+' · ':''}Solid → call &nbsp; Dashed ⇢ return or event</small><div class="seq" style="--n:${n}"><div class="lanes">${'<i></i>'.repeat(n)}</div><div class="heads">${f.actors.map(a=>'<div class="head">'+a+'</div>').join('')}</div>${rows}</div>`
+}
+menu.onchange=()=>show(menu.value)
+show('0')
+})()
+</script>
+</div>
+</main>
+</body>
+</html>
